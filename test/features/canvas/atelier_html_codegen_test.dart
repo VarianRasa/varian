@@ -607,7 +607,8 @@ void main() {
           legacyNode,
           allNodes: [legacyNode],
         );
-        expect(legacyHtml, contains('<div class="canvas-node">'));
+        expect(legacyHtml, contains('class="canvas-node"'));
+        expect(legacyHtml, contains('data-varian-id="legacy-frame"'));
         expect(legacyHtml, contains('width: 420px;'));
         expect(legacyHtml, isNot(contains('<!DOCTYPE html>')));
 

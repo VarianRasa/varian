@@ -306,5 +306,17 @@ void main() {
         }
       },
     );
+
+    test('malformed SVG path syntax terminates cleanly without infinite loop', () {
+      for (final malformed in [
+        '<svg xmlns="http://www.w3.org/2000/svg"><path d="M 10 10 !"/></svg>',
+        '<svg xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 A 5 5 0 2 0 10 10"/></svg>',
+        '<svg xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 C 1 2 ? 4 5 6"/></svg>',
+      ]) {
+        final result = SvgVectorImporter.importSvg(malformed);
+        // Must return immediately without hanging.
+        expect(result.error, isNull);
+      }
+    });
   });
 }

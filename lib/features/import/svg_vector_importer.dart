@@ -633,9 +633,11 @@ class SvgVectorImporter {
       currentPoint = target;
     }
 
+    parseLoop:
     while (!scanner.isAtEnd) {
       scanner.skipSeparators();
       if (scanner.isAtEnd) break;
+      final iterStart = scanner.index;
 
       final nextCommand = scanner.readCommand();
       if (nextCommand != null) {
@@ -650,7 +652,7 @@ class SvgVectorImporter {
           final isRel = activeCommand == 'm';
           final x = scanner.readNumber();
           final y = scanner.readNumber();
-          if (x == null || y == null) break;
+          if (x == null || y == null) break parseLoop;
           finishOpenSubpathIfAny();
           final target = isRel ? currentPoint + Offset(x, y) : Offset(x, y);
           currentPoint = target;
@@ -666,7 +668,7 @@ class SvgVectorImporter {
           final isRel = activeCommand == 'l';
           final x = scanner.readNumber();
           final y = scanner.readNumber();
-          if (x == null || y == null) break;
+          if (x == null || y == null) break parseLoop;
           final target = isRel ? currentPoint + Offset(x, y) : Offset(x, y);
           appendLineTo(target);
           lastCubicControl = null;
@@ -676,7 +678,7 @@ class SvgVectorImporter {
         case 'h':
           final isRel = activeCommand == 'h';
           final x = scanner.readNumber();
-          if (x == null) break;
+          if (x == null) break parseLoop;
           final target = Offset(
             isRel ? currentPoint.dx + x : x,
             currentPoint.dy,
@@ -689,7 +691,7 @@ class SvgVectorImporter {
         case 'v':
           final isRel = activeCommand == 'v';
           final y = scanner.readNumber();
-          if (y == null) break;
+          if (y == null) break parseLoop;
           final target = Offset(
             currentPoint.dx,
             isRel ? currentPoint.dy + y : y,
@@ -713,7 +715,7 @@ class SvgVectorImporter {
               y2 == null ||
               x == null ||
               y == null) {
-            break;
+            break parseLoop;
           }
           final origin = isRel ? currentPoint : Offset.zero;
           final cp1 = origin + Offset(x1, y1);
@@ -730,7 +732,9 @@ class SvgVectorImporter {
           final y2 = scanner.readNumber();
           final x = scanner.readNumber();
           final y = scanner.readNumber();
-          if (x2 == null || y2 == null || x == null || y == null) break;
+          if (x2 == null || y2 == null || x == null || y == null) {
+            break parseLoop;
+          }
           final origin = isRel ? currentPoint : Offset.zero;
           final cp1 = lastCubicControl != null
               ? currentPoint * 2.0 - lastCubicControl
@@ -748,7 +752,9 @@ class SvgVectorImporter {
           final y1 = scanner.readNumber();
           final x = scanner.readNumber();
           final y = scanner.readNumber();
-          if (x1 == null || y1 == null || x == null || y == null) break;
+          if (x1 == null || y1 == null || x == null || y == null) {
+            break parseLoop;
+          }
           final origin = isRel ? currentPoint : Offset.zero;
           final q1 = origin + Offset(x1, y1);
           final target = origin + Offset(x, y);
@@ -763,7 +769,7 @@ class SvgVectorImporter {
           final isRel = activeCommand == 't';
           final x = scanner.readNumber();
           final y = scanner.readNumber();
-          if (x == null || y == null) break;
+          if (x == null || y == null) break parseLoop;
           final origin = isRel ? currentPoint : Offset.zero;
           final q1 = lastQuadControl != null
               ? currentPoint * 2.0 - lastQuadControl
@@ -792,7 +798,7 @@ class SvgVectorImporter {
               sweepFlag == null ||
               x == null ||
               y == null) {
-            break;
+            break parseLoop;
           }
           final target = isRel ? currentPoint + Offset(x, y) : Offset(x, y);
           final cubics = _ellipticalArcToCubics(
@@ -829,7 +835,11 @@ class SvgVectorImporter {
           activeCommand = null;
 
         default:
-          activeCommand = null;
+          break parseLoop;
+      }
+
+      if (scanner.index == iterStart) {
+        break parseLoop;
       }
     }
 
@@ -1462,6 +1472,8 @@ class _SvgPathScanner {
   int _index = 0;
 
   _SvgPathScanner(this._source);
+
+  int get index => _index;
 
   bool get isAtEnd => _index >= _source.length;
 

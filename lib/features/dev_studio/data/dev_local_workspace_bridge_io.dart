@@ -128,6 +128,37 @@ Future<DevLocalWorkspaceProfile> inspectLocalWorkspace(String rootPath) async {
   );
 }
 
+/// Verifies [candidate] lies lexically inside [canonicalRoot], is not a
+/// symbolic link itself, and has no existing ancestor directory resolving
+/// outside [canonicalRoot]. Returns a rejection message or `null` when safe.
+Future<String?> _validateContainedNonSymlinkTarget({
+  required String canonicalRoot,
+  required String candidate,
+  required String actionLabel,
+}) async {
+  if (!p.isWithin(canonicalRoot, candidate)) {
+    return 'Resolved target path escapes the workspace root.';
+  }
+  final existingType = FileSystemEntity.typeSync(candidate, followLinks: false);
+  if (existingType == FileSystemEntityType.link) {
+    return 'Refusing to $actionLabel through a symbolic link.';
+  }
+  var probeDir = File(candidate).parent;
+  while (!await probeDir.exists()) {
+    final parent = probeDir.parent;
+    if (parent.path == probeDir.path) break;
+    probeDir = parent;
+  }
+  if (await probeDir.exists()) {
+    final resolvedAncestor = await probeDir.resolveSymbolicLinks();
+    if (resolvedAncestor != canonicalRoot &&
+        !p.isWithin(canonicalRoot, resolvedAncestor)) {
+      return 'Target directory resolves outside workspace root.';
+    }
+  }
+  return null;
+}
+
 Future<DevFileWritePlan> planLocalFileWrite({
   required String rootPath,
   required String relativePath,
@@ -144,12 +175,21 @@ Future<DevFileWritePlan> planLocalFileWrite({
   final canonicalRoot = await rootDir.resolveSymbolicLinks();
   final normRel = relativePath.trim().replaceAll('\\', '/');
   final candidate = p.normalize(p.join(canonicalRoot, normRel));
-  if (!p.isWithin(canonicalRoot, candidate)) {
-    throw ArgumentError('Resolved target path escapes the workspace root.');
+  final targetError = await _validateContainedNonSymlinkTarget(
+    canonicalRoot: canonicalRoot,
+    candidate: candidate,
+    actionLabel: 'read or write',
+  );
+  if (targetError != null) {
+    throw ArgumentError(targetError);
   }
 
   final file = File(candidate);
-  final existed = await file.exists();
+  final existingType = FileSystemEntity.typeSync(candidate, followLinks: false);
+  final existed = existingType == FileSystemEntityType.file;
+  if (!existed && existingType != FileSystemEntityType.notFound) {
+    throw ArgumentError('Target path is not a regular file: $normRel');
+  }
   final previous = existed ? await file.readAsString() : '';
   final diff = DevLayoutIrBuilder.diffCode(previous, content);
 
@@ -348,13 +388,13 @@ Future<DevWriteUndoEntry?> undoLocalLastWrite({
   }
   final canonicalRoot = await rootDir.resolveSymbolicLinks();
   final candidate = p.normalize(p.join(canonicalRoot, entry.relativePath));
-  if (!p.isWithin(canonicalRoot, candidate)) {
-    throw ArgumentError('Undo target path escapes workspace root.');
-  }
-
-  final entityType = FileSystemEntity.typeSync(candidate, followLinks: false);
-  if (entityType == FileSystemEntityType.link) {
-    throw StateError('Refusing to undo through a symbolic link.');
+  final targetError = await _validateContainedNonSymlinkTarget(
+    canonicalRoot: canonicalRoot,
+    candidate: candidate,
+    actionLabel: 'undo',
+  );
+  if (targetError != null) {
+    throw StateError(targetError);
   }
 
   final file = File(candidate);

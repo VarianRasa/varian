@@ -37,13 +37,18 @@ void main() {
       'generate_image',
       'generate_3d',
       'generate_video',
+      'generate_deck',
     };
-    // OpenCode keeps a frozen explicit permission allowlist. Settings tools
-    // are available through MCP and the OpenAI-compatible executor first,
-    // and will be added to the ACP policy in a separate adapter update.
+    // OpenCode keeps a frozen explicit permission allowlist. Settings and deck
+    // generation tools are available through MCP and the OpenAI-compatible
+    // executor first, and will be added to the ACP policy in a separate adapter
+    // update.
     final expectedOpenCodeNames = {...expectedNames}
       ..removeWhere(
-        (name) => name == 'get_ai_settings' || name == 'set_ai_settings',
+        (name) =>
+            name == 'get_ai_settings' ||
+            name == 'set_ai_settings' ||
+            name == 'generate_deck',
       );
 
     test('exposes the same bounded allowlist to MCP and API providers', () {

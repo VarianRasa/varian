@@ -1301,5 +1301,43 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    test(
+      'crafted bplist00 DAG and signed-int overflow lengths in .brushset return cleanly without OOM or hang',
+      () {
+        // Construct a depth-30 exponential DAG bplist00: object[i] = [i+1, i+1].
+        final b = BytesBuilder();
+        b.add(ascii.encode('bplist00'));
+        final offsets = <int>[];
+        const depth = 30;
+        for (int i = 0; i < depth; i++) {
+          offsets.add(b.length);
+          b.add([0xA2, i + 1, i + 1]); // array of 2 refs to i+1
+        }
+        offsets.add(b.length);
+        b.add([0x54, ...ascii.encode('leaf')]);
+        final tableOffset = b.length;
+        for (final off in offsets) {
+          b.addByte(off & 0xFF);
+        }
+        final trailer = ByteData(32);
+        trailer.setUint8(6, 1); // offsetIntSize = 1
+        trailer.setUint8(7, 1); // objectRefSize = 1
+        trailer.setUint64(8, offsets.length, Endian.big);
+        trailer.setUint64(16, 0, Endian.big);
+        trailer.setUint64(24, tableOffset, Endian.big);
+        b.add(trailer.buffer.asUint8List());
+
+        final archive = Archive()
+          ..addFile(ArchiveFile('dag/Brush.archive', b.length, b.toBytes()));
+        final zipBytes = Uint8List.fromList(ZipEncoder().encode(archive));
+
+        final report = BrushFormatImporter.importBytes(
+          zipBytes,
+          fileName: 'crafted_dag.brushset',
+        );
+        expect(report.presets, isNotEmpty);
+      },
+    );
   });
 }

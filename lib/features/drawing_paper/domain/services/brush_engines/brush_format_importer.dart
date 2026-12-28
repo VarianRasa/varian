@@ -261,6 +261,12 @@ abstract final class BrushFormatImporter {
     );
   }
 
+  static const int _maxZipEntries = 512;
+  static const int _maxZipEntryBytes = 16 * 1024 * 1024;
+  static const int _maxZipTotalBytes = 64 * 1024 * 1024;
+  static const int _maxPngTextChunkBytes = 2 * 1024 * 1024;
+  static const int _maxDecodeImageDimension = 4096;
+
   /// Reads Procreate `.brush` / `.brushset` ZIP archives, extracting real
   /// `Shape.png` & `Grain.png` bitmaps and `Brush.archive` (XML or `bplist00`)
   /// brush parameters.
@@ -268,13 +274,26 @@ abstract final class BrushFormatImporter {
     Uint8List bytes,
     String fileName,
   ) {
+    if (bytes.length > _maxZipTotalBytes) {
+      return BrushImportReport(
+        format: 'Procreate .brushset',
+        presets: const [],
+        notes: const ['Brush archive exceeds maximum supported size (64 MiB).'],
+      );
+    }
     final archive = ZipDecoder().decodeBytes(bytes, verify: false);
     final baseName = _stripExt(fileName);
     final entriesByFolder = <String, Map<String, ArchiveFile>>{};
     ArchiveFile? brushsetPlist;
+    var scannedEntries = 0;
+    var cumulativeBytes = 0;
 
     for (final entry in archive) {
       if (!entry.isFile) continue;
+      if (++scannedEntries > _maxZipEntries) break;
+      if (entry.size < 0 || entry.size > _maxZipEntryBytes) continue;
+      cumulativeBytes += entry.size;
+      if (cumulativeBytes > _maxZipTotalBytes) break;
       final normalized = entry.name.replaceAll('\\', '/');
       if (normalized.startsWith('__MACOSX/')) continue;
       final slash = normalized.lastIndexOf('/');
@@ -1008,7 +1027,9 @@ abstract final class BrushFormatImporter {
         }
       } else if (type == 'zTXt') {
         final nul = bytes.indexOf(0, payloadStart);
-        if (nul > payloadStart && nul + 2 <= payloadEnd) {
+        if (nul > payloadStart &&
+            nul + 2 <= payloadEnd &&
+            payloadEnd - (nul + 2) <= _maxPngTextChunkBytes) {
           final key = latin1.decode(bytes.sublist(payloadStart, nul));
           final method = bytes[nul + 1];
           if (method == 0) {
@@ -1016,7 +1037,9 @@ abstract final class BrushFormatImporter {
               final inflated = ZLibDecoder().decodeBytes(
                 bytes.sublist(nul + 2, payloadEnd),
               );
-              result[key] = utf8.decode(inflated, allowMalformed: true);
+              if (inflated.length <= _maxPngTextChunkBytes * 2) {
+                result[key] = utf8.decode(inflated, allowMalformed: true);
+              }
             } catch (_) {
               // Ignore malformed compressed text chunks.
             }
@@ -1030,12 +1053,16 @@ abstract final class BrushFormatImporter {
           final compMethod = bytes[nul1 + 2];
           final nul2 = bytes.indexOf(0, nul1 + 3);
           final nul3 = nul2 >= 0 ? bytes.indexOf(0, nul2 + 1) : -1;
-          if (nul3 >= 0 && nul3 < payloadEnd) {
+          if (nul3 >= 0 &&
+              nul3 < payloadEnd &&
+              payloadEnd - (nul3 + 1) <= _maxPngTextChunkBytes) {
             final textBytes = bytes.sublist(nul3 + 1, payloadEnd);
             if (compFlag == 1 && compMethod == 0) {
               try {
                 final inflated = ZLibDecoder().decodeBytes(textBytes);
-                result[key] = utf8.decode(inflated, allowMalformed: true);
+                if (inflated.length <= _maxPngTextChunkBytes * 2) {
+                  result[key] = utf8.decode(inflated, allowMalformed: true);
+                }
               } catch (_) {}
             } else {
               result[key] = utf8.decode(textBytes, allowMalformed: true);
@@ -1251,7 +1278,36 @@ abstract final class BrushFormatImporter {
     return null;
   }
 
-  static Uint8List _archiveBytes(ArchiveFile entry) => entry.content;
+  static Uint8List _archiveBytes(ArchiveFile entry) {
+    if (entry.size < 0 || entry.size > _maxZipEntryBytes) {
+      return Uint8List(0);
+    }
+    return entry.content;
+  }
+
+  static bool _hasSafePngHeaderDimensions(Uint8List rawBytes) {
+    // PNG signature (8) + IHDR length (4) + "IHDR" (4) + width (4) + height (4) = 24 bytes
+    if (rawBytes.length >= 24 &&
+        rawBytes[0] == 0x89 &&
+        rawBytes[1] == 0x50 &&
+        rawBytes[2] == 0x4E &&
+        rawBytes[3] == 0x47 &&
+        rawBytes[12] == 0x49 &&
+        rawBytes[13] == 0x48 &&
+        rawBytes[14] == 0x44 &&
+        rawBytes[15] == 0x52) {
+      final bd = ByteData.sublistView(rawBytes);
+      final w = bd.getUint32(16, Endian.big);
+      final h = bd.getUint32(20, Endian.big);
+      if (w < 1 ||
+          h < 1 ||
+          w > _maxDecodeImageDimension ||
+          h > _maxDecodeImageDimension) {
+        return false;
+      }
+    }
+    return true;
+  }
 
   // ---------------------------------------------------------------------------
   // Bitmap asset helpers
@@ -1295,6 +1351,11 @@ abstract final class BrushFormatImporter {
     required String name,
     required String kind,
   }) {
+    if (rawBytes.isEmpty ||
+        rawBytes.length > _maxZipEntryBytes ||
+        !_hasSafePngHeaderDimensions(rawBytes)) {
+      return null;
+    }
     final decoded = img.decodeImage(rawBytes);
     if (decoded == null || decoded.width < 1 || decoded.height < 1) {
       return null;
@@ -1388,6 +1449,9 @@ class _KritaPresetMeta {
 /// Minimal Apple `bplist00` binary property list decoder supporting primitives,
 /// ASCII/UTF-16 strings, UIDs (`CF$UID`), arrays, and dictionaries.
 class _BinaryPlistReader {
+  static const int _maxVisits = 65536;
+  static const int _maxCollectionEntries = 65536;
+
   final Uint8List bytes;
   final ByteData data;
   late final int _offsetIntSize;
@@ -1396,6 +1460,9 @@ class _BinaryPlistReader {
   late final int _topObject;
   late final int _offsetTableOffset;
   late final List<int> _offsets;
+  final Map<int, Object?> _memo = <int, Object?>{};
+  final Set<int> _visiting = <int>{};
+  int _visits = 0;
 
   _BinaryPlistReader(this.bytes) : data = ByteData.sublistView(bytes);
 
@@ -1404,9 +1471,15 @@ class _BinaryPlistReader {
     final trailerStart = bytes.length - 32;
     _offsetIntSize = bytes[trailerStart + 6];
     _objectRefSize = bytes[trailerStart + 7];
-    _numObjects = _readUintBe(trailerStart + 8, 8);
-    _topObject = _readUintBe(trailerStart + 16, 8);
-    _offsetTableOffset = _readUintBe(trailerStart + 24, 8);
+    final numObjects = _readSafeNonNegativeInt(trailerStart + 8, 8);
+    final topObject = _readSafeNonNegativeInt(trailerStart + 16, 8);
+    final offsetTableOffset = _readSafeNonNegativeInt(trailerStart + 24, 8);
+    if (numObjects == null || topObject == null || offsetTableOffset == null) {
+      return null;
+    }
+    _numObjects = numObjects;
+    _topObject = topObject;
+    _offsetTableOffset = offsetTableOffset;
 
     if (_offsetIntSize < 1 ||
         _offsetIntSize > 8 ||
@@ -1414,26 +1487,50 @@ class _BinaryPlistReader {
         _objectRefSize > 8 ||
         _numObjects <= 0 ||
         _numObjects > 65536 ||
+        _topObject < 0 ||
         _topObject >= _numObjects) {
       return null;
     }
-    final tableEnd = _offsetTableOffset + _numObjects * _offsetIntSize;
-    if (_offsetTableOffset < 8 || tableEnd > trailerStart) {
+    if (_offsetTableOffset < 8 || _offsetTableOffset > trailerStart) {
+      return null;
+    }
+    if (_numObjects > (trailerStart - _offsetTableOffset) ~/ _offsetIntSize) {
       return null;
     }
 
-    _offsets = List<int>.generate(
-      _numObjects,
-      (i) =>
-          _readUintBe(_offsetTableOffset + i * _offsetIntSize, _offsetIntSize),
-      growable: false,
-    );
+    final parsedOffsets = <int>[];
+    for (int i = 0; i < _numObjects; i++) {
+      final entryOffset = _readSafeNonNegativeInt(
+        _offsetTableOffset + i * _offsetIntSize,
+        _offsetIntSize,
+      );
+      if (entryOffset == null) return null;
+      parsedOffsets.add(entryOffset);
+    }
+    _offsets = List<int>.unmodifiable(parsedOffsets);
 
     return _readObject(_topObject, 0);
   }
 
   Object? _readObject(int refIndex, int depth) {
-    if (depth > 32 || refIndex < 0 || refIndex >= _offsets.length) return null;
+    if (depth > 32 ||
+        refIndex < 0 ||
+        refIndex >= _offsets.length ||
+        ++_visits > _maxVisits) {
+      return null;
+    }
+    if (_memo.containsKey(refIndex)) return _memo[refIndex];
+    if (!_visiting.add(refIndex)) return null;
+    try {
+      final value = _decodeObjectAt(refIndex, depth);
+      _memo[refIndex] = value;
+      return value;
+    } finally {
+      _visiting.remove(refIndex);
+    }
+  }
+
+  Object? _decodeObjectAt(int refIndex, int depth) {
     final offset = _offsets[refIndex];
     if (offset < 8 || offset >= _offsetTableOffset) return null;
 
@@ -1447,30 +1544,37 @@ class _BinaryPlistReader {
         if (marker == 0x09) return true;
         return null;
       case 0x10:
+        if (low > 3) return null;
         final byteCount = 1 << low;
-        if (offset + 1 + byteCount > _offsetTableOffset) return null;
-        return _readUintBe(offset + 1, byteCount);
+        if (byteCount > _offsetTableOffset - (offset + 1)) return null;
+        return _readSafeNonNegativeInt(offset + 1, byteCount);
       case 0x20:
+        if (low > 3) return null;
         final byteCount = 1 << low;
-        if (offset + 1 + byteCount > _offsetTableOffset) return null;
+        if (byteCount > _offsetTableOffset - (offset + 1)) return null;
         if (byteCount == 4) return data.getFloat32(offset + 1, Endian.big);
         if (byteCount == 8) return data.getFloat64(offset + 1, Endian.big);
         return null;
       case 0x40:
-        final (:length, :dataOffset) = _readLength(offset, low);
-        if (dataOffset + length > _offsetTableOffset) return null;
+        final parsed = _readLength(offset, low);
+        if (parsed == null) return null;
+        final (:length, :dataOffset) = parsed;
+        if (length > _offsetTableOffset - dataOffset) return null;
         return Uint8List.sublistView(bytes, dataOffset, dataOffset + length);
       case 0x50:
-        final (:length, :dataOffset) = _readLength(offset, low);
-        if (dataOffset + length > _offsetTableOffset) return null;
+        final parsed = _readLength(offset, low);
+        if (parsed == null) return null;
+        final (:length, :dataOffset) = parsed;
+        if (length > _offsetTableOffset - dataOffset) return null;
         return ascii.decode(
           bytes.sublist(dataOffset, dataOffset + length),
           allowInvalid: true,
         );
       case 0x60:
-        final (:length, :dataOffset) = _readLength(offset, low);
-        final byteLen = length * 2;
-        if (dataOffset + byteLen > _offsetTableOffset) return null;
+        final parsed = _readLength(offset, low);
+        if (parsed == null) return null;
+        final (:length, :dataOffset) = parsed;
+        if (length > (_offsetTableOffset - dataOffset) ~/ 2) return null;
         final units = List<int>.generate(
           length,
           (i) => data.getUint16(dataOffset + i * 2, Endian.big),
@@ -1479,34 +1583,49 @@ class _BinaryPlistReader {
         return String.fromCharCodes(units);
       case 0x80:
         final byteCount = low + 1;
-        if (offset + 1 + byteCount > _offsetTableOffset) return null;
-        return <String, dynamic>{r'CF$UID': _readUintBe(offset + 1, byteCount)};
+        if (byteCount > 8 || byteCount > _offsetTableOffset - (offset + 1)) {
+          return null;
+        }
+        final uid = _readSafeNonNegativeInt(offset + 1, byteCount);
+        if (uid == null) return null;
+        return <String, dynamic>{r'CF$UID': uid};
       case 0xA0:
-        final (:length, :dataOffset) = _readLength(offset, low);
-        if (dataOffset + length * _objectRefSize > _offsetTableOffset) {
+        final parsed = _readLength(offset, low);
+        if (parsed == null) return null;
+        final (:length, :dataOffset) = parsed;
+        if (length > _maxCollectionEntries ||
+            length > (_offsetTableOffset - dataOffset) ~/ _objectRefSize) {
           return null;
         }
         return List<Object?>.generate(length, (i) {
-          final childRef = _readUintBe(
+          final childRef = _readSafeNonNegativeInt(
             dataOffset + i * _objectRefSize,
             _objectRefSize,
           );
+          if (childRef == null) return null;
           return _readObject(childRef, depth + 1);
         }, growable: false);
       case 0xD0:
-        final (:length, :dataOffset) = _readLength(offset, low);
+        final parsed = _readLength(offset, low);
+        if (parsed == null) return null;
+        final (:length, :dataOffset) = parsed;
+        if (length > _maxCollectionEntries ||
+            length >
+                (_offsetTableOffset - dataOffset) ~/ (_objectRefSize * 2)) {
+          return null;
+        }
         final keyTableBytes = length * _objectRefSize;
-        if (dataOffset + keyTableBytes * 2 > _offsetTableOffset) return null;
         final map = <String, dynamic>{};
         for (int i = 0; i < length; i++) {
-          final keyRef = _readUintBe(
+          final keyRef = _readSafeNonNegativeInt(
             dataOffset + i * _objectRefSize,
             _objectRefSize,
           );
-          final valRef = _readUintBe(
+          final valRef = _readSafeNonNegativeInt(
             dataOffset + keyTableBytes + i * _objectRefSize,
             _objectRefSize,
           );
+          if (keyRef == null || valRef == null) continue;
           final keyObj = _readObject(keyRef, depth + 1);
           if (keyObj != null) {
             map[keyObj.toString()] = _readObject(valRef, depth + 1);
@@ -1518,27 +1637,35 @@ class _BinaryPlistReader {
     }
   }
 
-  ({int length, int dataOffset}) _readLength(int offset, int low) {
+  ({int length, int dataOffset})? _readLength(int offset, int low) {
     if (low != 0x0F) return (length: low, dataOffset: offset + 1);
-    if (offset + 2 > _offsetTableOffset) {
-      return (length: 0, dataOffset: offset + 1);
-    }
+    if (offset + 2 > _offsetTableOffset) return null;
     final intMarker = bytes[offset + 1];
-    final sizeBytes = 1 << (intMarker & 0x0F);
-    if (offset + 2 + sizeBytes > _offsetTableOffset) {
-      return (length: 0, dataOffset: offset + 2);
-    }
-    return (
-      length: _readUintBe(offset + 2, sizeBytes),
-      dataOffset: offset + 2 + sizeBytes,
-    );
+    if ((intMarker & 0xF0) != 0x10) return null;
+    final sizeExponent = intMarker & 0x0F;
+    if (sizeExponent > 3) return null; // cap at 8 bytes (uint64)
+    final sizeBytes = 1 << sizeExponent;
+    if (sizeBytes > _offsetTableOffset - (offset + 2)) return null;
+    final length = _readSafeNonNegativeInt(offset + 2, sizeBytes);
+    if (length == null) return null;
+    return (length: length, dataOffset: offset + 2 + sizeBytes);
   }
 
-  int _readUintBe(int offset, int byteCount) {
+  /// Reads up to 8 big-endian bytes as a non-negative integer, returning null
+  /// if the value would overflow signed 64-bit integer range (or exceeds
+  /// 53-bit safe JS/Dart bounds for lengths/offsets).
+  int? _readSafeNonNegativeInt(int offset, int byteCount) {
+    if (byteCount < 1 || byteCount > 8 || offset + byteCount > bytes.length) {
+      return null;
+    }
+    if (byteCount == 8 && (bytes[offset] & 0x80) != 0) {
+      return null;
+    }
     var value = 0;
     for (int i = 0; i < byteCount; i++) {
       value = (value << 8) | bytes[offset + i];
     }
+    if (value < 0) return null;
     return value;
   }
 }
