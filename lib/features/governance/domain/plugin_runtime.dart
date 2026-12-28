@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import '../../../domain/models/workspace_governance.dart';
+import 'permission_broker.dart';
 import 'plugin_registry.dart';
 
 enum PluginExecutionStatus { completed, denied, timedOut, failed }
@@ -45,31 +46,123 @@ class PluginRuntimeContext {
   final PluginManifest manifest;
   final PluginRegistry registry;
   final PluginExecutionCancellation cancellation;
+  final PermissionBroker? permissionBroker;
 
   PluginRuntimeContext({
     required this.pluginId,
     required this.manifest,
     required this.registry,
     PluginExecutionCancellation? cancellation,
+    this.permissionBroker,
   }) : cancellation = cancellation ?? PluginExecutionCancellation();
+
+  /// Checks a brokered capability synchronously. Fails closed when no
+  /// [permissionBroker] is attached.
+  PermissionDecision checkPermission(
+    PermissionScope scope, {
+    String? resource,
+    String reason = '',
+  }) {
+    cancellation.throwIfCancelled();
+    final broker = permissionBroker;
+    if (broker == null) {
+      return PermissionDecision(
+        kind: PermissionDecisionKind.denied,
+        subjectId: pluginId,
+        scope: scope,
+        resource: resource,
+        reason: 'No PermissionBroker configured (fail-closed).',
+        decidedAt: DateTime.now().toUtc(),
+      );
+    }
+    return broker.checkSync(
+      pluginId,
+      scope,
+      resource: resource,
+      reason: reason,
+    );
+  }
+
+  /// Requests a brokered capability (invoking any interactive approval handler).
+  /// Fails closed when no [permissionBroker] is attached.
+  Future<PermissionDecision> requestPermission(
+    PermissionScope scope, {
+    String? resource,
+    String reason = '',
+  }) async {
+    cancellation.throwIfCancelled();
+    final broker = permissionBroker;
+    if (broker == null) {
+      return PermissionDecision(
+        kind: PermissionDecisionKind.denied,
+        subjectId: pluginId,
+        scope: scope,
+        resource: resource,
+        reason: 'No PermissionBroker configured (fail-closed).',
+        decidedAt: DateTime.now().toUtc(),
+      );
+    }
+    return broker.request(pluginId, scope, resource: resource, reason: reason);
+  }
 
   bool reserveStorage(int bytes) {
     cancellation.throwIfCancelled();
+    if (permissionBroker != null &&
+        permissionBroker!
+            .checkSync(
+              pluginId,
+              PermissionScope.workspaceWrite,
+              reason: 'Plugin storage reservation ($bytes bytes)',
+            )
+            .isDenied) {
+      return false;
+    }
     return registry.reserveStorage(pluginId, bytes);
   }
 
-  bool admitNetworkRequest() {
+  bool admitNetworkRequest({String? host}) {
     cancellation.throwIfCancelled();
+    if (permissionBroker != null &&
+        permissionBroker!
+            .checkSync(
+              pluginId,
+              PermissionScope.network,
+              resource: host,
+              reason: 'Plugin network request',
+            )
+            .isDenied) {
+      return false;
+    }
     return registry.admitNetworkRequest(pluginId);
   }
 
   bool subscribeEvent(PluginEventType event) {
     cancellation.throwIfCancelled();
+    if (permissionBroker != null &&
+        permissionBroker!
+            .checkSync(
+              pluginId,
+              PermissionScope.canvasRead,
+              reason: 'Plugin subscribe event ${event.name}',
+            )
+            .isDenied) {
+      return false;
+    }
     return registry.subscribeEvent(pluginId, event);
   }
 
   bool canReadEvent(PluginEventType event) {
     cancellation.throwIfCancelled();
+    if (permissionBroker != null &&
+        permissionBroker!
+            .checkSync(
+              pluginId,
+              PermissionScope.canvasRead,
+              reason: 'Plugin read event ${event.name}',
+            )
+            .isDenied) {
+      return false;
+    }
     return registry.canReadEvent(pluginId, event);
   }
 
@@ -82,14 +175,29 @@ typedef PluginCommandHandler =
 class PluginRuntimeHost {
   final PluginRegistry registry;
   final DateTime Function() clock;
+  final PermissionBroker? permissionBroker;
 
-  PluginRuntimeHost(this.registry, {DateTime Function()? clock})
-    : clock = clock ?? DateTime.now;
+  PluginRuntimeHost(
+    this.registry, {
+    DateTime Function()? clock,
+    this.permissionBroker,
+  }) : clock = clock ?? DateTime.now;
+
+  /// Maps a [PluginCommandType] to its required [PermissionScope].
+  static PermissionScope scopeForCommand(PluginCommandType type) =>
+      switch (type) {
+        PluginCommandType.createNode ||
+        PluginCommandType.updateNode ||
+        PluginCommandType.deleteNode => PermissionScope.canvasWrite,
+        PluginCommandType.exportDocument => PermissionScope.canvasRead,
+      };
 
   Future<PluginExecutionResult> execute(
     String pluginId,
     PluginCommand command, {
     required PluginCommandHandler handler,
+    PermissionScope? requiredScope,
+    String? resource,
   }) async {
     final startedAt = clock().toUtc();
     final registration = registry.find(pluginId);
@@ -99,6 +207,25 @@ class PluginRuntimeHost {
         error: 'Plugin is not enabled or command permission is missing.',
         elapsed: clock().toUtc().difference(startedAt),
       );
+    }
+
+    final broker = permissionBroker;
+    if (broker != null) {
+      final scope = requiredScope ?? scopeForCommand(command.type);
+      final decision = await broker.request(
+        pluginId,
+        scope,
+        resource: resource,
+        reason: 'Execute plugin command ${command.type.name}',
+      );
+      if (decision.isDenied) {
+        return PluginExecutionResult(
+          status: PluginExecutionStatus.denied,
+          error:
+              'Permission broker denied ${scope.name} for $pluginId: ${decision.reason}',
+          elapsed: clock().toUtc().difference(startedAt),
+        );
+      }
     }
 
     final timeout = Duration(
@@ -114,6 +241,7 @@ class PluginRuntimeHost {
             manifest: registration.manifest,
             registry: registry,
             cancellation: cancellation,
+            permissionBroker: broker,
           ),
         ),
       ).timeout(timeout);

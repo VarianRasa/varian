@@ -2783,6 +2783,7 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                     ),
                     child: AnimationAssistBar(
                       initialPayload: widget.initialPayload,
+                      onSentToMotion: () => _saveWorkspace(state),
                     ),
                   ),
                 ),
@@ -2802,6 +2803,7 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                 // Top Bar
                 StudioTopBar(
                   initialPayload: widget.initialPayload,
+                  onFlushDraft: () => _saveWorkspace(state),
                   onExit: () {
                     _saveWorkspace(state);
                     if (widget.embeddedInWorkspace) {
@@ -2836,7 +2838,10 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                     ],
                   ),
                 ),
-                AnimationAssistBar(initialPayload: widget.initialPayload),
+                AnimationAssistBar(
+                  initialPayload: widget.initialPayload,
+                  onSentToMotion: () => _saveWorkspace(state),
+                ),
               ],
             ),
 

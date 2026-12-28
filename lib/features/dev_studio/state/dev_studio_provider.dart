@@ -1,7 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../domain/models/design_tokens.dart';
+import '../../../domain/models/node.dart';
 import '../data/dev_local_workspace_bridge.dart';
 import '../domain/dev_assets_and_schemas.dart';
+import '../domain/dev_layout_ir.dart';
 import '../domain/dev_recursive_codegen.dart';
 import '../domain/dev_studio_models.dart';
 import '../domain/dev_token_exporter.dart';
@@ -206,5 +209,73 @@ class DevStudioMetaNotifier extends StateNotifier<DevStudioDocumentMeta> {
       next[nodeId] = cleaned;
     }
     state = state.copyWith(issueReferences: Map.unmodifiable(next));
+  }
+
+  /// Compares every [DevReadyStatus.readyForDev] node against its stored
+  /// [DevFrameSnapshot] via [DevLayoutIrBuilder.diffAgainstSnapshot] and
+  /// automatically flips diverged nodes to [DevReadyStatus.changedSinceHandoff].
+  ///
+  /// Returns the list of node IDs whose status was flipped.
+  List<String> reconcileNodeSnapshots(
+    List<CanvasNode> currentNodes, {
+    DesignTokenSet? tokenSet,
+  }) {
+    if (state.nodeStatuses.isEmpty || state.snapshots.isEmpty) {
+      return const [];
+    }
+    final nodesById = {for (final node in currentNodes) node.id: node};
+    final nextStatuses = Map<String, DevReadyStatus>.from(state.nodeStatuses);
+    final flipped = <String>[];
+
+    for (final entry in state.nodeStatuses.entries) {
+      if (entry.value != DevReadyStatus.readyForDev) continue;
+      final nodeId = entry.key;
+      final baseline = state.snapshots[nodeId];
+      if (baseline == null) continue;
+
+      final currentRoot = nodesById[nodeId];
+      if (currentRoot == null) {
+        nextStatuses[nodeId] = DevReadyStatus.changedSinceHandoff;
+        flipped.add(nodeId);
+        continue;
+      }
+
+      final diffs = DevLayoutIrBuilder.diffAgainstSnapshot(
+        baseline: baseline,
+        root: currentRoot,
+        allNodes: currentNodes,
+      );
+      if (diffs.isNotEmpty) {
+        nextStatuses[nodeId] = DevReadyStatus.changedSinceHandoff;
+        flipped.add(nodeId);
+        continue;
+      }
+
+      if (tokenSet != null) {
+        final ir = DevLayoutIrBuilder.build(
+          root: currentRoot,
+          allNodes: currentNodes,
+          designTokens: tokenSet,
+          meta: state,
+        );
+        if (ir.backgroundTokenName != null && ir.backgroundColor != null) {
+          final currentHex = DevLayoutIrBuilder.hexColor(ir.backgroundColor!);
+          final baselineEntry = baseline.nodes
+              .where((n) => n.id == nodeId)
+              .firstOrNull;
+          if (baselineEntry != null &&
+              baselineEntry.fillHex.isNotEmpty &&
+              baselineEntry.fillHex != currentHex) {
+            nextStatuses[nodeId] = DevReadyStatus.changedSinceHandoff;
+            flipped.add(nodeId);
+          }
+        }
+      }
+    }
+
+    if (flipped.isNotEmpty) {
+      state = state.copyWith(nodeStatuses: Map.unmodifiable(nextStatuses));
+    }
+    return List.unmodifiable(flipped);
   }
 }

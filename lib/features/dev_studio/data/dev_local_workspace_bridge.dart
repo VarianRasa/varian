@@ -1,10 +1,16 @@
 import 'package:flutter/foundation.dart';
 
 import '../../canvas/state/workspace_studio_provider.dart';
+import '../../mutation_review/domain/mutation_plan.dart';
+import '../../mutation_review/domain/mutation_plan_fingerprint.dart';
+import '../../terminal/domain/terminal_session.dart';
 import '../domain/dev_studio_models.dart';
 import 'dev_local_workspace_bridge_stub.dart'
     if (dart.library.io) 'dev_local_workspace_bridge_io.dart'
     as impl;
+
+/// Alias for [DevFileWritePlan] used by `MutationPlan`-gated local repo writes.
+typedef DevWritePlan = DevFileWritePlan;
 
 /// Auto-detected stack profile of a local repository linked to Dev Studio.
 @immutable
@@ -47,6 +53,64 @@ class DevFileWritePlan {
 
   int get addedLines => diffLines.where((l) => l.prefix == '+').length;
   int get removedLines => diffLines.where((l) => l.prefix == '-').length;
+
+  /// Canonical basis fingerprint of the target file at plan time.
+  String get basisFingerprint =>
+      DevLocalWorkspaceBridge.computeWriteBasisFingerprint(
+        relativePath: relativePath,
+        existedBefore: existedBefore,
+        previousContent: previousContent,
+      );
+}
+
+/// Snapshot recorded for a single applied local repository write so it can be
+/// cleanly undone (restoring exact previous bytes or deleting newly created
+/// files).
+@immutable
+class DevWriteUndoEntry {
+  final String planId;
+  final String rootPath;
+  final String relativePath;
+  final String resolvedPath;
+  final bool existedBefore;
+  final Uint8List? previousBytes;
+  final DateTime appliedAt;
+
+  const DevWriteUndoEntry({
+    required this.planId,
+    required this.rootPath,
+    required this.relativePath,
+    required this.resolvedPath,
+    required this.existedBefore,
+    required this.previousBytes,
+    required this.appliedAt,
+  });
+}
+
+/// In-memory LIFO undo journal for `MutationPlan`-gated local repo writes.
+class DevWriteUndoJournal {
+  final int maxEntries;
+  final List<DevWriteUndoEntry> _entries = [];
+
+  DevWriteUndoJournal({this.maxEntries = 32});
+
+  List<DevWriteUndoEntry> get entries => List.unmodifiable(_entries);
+  bool get isEmpty => _entries.isEmpty;
+  bool get isNotEmpty => _entries.isNotEmpty;
+  int get length => _entries.length;
+  DevWriteUndoEntry? get latest => _entries.isEmpty ? null : _entries.last;
+
+  void record(DevWriteUndoEntry entry) {
+    _entries.add(entry);
+    while (_entries.length > maxEntries) {
+      _entries.removeAt(0);
+    }
+  }
+
+  DevWriteUndoEntry? popLatest() =>
+      _entries.isEmpty ? null : _entries.removeLast();
+
+  void clear() => _entries.clear();
 }
 
 /// Result of running a single allowlisted command inside the local repo.
@@ -187,9 +251,59 @@ abstract final class DevCommandPolicy {
 }
 
 /// Cross-platform bridge for Desktop Local Repo Detection, Preview-Before-Write
-/// file sync, and sanitized Dev Command Runner. Cleanly degrades on Web.
+/// file sync, `MutationPlan`-gated atomic writes with undo journal, and
+/// sanitized Dev Command Runner. Cleanly degrades on Web.
 abstract final class DevLocalWorkspaceBridge {
+  /// Default in-memory undo journal for applied local repo writes.
+  static final DevWriteUndoJournal undoJournal = DevWriteUndoJournal();
+
+  static Future<MutationApplyResult<DevWritePlan, DevWriteUndoEntry>> Function(
+    MutationPlan<DevWritePlan> plan, {
+    required String rootPath,
+    required DevWriteUndoJournal journal,
+  })?
+  _ioApplyMutationPlan;
+
+  static Future<DevWriteUndoEntry?> Function({
+    required DevWriteUndoJournal journal,
+  })?
+  _ioUndoLastWrite;
+
+  static Future<int>? Function(TerminalSession session)? _ioWatchTerminalExit;
+
+  /// Registers desktop IO hooks when `dev_local_workspace_bridge_io.dart` is
+  /// active via conditional import. No-op on Web.
+  static void registerIoHooks({
+    required Future<MutationApplyResult<DevWritePlan, DevWriteUndoEntry>>
+    Function(
+      MutationPlan<DevWritePlan> plan, {
+      required String rootPath,
+      required DevWriteUndoJournal journal,
+    })
+    applyMutationPlan,
+    required Future<DevWriteUndoEntry?> Function({
+      required DevWriteUndoJournal journal,
+    })
+    undoLastWrite,
+    required Future<int>? Function(TerminalSession session) watchTerminalExit,
+  }) {
+    _ioApplyMutationPlan = applyMutationPlan;
+    _ioUndoLastWrite = undoLastWrite;
+    _ioWatchTerminalExit = watchTerminalExit;
+  }
+
   static bool get isSupported => impl.isLocalWorkspaceSupported;
+
+  /// Canonical basis fingerprint of a target file's pre-write state.
+  static String computeWriteBasisFingerprint({
+    required String relativePath,
+    required bool existedBefore,
+    required String previousContent,
+  }) => MutationPlanFingerprints.canonicalJson({
+    'relativePath': relativePath.trim().replaceAll('\\', '/'),
+    'existedBefore': existedBefore,
+    'previousContent': previousContent,
+  });
 
   static Future<DevLocalWorkspaceProfile> inspectWorkspace(String rootPath) =>
       impl.inspectLocalWorkspace(rootPath);
@@ -204,8 +318,104 @@ abstract final class DevLocalWorkspaceBridge {
     content: content,
   );
 
-  static Future<void> applyWrite(DevFileWritePlan plan) =>
-      impl.applyLocalFileWrite(plan);
+  /// Wraps a planned file write in a basis-guarded [MutationPlan].
+  static MutationPlan<DevWritePlan> buildWriteMutationPlan(DevWritePlan plan) {
+    final normPath = plan.relativePath.trim().replaceAll('\\', '/');
+    final entries = MutationDiff.derive(
+      {'existedBefore': plan.existedBefore, 'content': plan.previousContent},
+      {'existedBefore': true, 'content': plan.nextContent},
+      nodeId: normPath,
+    );
+    return MutationPlan<DevWritePlan>(
+      id: 'dev-write-${normPath.replaceAll('/', '_')}-${plan.nextContent.length}',
+      label: plan.existedBefore ? 'Update $normPath' : 'Create $normPath',
+      createdAt: DateTime.now().toUtc(),
+      entries: entries,
+      subjectIds: [normPath],
+      basisGuard: MutationPlanBasis.canvasFingerprint(plan.basisFingerprint),
+      bindings: [plan],
+    );
+  }
+
+  /// Applies a [MutationPlan<DevWritePlan>] after verifying the target file's
+  /// on-disk basis fingerprint has not drifted since planning, and records a
+  /// reversible [DevWriteUndoEntry] in [journal] (or [undoJournal]).
+  static Future<MutationApplyResult<DevWritePlan, DevWriteUndoEntry>>
+  applyMutationPlan(
+    MutationPlan<DevWritePlan> plan, {
+    required String rootPath,
+    DevWriteUndoJournal? journal,
+  }) async {
+    if (!isSupported) {
+      return const MutationApplyRejected<DevWritePlan, DevWriteUndoEntry>(
+        MutationPlanRejectionReason.gateBlocked,
+        detail:
+            'Direct repository file writes are available on Desktop builds.',
+      );
+    }
+    final hook = _ioApplyMutationPlan;
+    if (hook == null) {
+      return const MutationApplyRejected<DevWritePlan, DevWriteUndoEntry>(
+        MutationPlanRejectionReason.gateBlocked,
+        detail: 'Local repository write handler is not initialized.',
+      );
+    }
+    return hook(plan, rootPath: rootPath, journal: journal ?? undoJournal);
+  }
+
+  /// Reverts the most recent write recorded in [journal] (or [undoJournal]),
+  /// restoring exact previous bytes or deleting a newly created file.
+  static Future<DevWriteUndoEntry?> undoLastWrite({
+    DevWriteUndoJournal? journal,
+  }) async {
+    if (!isSupported) {
+      throw UnsupportedError(
+        'Undo local repository write is available on Desktop builds.',
+      );
+    }
+    final hook = _ioUndoLastWrite;
+    if (hook == null) return null;
+    return hook(journal: journal ?? undoJournal);
+  }
+
+  /// Backward-compatible write API that routes through [buildWriteMutationPlan]
+  /// and [applyMutationPlan] with basis verification and undo journaling.
+  static Future<void> applyWrite(DevFileWritePlan plan) async {
+    if (!isSupported) {
+      await impl.applyLocalFileWrite(plan);
+      return;
+    }
+    final mutationPlan = buildWriteMutationPlan(plan);
+    final result = await applyMutationPlan(
+      mutationPlan,
+      rootPath: plan.rootPath,
+    );
+    switch (result) {
+      case MutationApplyApplied<DevWritePlan, DevWriteUndoEntry>():
+        return;
+      case MutationApplyRejected<DevWritePlan, DevWriteUndoEntry>(
+        reason: final reason,
+        detail: final detail,
+      ):
+        switch (reason) {
+          case MutationPlanRejectionReason.invalidPlanInput:
+            throw ArgumentError(detail ?? reason.userMessage);
+          case MutationPlanRejectionReason.gateBlocked:
+            throw UnsupportedError(detail ?? reason.userMessage);
+          case MutationPlanRejectionReason.staleBasis:
+          case MutationPlanRejectionReason.noChanges:
+          case MutationPlanRejectionReason.applyFailed:
+            throw StateError(detail ?? reason.userMessage);
+        }
+    }
+  }
+
+  /// Returns the child exit-code future for a desktop streaming
+  /// [TerminalSession], or null on Web / custom sessions without an exit hook.
+  static Future<int>? watchTerminalExit(TerminalSession session) {
+    if (!isSupported) return null;
+    return _ioWatchTerminalExit?.call(session);
+  }
 
   static Future<DevCommandRunResult> runCommand({
     required String workingDirectory,

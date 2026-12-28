@@ -1,21 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
-import 'dart:typed_data';
 
 import 'package:path_provider/path_provider.dart';
 
-import '../../project_files/data/journal_secret_store_io.dart';
-import '../../project_files/data/journal_secret_wiring_io.dart';
-import '../../project_files/data/project_file_mcp_tools.dart';
-import '../../project_files/data/project_file_store.dart';
-import '../../project_files/domain/project_file_service.dart';
 import '../domain/ai_agent_registry.dart';
 import '../domain/ai_canvas_agent_tools.dart';
 import 'ai_agent_hermes_profile_io.dart';
-import 'ai_agent_mcp_stdio_bridge.dart';
 import 'ai_agent_runtime_contract.dart';
+import 'varian_mcp_server_io.dart';
 
 AIAgentRuntime createAIAgentRuntime({
   Directory? hermesRootDirectoryOverride,
@@ -262,7 +255,7 @@ class _ACPConnection {
   final Set<String> _projectsWithConversations = {};
   final Map<String, List<AIAgentSessionConfigOption>> _configOptionsByProject =
       {};
-  final Map<String, _AIAgentMcpServer> _canvasToolServers = {};
+  final Map<String, VarianMcpServer> _canvasToolServers = {};
   final Map<String, String> _knownCanvasToolCalls = {};
   Future<void> _promptQueue = Future<void>.value();
   Process? _process;
@@ -751,7 +744,7 @@ class _ACPConnection {
     await projectWorkspace.create(recursive: true);
     final server = canvasToolHandler == null
         ? null
-        : await _AIAgentMcpServer.start(canvasToolHandler);
+        : await VarianMcpServer.startInternal(canvasToolHandler);
     Map<String, dynamic> session;
     try {
       session = await _request('session/new', {
@@ -1133,294 +1126,6 @@ class _ACPConnection {
         await workspace.delete(recursive: true);
       } catch (_) {}
     }
-  }
-}
-
-class _AIAgentMcpServer {
-  static const _maxRequestBytes = 256 * 1024;
-  static const _defaultProtocolVersion = '2025-11-25';
-  static const _handshakeVersions = <String>{
-    '2024-11-05',
-    '2025-03-26',
-    '2025-06-18',
-    '2025-11-25',
-  };
-
-  final HttpServer _server;
-  final String _path;
-  final String _token;
-  String _protocolVersion = _defaultProtocolVersion;
-  AIAgentCanvasToolHandler? _handler;
-  late final StreamSubscription<HttpRequest> _subscription;
-
-  /// In-memory project-file service for the MCP parity tools. The app's
-  /// repo files live on the desktop filesystem; the bridge serves the
-  /// same core service over this store so behavior matches the CLI
-  /// contract in tests and in sessions without a repo checkout. The
-  /// core rules (dry-run default, confirmed gate, exit codes) are the
-  /// ones proven by project_file_service_test.
-  ///
-  /// Journal authentication (phase-3 wiring gate): this surface is a
-  /// PERSISTENT MCP write surface (`requireJournalSecret: true` on
-  /// both the store and the service). A confirmed apply loads the
-  /// persistent secret from `JournalSecretStore` (per-user support
-  /// directory, outside any repo checkout — see that file's threat
-  /// model) and stamps it; when the secret cannot be established the
-  /// confirmed apply is refused by name (`journalSecretUnavailable`)
-  /// instead of writing an unauthenticated journal. Dry-runs and
-  /// `validate`/`diff` never touch the secret.
-  late final ProjectFileService _projectFileService = ProjectFileService(
-    store: MemoryProjectFileStore.requiredSecret(null, _journalSecret),
-    journalSecret: _journalSecret,
-    requireJournalSecret: true,
-  );
-
-  /// Persistent journal secret loaded at [start]; null when it could
-  /// not be established (writes then refuse by name, reads still work).
-  final String? _journalSecret;
-
-  _AIAgentMcpServer._(
-    this._server,
-    this._path,
-    this._token,
-    this._handler,
-    this._journalSecret,
-  ) {
-    _subscription = _server.listen((request) {
-      unawaited(_handle(request));
-    });
-  }
-
-  static Future<_AIAgentMcpServer> start(
-    AIAgentCanvasToolHandler handler,
-  ) async {
-    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    final random = Random.secure();
-    final path = base64Url
-        .encode(List<int>.generate(24, (_) => random.nextInt(256)))
-        .replaceAll('=', '');
-    final token = base64Url
-        .encode(List<int>.generate(32, (_) => random.nextInt(256)))
-        .replaceAll('=', '');
-    // Phase-3 wiring gate: establish the persistent journal secret
-    // ONCE for this bridge (minted on first use, reused after).
-    // Failure leaves the secret null: confirmed applies then refuse
-    // by name (`journalSecretUnavailable`) while read-only tools
-    // keep working — never an unauthenticated write.
-    String? journalSecret;
-    try {
-      journalSecret = await loadProductionJournalSecret();
-    } on JournalSecretFailure {
-      journalSecret = null;
-    } on FileSystemException {
-      journalSecret = null;
-    } on Object {
-      journalSecret = null;
-    }
-    return _AIAgentMcpServer._(
-      server,
-      '/mcp/$path',
-      token,
-      handler,
-      journalSecret,
-    );
-  }
-
-  Map<String, Object?> get acpConfiguration => {
-    'type': 'http',
-    'name': 'varian_canvas',
-    'url': 'http://${_server.address.address}:${_server.port}$_path',
-    'headers': [
-      {'name': 'Authorization', 'value': 'Bearer $_token'},
-    ],
-  };
-
-  Map<String, Object?> stdioAcpConfiguration(String pythonExecutable) =>
-      aiAgentMcpStdioConfiguration(
-        command: pythonExecutable,
-        url: 'http://${_server.address.address}:${_server.port}$_path',
-        token: _token,
-      );
-
-  void updateHandler(AIAgentCanvasToolHandler? handler) {
-    _handler = handler;
-  }
-
-  Future<void> _handle(HttpRequest request) async {
-    final remoteAddress = request.connectionInfo?.remoteAddress;
-    if (remoteAddress == null || !remoteAddress.isLoopback) {
-      request.response.statusCode = HttpStatus.forbidden;
-      await request.response.close();
-      return;
-    }
-    if (request.uri.path != _path) {
-      request.response.statusCode = HttpStatus.notFound;
-      await request.response.close();
-      return;
-    }
-    if (request.method != 'POST') {
-      request.response.statusCode = HttpStatus.methodNotAllowed;
-      request.response.headers.set(HttpHeaders.allowHeader, 'POST');
-      await request.response.close();
-      return;
-    }
-    if (request.headers.value(HttpHeaders.authorizationHeader) !=
-        'Bearer $_token') {
-      request.response.statusCode = HttpStatus.unauthorized;
-      await request.response.close();
-      return;
-    }
-
-    final body = BytesBuilder(copy: false);
-    await for (final chunk in request) {
-      if (body.length + chunk.length > _maxRequestBytes) {
-        request.response.statusCode = HttpStatus.requestEntityTooLarge;
-        await request.response.close();
-        return;
-      }
-      body.add(chunk);
-    }
-
-    Object? decoded;
-    try {
-      decoded = jsonDecode(utf8.decode(body.takeBytes()));
-    } on FormatException {
-      decoded = null;
-    }
-    if (decoded is! Map) {
-      await _writeJson(request.response, {
-        'jsonrpc': '2.0',
-        'id': null,
-        'error': {'code': -32700, 'message': 'Invalid JSON-RPC request.'},
-      });
-      return;
-    }
-    final message = Map<String, dynamic>.from(decoded);
-    final method = message['method']?.toString();
-    if (method == null || method.isEmpty) {
-      await _writeJson(request.response, {
-        'jsonrpc': '2.0',
-        'id': message['id'],
-        'error': {'code': -32600, 'message': 'Method is required.'},
-      });
-      return;
-    }
-    if (method.startsWith('notifications/')) {
-      request.response.statusCode = HttpStatus.accepted;
-      await request.response.close();
-      return;
-    }
-    final id = message['id'];
-    final params = message['params'] is Map
-        ? Map<String, dynamic>.from(message['params'] as Map)
-        : const <String, dynamic>{};
-    try {
-      final result = await _dispatch(method, params);
-      await _writeJson(request.response, {
-        'jsonrpc': '2.0',
-        'id': id,
-        'result': result,
-      });
-    } catch (error) {
-      await _writeJson(request.response, {
-        'jsonrpc': '2.0',
-        'id': id,
-        'error': {
-          'code': -32603,
-          'message': _safeErrorText(error) ?? 'Canvas tool request failed.',
-        },
-      });
-    }
-  }
-
-  Future<Map<String, dynamic>> _dispatch(
-    String method,
-    Map<String, dynamic> params,
-  ) async {
-    switch (method) {
-      case 'initialize':
-        final requested = params['protocolVersion']?.toString();
-        _protocolVersion = _handshakeVersions.contains(requested)
-            ? requested!
-            : _defaultProtocolVersion;
-        return {
-          'protocolVersion': _protocolVersion,
-          'capabilities': {
-            'tools': {'listChanged': false},
-          },
-          'serverInfo': {'name': 'varian_canvas', 'version': '1.0.0'},
-        };
-      case 'ping':
-        return const {};
-      case 'tools/list':
-        return {
-          'tools': [...aiCanvasAgentMcpTools, ...projectFileMcpTools],
-        };
-      case 'tools/call':
-        final name = params['name']?.toString();
-        final rawArguments = params['arguments'];
-        if (rawArguments != null && rawArguments is! Map) {
-          return _toolResult({
-            'ok': false,
-            'error': 'Tool arguments must be an object.',
-          });
-        }
-        final arguments = rawArguments == null
-            ? <String, dynamic>{}
-            : Map<String, dynamic>.from(rawArguments as Map);
-        // Fase 3 project-file parity (spec §7 task 7): same bridge,
-        // same token/path/method allowlist/256KB bound; apply needs
-        // confirmed:true inside handleProjectFileMcpTool.
-        if (name != null &&
-            projectFileMcpTools.any((tool) => tool['name'] == name)) {
-          final result = await handleProjectFileMcpTool(
-            _projectFileService,
-            name,
-            arguments,
-          );
-          return _toolResult(result);
-        }
-        final definition = aiCanvasAgentTools
-            .where((tool) => tool.name == name)
-            .firstOrNull;
-        if (definition == null) {
-          return _toolResult({'ok': false, 'error': 'Unknown canvas tool.'});
-        }
-        final handler = _handler;
-        if (handler == null) {
-          return _toolResult({
-            'ok': false,
-            'error': 'Canvas tools are not available for this request.',
-          });
-        }
-        final result = await handler(definition.name, arguments);
-        return _toolResult(result);
-      default:
-        throw const FormatException('Unsupported MCP method.');
-    }
-  }
-
-  Map<String, dynamic> _toolResult(Map<String, dynamic> result) => {
-    'content': [
-      {'type': 'text', 'text': jsonEncode(result)},
-    ],
-    'isError': result['ok'] == false,
-  };
-
-  Future<void> _writeJson(
-    HttpResponse response,
-    Map<String, Object?> body,
-  ) async {
-    response.statusCode = HttpStatus.ok;
-    response.headers.contentType = ContentType.json;
-    response.headers.set('MCP-Protocol-Version', _protocolVersion);
-    response.write(jsonEncode(body));
-    await response.close();
-  }
-
-  Future<void> close() async {
-    await _subscription.cancel();
-    await _server.close(force: true);
   }
 }
 

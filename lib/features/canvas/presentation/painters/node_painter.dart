@@ -33,6 +33,7 @@ import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/domain/models/stacki_style.dart';
 import '../../utils/brush_path_smoother.dart';
 import 'package:varian/features/canvas/utils/canvas_image_cache.dart';
+import 'package:varian/features/media/domain/image_background_remover.dart';
 import 'arrowhead_painter.dart';
 import 'edge_painter.dart';
 import 'stacki_style_painter.dart';
@@ -4572,12 +4573,22 @@ class NodePainter {
         ? node.payload as ImagePayload
         : ImagePayload();
     final rect = Rect.fromLTWH(0, 0, node.width, node.height);
+    final hasMockup = payload.mockupFrame != ImageMockupFrame.none;
+    final mockupSpec = hasMockup
+        ? _computeImageMockupLayout(payload.mockupFrame, rect)
+        : null;
+    final imageRect = mockupSpec?.contentRect ?? rect;
 
-    // Calculate corner radius RRect
+    // Calculate corner radius RRect for default (non-shaped) bounds
     final RRect rrect;
-    if (payload.independentCorners) {
+    if (mockupSpec != null) {
+      rrect = RRect.fromRectAndRadius(
+        imageRect,
+        Radius.circular(mockupSpec.contentCornerRadius),
+      );
+    } else if (payload.independentCorners) {
       rrect = RRect.fromRectAndCorners(
-        rect,
+        imageRect,
         topLeft: Radius.circular(payload.topLeftRadius),
         topRight: Radius.circular(payload.topRightRadius),
         bottomRight: Radius.circular(payload.bottomRightRadius),
@@ -4585,10 +4596,12 @@ class NodePainter {
       );
     } else {
       rrect = RRect.fromRectAndRadius(
-        rect,
+        imageRect,
         Radius.circular(payload.cornerRadius),
       );
     }
+
+    final shapeMaskPath = buildImageShapeMaskPath(payload.shapeMask, imageRect);
 
     // Drop shadow
     if (payload.hasShadow && payload.shadowBlur > 0) {
@@ -4597,8 +4610,19 @@ class NodePainter {
         ..maskFilter = MaskFilter.blur(BlurStyle.normal, payload.shadowBlur);
       canvas.save();
       canvas.translate(payload.shadowOffsetX, payload.shadowOffsetY);
-      canvas.drawRRect(rrect, shadowPaint);
+      if (mockupSpec != null) {
+        canvas.drawRRect(mockupSpec.outerShell, shadowPaint);
+      } else if (shapeMaskPath != null) {
+        canvas.drawPath(shapeMaskPath, shadowPaint);
+      } else {
+        canvas.drawRRect(rrect, shadowPaint);
+      }
       canvas.restore();
+    }
+
+    // Mockup background chrome shell (behind the photo viewport)
+    if (mockupSpec != null) {
+      _paintImageMockupBackdrop(canvas, payload.mockupFrame, rect, mockupSpec);
     }
 
     final imageKey =
@@ -4641,19 +4665,23 @@ class NodePainter {
       }
     }
 
-    // Clip to rounded borders
+    // Clip to shape mask (when set) or rounded borders
     canvas.save();
-    canvas.clipRRect(rrect);
+    if (shapeMaskPath != null) {
+      canvas.clipPath(shapeMaskPath);
+    } else {
+      canvas.clipRRect(rrect);
+    }
 
     if (cachedImg != null) {
       // Setup image paint with filter effects
       final imagePaint = Paint();
 
-      // Flips
+      // Flips (centered inside imageRect)
       if (payload.flipHorizontal || payload.flipVertical) {
         canvas.translate(
-          payload.flipHorizontal ? node.width : 0,
-          payload.flipVertical ? node.height : 0,
+          payload.flipHorizontal ? imageRect.left + imageRect.right : 0,
+          payload.flipVertical ? imageRect.top + imageRect.bottom : 0,
         );
         canvas.scale(
           payload.flipHorizontal ? -1 : 1,
@@ -4661,7 +4689,7 @@ class NodePainter {
         );
       }
 
-      // Matrix color filter (Grayscale, Sepia, Invert, Brightness, Contrast)
+      // Matrix color filter (Grayscale, Sepia, Invert, Brightness, Contrast, filterPresetId)
       final matrix = _calculateColorFilterMatrix(payload);
       if (matrix != null) {
         imagePaint.colorFilter = ColorFilter.matrix(matrix);
@@ -4680,20 +4708,21 @@ class NodePainter {
       // Calculate source & destination rect based on BoxFit & crop factors
       final srcRect = _imageCropRect(payload, cachedImg);
 
-      final dstRect = _applyBoxFit(
+      final localDstRect = _applyBoxFit(
         payload.fit,
         srcRect.size,
-        rect.size,
+        imageRect.size,
         focalPointX: payload.focalPointX,
         focalPointY: payload.focalPointY,
       );
+      final dstRect = localDstRect.shift(imageRect.topLeft);
 
       final maskIsReady =
           backgroundMask != null &&
           backgroundMask.enabled &&
           cachedMask != null;
       if (maskIsReady) {
-        canvas.saveLayer(rect, Paint());
+        canvas.saveLayer(imageRect, Paint());
       }
       canvas.drawImageRect(cachedImg, srcRect, dstRect, imagePaint);
       if (maskIsReady) {
@@ -4710,19 +4739,15 @@ class NodePainter {
     } else {
       // Placeholder background when loading or without image
       final bgPaint = Paint()..color = const Color(0xFF262C38);
-      canvas.drawRect(rect, bgPaint);
+      canvas.drawRect(imageRect, bgPaint);
 
       // Grid background accent
       final linePaint = Paint()
         ..color = const Color(0xFF333C4D)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.0;
-      canvas.drawLine(
-        const Offset(0, 0),
-        Offset(node.width, node.height),
-        linePaint,
-      );
-      canvas.drawLine(Offset(0, node.height), Offset(node.width, 0), linePaint);
+      canvas.drawLine(imageRect.topLeft, imageRect.bottomRight, linePaint);
+      canvas.drawLine(imageRect.bottomLeft, imageRect.topRight, linePaint);
 
       // Placeholder icon & label
       final textSpan = TextSpan(
@@ -4744,13 +4769,13 @@ class NodePainter {
         text: textSpan,
         textAlign: TextAlign.center,
         textDirection: TextDirection.ltr,
-      )..layout(maxWidth: max(10.0, node.width - 24));
+      )..layout(maxWidth: max(10.0, imageRect.width - 24));
 
       textPainter.paint(
         canvas,
         Offset(
-          (node.width - textPainter.width) / 2,
-          (node.height - textPainter.height) / 2,
+          imageRect.left + (imageRect.width - textPainter.width) / 2,
+          imageRect.top + (imageRect.height - textPainter.height) / 2,
         ),
       );
     }
@@ -4762,9 +4787,9 @@ class NodePainter {
             payload.descriptionPlacement == 'inside')) {
       const captionHeight = 24.0;
       final captionBar = Rect.fromLTWH(
-        0,
-        node.height - captionHeight,
-        node.width,
+        imageRect.left,
+        imageRect.bottom - captionHeight,
+        imageRect.width,
         captionHeight,
       );
       canvas.drawRect(
@@ -4785,12 +4810,12 @@ class NodePainter {
         textDirection: TextDirection.ltr,
         maxLines: 1,
         ellipsis: '…',
-      )..layout(maxWidth: max(10.0, node.width - 16));
+      )..layout(maxWidth: max(10.0, imageRect.width - 16));
       captionPainter.paint(
         canvas,
         Offset(
-          8,
-          node.height -
+          imageRect.left + 8,
+          imageRect.bottom -
               captionHeight +
               (captionHeight - captionPainter.height) / 2,
         ),
@@ -4799,6 +4824,16 @@ class NodePainter {
 
     canvas.restore();
 
+    // Foreground mockup chrome details (notches, camera dots, browser dots, chin)
+    if (mockupSpec != null) {
+      _paintImageMockupForeground(
+        canvas,
+        payload.mockupFrame,
+        rect,
+        mockupSpec,
+      );
+    }
+
     // Border Stroke
     if (payload.strokeColor != null && payload.strokeWidth > 0) {
       final borderPaint = Paint()
@@ -4806,7 +4841,27 @@ class NodePainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = payload.strokeWidth;
 
-      if (payload.strokeStyle == StrokeStyle.dashed) {
+      if (shapeMaskPath != null) {
+        if (payload.strokeStyle == StrokeStyle.dashed) {
+          _drawDashedPath(
+            canvas,
+            shapeMaskPath,
+            borderPaint,
+            dashWidth: 6,
+            dashSpace: 4,
+          );
+        } else if (payload.strokeStyle == StrokeStyle.dotted) {
+          _drawDashedPath(
+            canvas,
+            shapeMaskPath,
+            borderPaint,
+            dashWidth: 2,
+            dashSpace: 3,
+          );
+        } else {
+          canvas.drawPath(shapeMaskPath, borderPaint);
+        }
+      } else if (payload.strokeStyle == StrokeStyle.dashed) {
         final path = Path()..addRRect(rrect);
         _drawDashedPath(canvas, path, borderPaint, dashWidth: 6, dashSpace: 4);
       } else if (payload.strokeStyle == StrokeStyle.dotted) {
@@ -4815,6 +4870,417 @@ class NodePainter {
       } else {
         canvas.drawRRect(rrect, borderPaint);
       }
+    }
+  }
+
+  /// Builds the vector clip [Path] for Canva [ImageShapeMask] variants, or
+  /// returns `null` when [mask] is [ImageShapeMask.none].
+  @visibleForTesting
+  static Path? buildImageShapeMaskPath(ImageShapeMask mask, Rect rect) {
+    if (mask == ImageShapeMask.none || rect.width <= 0 || rect.height <= 0) {
+      return null;
+    }
+    final minSide = min(rect.width, rect.height);
+    switch (mask) {
+      case ImageShapeMask.none:
+        return null;
+      case ImageShapeMask.circle:
+        return Path()
+          ..addOval(Rect.fromCircle(center: rect.center, radius: minSide / 2));
+      case ImageShapeMask.roundedRect:
+        return Path()..addRRect(
+          RRect.fromRectAndRadius(rect, Radius.circular(minSide * 0.16)),
+        );
+      case ImageShapeMask.pill:
+        return Path()..addRRect(
+          RRect.fromRectAndRadius(rect, Radius.circular(minSide / 2)),
+        );
+      case ImageShapeMask.arch:
+        final archRadius = min(rect.width / 2, rect.height * 0.5);
+        return Path()
+          ..moveTo(rect.left, rect.bottom)
+          ..lineTo(rect.left, rect.top + archRadius)
+          ..arcToPoint(
+            Offset(rect.right, rect.top + archRadius),
+            radius: Radius.circular(archRadius),
+            clockwise: true,
+          )
+          ..lineTo(rect.right, rect.bottom)
+          ..close();
+      case ImageShapeMask.hexagon:
+        final cx = rect.center.dx;
+        final cy = rect.center.dy;
+        final rx = rect.width / 2;
+        final ry = rect.height / 2;
+        final path = Path();
+        for (var i = 0; i < 6; i++) {
+          final angle = (math.pi / 3) * i - (math.pi / 2);
+          final px = cx + rx * math.cos(angle);
+          final py = cy + ry * math.sin(angle);
+          if (i == 0) {
+            path.moveTo(px, py);
+          } else {
+            path.lineTo(px, py);
+          }
+        }
+        path.close();
+        return path;
+      case ImageShapeMask.star:
+        final cx = rect.center.dx;
+        final cy = rect.center.dy;
+        final outerR = minSide / 2;
+        final innerR = outerR * 0.42;
+        final path = Path();
+        for (var i = 0; i < 10; i++) {
+          final r = i.isEven ? outerR : innerR;
+          final angle = (math.pi / 5) * i - (math.pi / 2);
+          final px = cx + r * math.cos(angle);
+          final py = cy + r * math.sin(angle);
+          if (i == 0) {
+            path.moveTo(px, py);
+          } else {
+            path.lineTo(px, py);
+          }
+        }
+        path.close();
+        return path;
+    }
+  }
+
+  static ({RRect outerShell, Rect contentRect, double contentCornerRadius})
+  _computeImageMockupLayout(ImageMockupFrame frame, Rect rect) {
+    final w = rect.width;
+    final h = rect.height;
+    final minSide = min(w, h);
+    switch (frame) {
+      case ImageMockupFrame.phone:
+        final bezel = (minSide * 0.055).clamp(6.0, 18.0);
+        final outerRadius = (minSide * 0.14).clamp(14.0, 36.0);
+        final contentRadius = max(4.0, outerRadius - bezel * 0.7);
+        return (
+          outerShell: RRect.fromRectAndRadius(
+            rect,
+            Radius.circular(outerRadius),
+          ),
+          contentRect: Rect.fromLTWH(
+            rect.left + bezel,
+            rect.top + bezel,
+            max(8.0, w - bezel * 2),
+            max(8.0, h - bezel * 2),
+          ),
+          contentCornerRadius: contentRadius,
+        );
+      case ImageMockupFrame.laptop:
+        final baseH = (h * 0.085).clamp(10.0, 24.0);
+        final lidInsetX = (w * 0.065).clamp(8.0, 28.0);
+        final bezel = (minSide * 0.04).clamp(6.0, 14.0);
+        final lidRect = Rect.fromLTWH(
+          rect.left + lidInsetX,
+          rect.top,
+          max(16.0, w - lidInsetX * 2),
+          max(16.0, h - baseH),
+        );
+        return (
+          outerShell: RRect.fromRectAndRadius(
+            lidRect,
+            const Radius.circular(10),
+          ),
+          contentRect: Rect.fromLTWH(
+            lidRect.left + bezel,
+            lidRect.top + bezel,
+            max(8.0, lidRect.width - bezel * 2),
+            max(8.0, lidRect.height - bezel * 1.8),
+          ),
+          contentCornerRadius: 4.0,
+        );
+      case ImageMockupFrame.browser:
+        final topBarH = (h * 0.11).clamp(22.0, 34.0);
+        return (
+          outerShell: RRect.fromRectAndRadius(rect, const Radius.circular(10)),
+          contentRect: Rect.fromLTWH(
+            rect.left + 1.5,
+            rect.top + topBarH,
+            max(8.0, w - 3.0),
+            max(8.0, h - topBarH - 1.5),
+          ),
+          contentCornerRadius: 2.0,
+        );
+      case ImageMockupFrame.polaroid:
+        final sidePad = (minSide * 0.065).clamp(8.0, 22.0);
+        final bottomChin = (h * 0.19).clamp(24.0, 64.0);
+        return (
+          outerShell: RRect.fromRectAndRadius(rect, const Radius.circular(3)),
+          contentRect: Rect.fromLTWH(
+            rect.left + sidePad,
+            rect.top + sidePad,
+            max(8.0, w - sidePad * 2),
+            max(8.0, h - sidePad - bottomChin),
+          ),
+          contentCornerRadius: 1.5,
+        );
+      case ImageMockupFrame.printCard:
+        final matPad = (minSide * 0.08).clamp(10.0, 26.0);
+        return (
+          outerShell: RRect.fromRectAndRadius(rect, const Radius.circular(6)),
+          contentRect: Rect.fromLTWH(
+            rect.left + matPad,
+            rect.top + matPad,
+            max(8.0, w - matPad * 2),
+            max(8.0, h - matPad * 2),
+          ),
+          contentCornerRadius: 2.0,
+        );
+      case ImageMockupFrame.none:
+        return (
+          outerShell: RRect.fromRectAndRadius(rect, Radius.zero),
+          contentRect: rect,
+          contentCornerRadius: 0.0,
+        );
+    }
+  }
+
+  static void _paintImageMockupBackdrop(
+    Canvas canvas,
+    ImageMockupFrame frame,
+    Rect rect,
+    ({RRect outerShell, Rect contentRect, double contentCornerRadius}) spec,
+  ) {
+    switch (frame) {
+      case ImageMockupFrame.phone:
+        canvas.drawRRect(
+          spec.outerShell,
+          Paint()..color = const Color(0xFF11141B),
+        );
+        canvas.drawRRect(
+          spec.outerShell,
+          Paint()
+            ..color = const Color(0xFF475569)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.5,
+        );
+      case ImageMockupFrame.laptop:
+        canvas.drawRRect(
+          spec.outerShell,
+          Paint()..color = const Color(0xFF131720),
+        );
+        canvas.drawRRect(
+          spec.outerShell,
+          Paint()
+            ..color = const Color(0xFF475569)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.2,
+        );
+        // Metallic bottom deck / hinge
+        final baseH = max(8.0, rect.bottom - spec.outerShell.bottom);
+        final baseRect = Rect.fromLTWH(
+          rect.left,
+          rect.bottom - baseH,
+          rect.width,
+          baseH,
+        );
+        final baseRRect = RRect.fromRectAndCorners(
+          baseRect,
+          topLeft: const Radius.circular(2),
+          topRight: const Radius.circular(2),
+          bottomLeft: Radius.circular(baseH * 0.6),
+          bottomRight: Radius.circular(baseH * 0.6),
+        );
+        canvas.drawRRect(baseRRect, Paint()..color = const Color(0xFFCBD5E1));
+        canvas.drawRRect(
+          baseRRect,
+          Paint()
+            ..color = const Color(0xFF64748B)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.0,
+        );
+        // Center thumb notch
+        final notchW = (rect.width * 0.14).clamp(24.0, 64.0);
+        canvas.drawRRect(
+          RRect.fromRectAndCorners(
+            Rect.fromLTWH(
+              rect.center.dx - notchW / 2,
+              baseRect.top,
+              notchW,
+              baseH * 0.38,
+            ),
+            bottomLeft: const Radius.circular(4),
+            bottomRight: const Radius.circular(4),
+          ),
+          Paint()..color = const Color(0xFF94A3B8),
+        );
+      case ImageMockupFrame.browser:
+        canvas.drawRRect(
+          spec.outerShell,
+          Paint()..color = const Color(0xFF1E2430),
+        );
+        canvas.drawRRect(
+          spec.outerShell,
+          Paint()
+            ..color = const Color(0xFF334155)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.2,
+        );
+      case ImageMockupFrame.polaroid:
+        canvas.drawRRect(
+          spec.outerShell,
+          Paint()..color = const Color(0xFFFAF9F6),
+        );
+        canvas.drawRRect(
+          spec.outerShell,
+          Paint()
+            ..color = const Color(0xFFD6D3D1)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.0,
+        );
+      case ImageMockupFrame.printCard:
+        canvas.drawRRect(
+          spec.outerShell,
+          Paint()..color = const Color(0xFFF8FAFC),
+        );
+        canvas.drawRRect(
+          spec.outerShell,
+          Paint()
+            ..color = const Color(0xFFCBD5E1)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.2,
+        );
+      case ImageMockupFrame.none:
+        break;
+    }
+  }
+
+  static void _paintImageMockupForeground(
+    Canvas canvas,
+    ImageMockupFrame frame,
+    Rect rect,
+    ({RRect outerShell, Rect contentRect, double contentCornerRadius}) spec,
+  ) {
+    switch (frame) {
+      case ImageMockupFrame.phone:
+        // Dynamic Island pill at top of screen
+        final pillW = (spec.contentRect.width * 0.28).clamp(24.0, 74.0);
+        final pillH = (spec.contentRect.height * 0.032).clamp(6.0, 14.0);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromCenter(
+              center: Offset(
+                spec.contentRect.center.dx,
+                spec.contentRect.top + pillH * 1.15,
+              ),
+              width: pillW,
+              height: pillH,
+            ),
+            Radius.circular(pillH / 2),
+          ),
+          Paint()..color = const Color(0xFF090B10),
+        );
+        // Bottom home indicator bar
+        final barW = (spec.contentRect.width * 0.34).clamp(28.0, 96.0);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromCenter(
+              center: Offset(
+                spec.contentRect.center.dx,
+                spec.contentRect.bottom - 7.0,
+              ),
+              width: barW,
+              height: 3.5,
+            ),
+            const Radius.circular(2),
+          ),
+          Paint()..color = Colors.white.withValues(alpha: 0.72),
+        );
+      case ImageMockupFrame.laptop:
+        // Subtle webcam dot centered in top lid bezel
+        final camY = (spec.outerShell.top + spec.contentRect.top) / 2;
+        canvas.drawCircle(
+          Offset(spec.outerShell.center.dx, camY),
+          2.2,
+          Paint()..color = const Color(0xFF64748B),
+        );
+      case ImageMockupFrame.browser:
+        final barH = spec.contentRect.top - rect.top;
+        final dotY = rect.top + barH / 2;
+        const dotColors = [
+          Color(0xFFEF4444),
+          Color(0xFFF59E0B),
+          Color(0xFF22C55E),
+        ];
+        for (var i = 0; i < dotColors.length; i++) {
+          canvas.drawCircle(
+            Offset(rect.left + 14.0 + i * 13.0, dotY),
+            3.8,
+            Paint()..color = dotColors[i],
+          );
+        }
+        // Address bar pill
+        final urlW = max(24.0, rect.width * 0.45);
+        final urlH = (barH * 0.52).clamp(10.0, 18.0);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromCenter(
+              center: Offset(rect.center.dx, dotY),
+              width: urlW,
+              height: urlH,
+            ),
+            Radius.circular(urlH / 2),
+          ),
+          Paint()..color = const Color(0xFF0F172A),
+        );
+        // Divider under browser chrome bar
+        canvas.drawLine(
+          Offset(rect.left, spec.contentRect.top),
+          Offset(rect.right, spec.contentRect.top),
+          Paint()
+            ..color = const Color(0xFF334155)
+            ..strokeWidth = 1.0,
+        );
+      case ImageMockupFrame.polaroid:
+        // Subtle recessed inner photo border
+        canvas.drawRect(
+          spec.contentRect,
+          Paint()
+            ..color = const Color(0xFFE7E5E4)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.0,
+        );
+      case ImageMockupFrame.printCard:
+        // Crisp inner bevel frame + subtle corner registration ticks
+        canvas.drawRect(
+          spec.contentRect,
+          Paint()
+            ..color = const Color(0xFF94A3B8)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 0.8,
+        );
+        final tick = Paint()
+          ..color = const Color(0xFF94A3B8)
+          ..strokeWidth = 0.8;
+        const t = 5.0;
+        const gap = 3.0;
+        // Top-left & bottom-right subtle print registration accents
+        canvas.drawLine(
+          Offset(rect.left + gap, rect.top + gap + t),
+          Offset(rect.left + gap, rect.top + gap),
+          tick,
+        );
+        canvas.drawLine(
+          Offset(rect.left + gap, rect.top + gap),
+          Offset(rect.left + gap + t, rect.top + gap),
+          tick,
+        );
+        canvas.drawLine(
+          Offset(rect.right - gap, rect.bottom - gap - t),
+          Offset(rect.right - gap, rect.bottom - gap),
+          tick,
+        );
+        canvas.drawLine(
+          Offset(rect.right - gap, rect.bottom - gap),
+          Offset(rect.right - gap - t, rect.bottom - gap),
+          tick,
+        );
+      case ImageMockupFrame.none:
+        break;
     }
   }
 
@@ -4895,10 +5361,17 @@ class NodePainter {
   }
 
   static List<double>? _calculateColorFilterMatrix(ImagePayload p) {
-    final enabledAdjustments = p.adjustments.where(
-      (adjustment) =>
-          adjustment.enabled && adjustment.type != ImageAdjustmentType.blur,
+    final presetAdjustments = ImageFilterPresetCatalog.adjustmentsFor(
+      p.filterPresetId,
     );
+    final enabledAdjustments = <ImageAdjustment>[
+      for (final adjustment in presetAdjustments)
+        if (adjustment.enabled && adjustment.type != ImageAdjustmentType.blur)
+          adjustment,
+      for (final adjustment in p.adjustments)
+        if (adjustment.enabled && adjustment.type != ImageAdjustmentType.blur)
+          adjustment,
+    ];
     if (!p.grayscale &&
         !p.sepia &&
         !p.invert &&
@@ -5023,6 +5496,13 @@ class NodePainter {
 
   static double _effectiveBlur(ImagePayload payload) {
     var blur = payload.blur;
+    for (final adjustment in ImageFilterPresetCatalog.adjustmentsFor(
+      payload.filterPresetId,
+    )) {
+      if (adjustment.enabled && adjustment.type == ImageAdjustmentType.blur) {
+        blur += max(0.0, adjustment.amount);
+      }
+    }
     for (final adjustment in payload.adjustments) {
       if (adjustment.enabled && adjustment.type == ImageAdjustmentType.blur) {
         blur += max(0.0, adjustment.amount);

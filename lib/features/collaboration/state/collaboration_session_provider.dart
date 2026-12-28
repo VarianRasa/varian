@@ -19,12 +19,18 @@ import '../../../domain/models/drawing_paper_payload.dart';
 import '../../../domain/models/node.dart';
 import '../../../domain/models/node_payload.dart';
 import '../../../domain/models/viewport.dart' as canvas_model;
+import '../../canvas/domain/canvas_navigation.dart';
+import '../../canvas/domain/canvas_precision.dart';
+import '../../canvas/state/canvas_precision_provider.dart';
 import '../../canvas/state/document_edges_provider.dart';
 import '../../drawing_paper/domain/models/raster_edit_operation.dart';
 import '../../canvas/state/document_assets_provider.dart';
 import '../../canvas/state/document_nodes_provider.dart';
 import '../../canvas/state/design_token_provider.dart';
+import '../../canvas/state/motion_timeline_provider.dart';
 import '../../canvas/state/viewport_provider.dart';
+import '../../dev_studio/domain/dev_studio_models.dart';
+import '../../dev_studio/state/dev_studio_provider.dart';
 import '../data/screen_tracking_service.dart';
 import '../data/supabase_collaboration_transport.dart';
 import '../domain/comment_notifications.dart';
@@ -143,6 +149,9 @@ class CollaborationSessionState {
   final ScreenTrackingSnapshot screenTracking;
   final CollaborationControlEvent? screenShareRequest;
   final CollaborationNotice? notice;
+  final Map<String, dynamic> sharedMetadata;
+  final Map<String, dynamic> sharedNavigation;
+  final String? undoConflictNotice;
   final String? errorMessage;
 
   const CollaborationSessionState({
@@ -161,6 +170,9 @@ class CollaborationSessionState {
     ),
     this.screenShareRequest,
     this.notice,
+    this.sharedMetadata = const {},
+    this.sharedNavigation = const {},
+    this.undoConflictNotice,
     this.errorMessage,
   });
 
@@ -192,6 +204,10 @@ class CollaborationSessionState {
     ScreenTrackingSnapshot? screenTracking,
     CollaborationControlEvent? screenShareRequest,
     CollaborationNotice? notice,
+    Map<String, dynamic>? sharedMetadata,
+    Map<String, dynamic>? sharedNavigation,
+    String? undoConflictNotice,
+    bool clearUndoConflictNotice = false,
     bool clearFollowingUser = false,
     bool clearFollowRequest = false,
     bool clearScreenShareRequest = false,
@@ -217,6 +233,11 @@ class CollaborationSessionState {
         ? null
         : (screenShareRequest ?? this.screenShareRequest),
     notice: notice ?? this.notice,
+    sharedMetadata: sharedMetadata ?? this.sharedMetadata,
+    sharedNavigation: sharedNavigation ?? this.sharedNavigation,
+    undoConflictNotice: clearUndoConflictNotice
+        ? null
+        : (undoConflictNotice ?? this.undoConflictNotice),
     errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
   );
 }
@@ -233,6 +254,7 @@ class RemotePresence {
   final double viewportX;
   final double viewportY;
   final double viewportZoom;
+  final int crdtProtocolVersion;
   final DateTime lastActive;
 
   const RemotePresence({
@@ -247,6 +269,7 @@ class RemotePresence {
     this.viewportX = 0,
     this.viewportY = 0,
     this.viewportZoom = 1,
+    this.crdtProtocolVersion = CollaboratorPresence.defaultCrdtProtocolVersion,
     required this.lastActive,
   });
 
@@ -314,6 +337,9 @@ class CollaborationSessionController
   Map<String, dynamic>? _pendingPresence;
   Map<String, dynamic>? _lastPresencePayload;
   final Map<String, DateTime> _remotePresenceSeenAt = {};
+  final Map<String, int> _peerProtocolVersions = {};
+  Map<String, dynamic> _lastAppliedSharedMetadata = const {};
+  Map<String, dynamic> _lastAppliedSharedNavigation = const {};
   bool _presenceSending = false;
   bool _started = false;
   bool _roomRestoreAttempted = false;
@@ -402,6 +428,27 @@ class CollaborationSessionController
     _ref.listen<DesignTokenSet>(designTokenSetProvider, (previous, next) {
       _recordTokenTransition(previous ?? const DesignTokenSet(), next);
     });
+    _ref.listen<String>(
+      motionTimelineProvider.select((state) => state.persistenceSignature()),
+      (previous, next) {
+        if (previous != null && previous != next) {
+          _recordMotionTimelineTransition();
+        }
+      },
+    );
+    _ref.listen<DevStudioDocumentMeta>(devStudioMetaProvider, (previous, next) {
+      if (previous != null && previous != next) {
+        _recordDevStudioMetaTransition(previous, next);
+      }
+    });
+    _ref.listen<List<CanvasGuide>>(
+      canvasPrecisionProvider(projectId).select((state) => state.guides),
+      (previous, next) {
+        if (previous != null) {
+          _recordGuidesTransition(previous, next);
+        }
+      },
+    );
   }
 
   /// Prevents account-scoped cloud state from being persisted while a route
@@ -414,6 +461,9 @@ class CollaborationSessionController
     _pendingPresence = null;
     _lastPresencePayload = null;
     _remotePresenceSeenAt.clear();
+    _peerProtocolVersions.clear();
+    _lastAppliedSharedMetadata = const {};
+    _lastAppliedSharedNavigation = const {};
     if (!_disposed) {
       try {
         _clearProjectCursors();
@@ -494,6 +544,17 @@ class CollaborationSessionController
       initialDocument,
       actorId: userId,
     )..seedComments(initialComments);
+    _lastAppliedSharedMetadata = _filterSharedMetadata(
+      initialDocument.metadata,
+    );
+    _lastAppliedSharedNavigation = _filterSharedNavigation(
+      initialDocument.navigation,
+    );
+    state = state.copyWith(
+      sharedMetadata: _lastAppliedSharedMetadata,
+      sharedNavigation: _lastAppliedSharedNavigation,
+      clearUndoConflictNotice: true,
+    );
     _projectComments.reconcile(initialComments);
     if (_localAccountId == null) {
       _ref.read(commentsProvider.notifier).reconcile(initialComments);
@@ -709,6 +770,15 @@ class CollaborationSessionController
   CollaborationPermissions get permissions => CollaborationPermissions(_role);
   bool get canEditCanvas => _canEditCanvas;
   bool get canComment => _canComment;
+  Iterable<int> get peerProtocolVersions => _peerProtocolVersions.values;
+  bool get canEmitV2DocumentOps =>
+      CrdtDocumentSession.canEmitV2DocumentOps(_peerProtocolVersions.values);
+  bool get hasActiveCrdtSession =>
+      _started && _canEditCanvas && _session != null;
+  bool get canUndoLocalCrdt =>
+      _started && _canEditCanvas && (_session?.canUndoLocal ?? false);
+  bool get canRedoLocalCrdt =>
+      _started && _canEditCanvas && (_session?.canRedoLocal ?? false);
   CollaborationConnectionState get connectionState => state.connection;
   CollaborationSyncStatus get syncStatus => state.syncStatus;
   int get pendingOperationCount => state.pendingOperations;
@@ -1067,6 +1137,7 @@ class CollaborationSessionController
           (_lastPresencePayload?['viewportY'] as num?)?.toDouble() ?? 0,
       'viewportZoom':
           (_lastPresencePayload?['viewportZoom'] as num?)?.toDouble() ?? 1,
+      'crdtProtocolVersion': CrdtDocumentSession.crdtProtocolVersionV2,
       'updatedAt': DateTime.now().toUtc().toIso8601String(),
     };
     _lastPresencePayload = presence;
@@ -1520,29 +1591,34 @@ class CollaborationSessionController
     final before = {for (final node in previous) node.id: node};
     final after = {for (final node in next) node.id: node};
 
-    for (final id in before.keys) {
-      if (!after.containsKey(id)) session.deleteNode(id);
-    }
-    for (final entry in after.entries) {
-      final oldNode = before[entry.key];
-      if (oldNode == null) {
+    session.beginLocalUndoGroup();
+    try {
+      for (final id in before.keys) {
+        if (!after.containsKey(id)) session.deleteNode(id);
+      }
+      for (final entry in after.entries) {
+        final oldNode = before[entry.key];
+        if (oldNode == null) {
+          _tryUpsertNode(session, entry.value);
+          continue;
+        }
+        if (identical(oldNode, entry.value)) {
+          continue;
+        }
+        if (oldNode.toPersistenceJson().toString() ==
+            entry.value.toPersistenceJson().toString()) {
+          continue;
+        }
+        if (_recordDrawingTransition(session, oldNode, entry.value)) {
+          continue;
+        }
+        if (_recordTextTransition(session, oldNode, entry.value)) {
+          continue;
+        }
         _tryUpsertNode(session, entry.value);
-        continue;
       }
-      if (identical(oldNode, entry.value)) {
-        continue;
-      }
-      if (oldNode.toPersistenceJson().toString() ==
-          entry.value.toPersistenceJson().toString()) {
-        continue;
-      }
-      if (_recordDrawingTransition(session, oldNode, entry.value)) {
-        continue;
-      }
-      if (_recordTextTransition(session, oldNode, entry.value)) {
-        continue;
-      }
-      _tryUpsertNode(session, entry.value);
+    } finally {
+      session.endLocalUndoGroup();
     }
     _queueSessionOperations();
   }
@@ -1822,16 +1898,21 @@ class CollaborationSessionController
     }
     final before = {for (final edge in previous) edge.id: edge};
     final after = {for (final edge in next) edge.id: edge};
-    for (final id in before.keys) {
-      if (!after.containsKey(id)) session.deleteEdge(id);
-    }
-    for (final entry in after.entries) {
-      final oldEdge = before[entry.key];
-      if (oldEdge != null && identical(oldEdge, entry.value)) continue;
-      if (oldEdge == null ||
-          oldEdge.toJson().toString() != entry.value.toJson().toString()) {
-        session.upsertEdge(entry.value);
+    session.beginLocalUndoGroup();
+    try {
+      for (final id in before.keys) {
+        if (!after.containsKey(id)) session.deleteEdge(id);
       }
+      for (final entry in after.entries) {
+        final oldEdge = before[entry.key];
+        if (oldEdge != null && identical(oldEdge, entry.value)) continue;
+        if (oldEdge == null ||
+            oldEdge.toJson().toString() != entry.value.toJson().toString()) {
+          session.upsertEdge(entry.value);
+        }
+      }
+    } finally {
+      session.endLocalUndoGroup();
     }
     _queueSessionOperations();
   }
@@ -1991,30 +2072,349 @@ class CollaborationSessionController
         session == null) {
       return;
     }
-    for (final tokenId in previous.entries.keys) {
-      if (!next.entries.containsKey(tokenId)) session.deleteToken(tokenId);
-    }
-    for (final entry in next.entries.entries) {
-      final oldToken = previous.entries[entry.key];
-      if (oldToken != null &&
-          identical(oldToken, entry.value) &&
-          identical(previous.modes, next.modes) &&
-          previous.version == next.version) {
-        continue;
+    session.beginLocalUndoGroup();
+    try {
+      for (final tokenId in previous.entries.keys) {
+        if (!next.entries.containsKey(tokenId)) session.deleteToken(tokenId);
       }
-      if (oldToken == null ||
-          oldToken.toJson().toString() != entry.value.toJson().toString() ||
-          previous.modes.toString() != next.modes.toString() ||
-          previous.version != next.version) {
-        session.upsertToken(
-          entry.value,
-          modes: next.modes,
-          version: next.version,
-        );
+      for (final entry in next.entries.entries) {
+        final oldToken = previous.entries[entry.key];
+        if (oldToken != null &&
+            identical(oldToken, entry.value) &&
+            identical(previous.modes, next.modes) &&
+            previous.version == next.version) {
+          continue;
+        }
+        if (oldToken == null ||
+            oldToken.toJson().toString() != entry.value.toJson().toString() ||
+            previous.modes.toString() != next.modes.toString() ||
+            previous.version != next.version) {
+          session.upsertToken(
+            entry.value,
+            modes: next.modes,
+            version: next.version,
+          );
+        }
       }
+      if (canEmitV2DocumentOps) {
+        final prevCollections = {for (final c in previous.collections) c.id: c};
+        final nextCollections = {for (final c in next.collections) c.id: c};
+        for (final id in prevCollections.keys) {
+          if (!nextCollections.containsKey(id)) {
+            session.deleteTokenCollection(id);
+          }
+        }
+        for (final entry in nextCollections.entries) {
+          final prev = prevCollections[entry.key];
+          if (prev == null || prev != entry.value) {
+            session.upsertTokenCollection(entry.value);
+          }
+        }
+        final activeModeChanged = previous.activeMode != next.activeMode;
+        final stackiChanged =
+            jsonEncode(previous.stackiProject.toJson()) !=
+            jsonEncode(next.stackiProject.toJson());
+        final modesChanged =
+            previous.modes.toString() != next.modes.toString() &&
+            next.entries.isEmpty;
+        if (activeModeChanged || stackiChanged || modesChanged) {
+          session.setTokenMeta(
+            activeMode: activeModeChanged ? next.activeMode : null,
+            stackiProject: stackiChanged ? next.stackiProject : null,
+            modes: modesChanged ? next.modes : null,
+          );
+        }
+      }
+    } finally {
+      session.endLocalUndoGroup();
     }
     _queueSessionOperations();
   }
+
+  void _recordMotionTimelineTransition() {
+    final session = _session;
+    if (_discardCloudStateOnDispose ||
+        !_started ||
+        !_canEditCanvas ||
+        _remoteApply ||
+        session == null ||
+        !canEmitV2DocumentOps) {
+      return;
+    }
+    final motionState = _ref.read(motionTimelineProvider);
+    final nextValue = motionState.hasPersistedContent
+        ? motionState.toJson()
+        : null;
+    if (jsonEncode(_lastAppliedSharedMetadata['motionTimeline']) ==
+        jsonEncode(nextValue)) {
+      return;
+    }
+    if (nextValue != null) {
+      session.setMetadataEntry('motionTimeline', nextValue);
+    } else {
+      session.deleteMetadataEntry('motionTimeline');
+    }
+    _syncLocalSharedSnapshotsFromSession();
+    _queueSessionOperations();
+  }
+
+  void _recordDevStudioMetaTransition(
+    DevStudioDocumentMeta previous,
+    DevStudioDocumentMeta next,
+  ) {
+    final session = _session;
+    if (_discardCloudStateOnDispose ||
+        !_started ||
+        !_canEditCanvas ||
+        _remoteApply ||
+        session == null ||
+        !canEmitV2DocumentOps) {
+      return;
+    }
+    final nextJson = next.toJson();
+    final nextValue = nextJson.isEmpty ? null : nextJson;
+    if (jsonEncode(_lastAppliedSharedMetadata['devStudio']) ==
+        jsonEncode(nextValue)) {
+      return;
+    }
+    if (nextValue != null) {
+      session.setMetadataEntry('devStudio', nextValue);
+    } else {
+      session.deleteMetadataEntry('devStudio');
+    }
+    _syncLocalSharedSnapshotsFromSession();
+    _queueSessionOperations();
+  }
+
+  void _recordGuidesTransition(
+    List<CanvasGuide> previous,
+    List<CanvasGuide> next,
+  ) {
+    final session = _session;
+    if (_discardCloudStateOnDispose ||
+        !_started ||
+        !_canEditCanvas ||
+        _remoteApply ||
+        session == null ||
+        !canEmitV2DocumentOps) {
+      return;
+    }
+    final prevJson = previous.map((guide) => guide.toJson()).toList();
+    final nextJson = next.map((guide) => guide.toJson()).toList();
+    if (jsonEncode(prevJson) == jsonEncode(nextJson)) return;
+    if (jsonEncode(_lastAppliedSharedMetadata['guides']) ==
+        jsonEncode(nextJson.isEmpty ? null : nextJson)) {
+      return;
+    }
+    if (nextJson.isEmpty) {
+      session.deleteMetadataEntry('guides');
+    } else {
+      session.setMetadataEntry('guides', nextJson);
+    }
+    _syncLocalSharedSnapshotsFromSession();
+    _queueSessionOperations();
+  }
+
+  /// Syncs shared document metadata keys (such as `motionTimeline`,
+  /// `devStudio`, `guides`, `designSystemRef`) while strictly excluding
+  /// per-user keys like `studio`.
+  void syncSharedMetadata(Map<String, dynamic> metadata) {
+    final session = _session;
+    if (_discardCloudStateOnDispose ||
+        !_started ||
+        !_canEditCanvas ||
+        _remoteApply ||
+        session == null ||
+        !canEmitV2DocumentOps) {
+      return;
+    }
+    final current = _filterSharedMetadata(session.document.metadata);
+    final next = _filterSharedMetadata(metadata);
+    session.beginLocalUndoGroup();
+    try {
+      for (final key in current.keys) {
+        if (!next.containsKey(key)) {
+          session.deleteMetadataEntry(key);
+        }
+      }
+      for (final entry in next.entries) {
+        if (!current.containsKey(entry.key) ||
+            jsonEncode(current[entry.key]) != jsonEncode(entry.value)) {
+          session.setMetadataEntry(entry.key, entry.value);
+        }
+      }
+    } finally {
+      session.endLocalUndoGroup();
+    }
+    _syncLocalSharedSnapshotsFromSession();
+    _queueSessionOperations();
+  }
+
+  /// Syncs shared structural navigation keys (`pages`, `sections`,
+  /// `bookmarks`, `startViewBookmarkId`) while strictly excluding per-user
+  /// view keys (`activePageId`, `focusMode`).
+  void syncSharedNavigation(Map<String, dynamic> navigation) {
+    final session = _session;
+    if (_discardCloudStateOnDispose ||
+        !_started ||
+        !_canEditCanvas ||
+        _remoteApply ||
+        session == null ||
+        !canEmitV2DocumentOps) {
+      return;
+    }
+    final current = _filterSharedNavigation(session.document.navigation);
+    final next = _filterSharedNavigation(navigation);
+    session.beginLocalUndoGroup();
+    try {
+      for (final key in current.keys) {
+        if (!next.containsKey(key)) {
+          session.deleteNavigationEntry(key);
+        }
+      }
+      for (final entry in next.entries) {
+        if (!current.containsKey(entry.key) ||
+            jsonEncode(current[entry.key]) != jsonEncode(entry.value)) {
+          session.setNavigationEntry(entry.key, entry.value);
+        }
+      }
+    } finally {
+      session.endLocalUndoGroup();
+    }
+    _syncLocalSharedSnapshotsFromSession();
+    _queueSessionOperations();
+  }
+
+  void syncCanvasNavigation(CanvasNavigationState navigation) =>
+      syncSharedNavigation(navigation.toJson());
+
+  /// Merges remotely synced shared navigation (`pages`, `sections`,
+  /// `bookmarks`, `startViewBookmarkId`) onto [local] without ever hijacking
+  /// the local user's [CanvasNavigationState.activePageId] or
+  /// [CanvasNavigationState.focusMode].
+  CanvasNavigationState mergeRemoteNavigation(CanvasNavigationState local) {
+    final shared = state.sharedNavigation;
+    if (shared.isEmpty) return local;
+    final mergedJson = <String, dynamic>{
+      ...local.toJson(),
+      for (final entry in shared.entries)
+        if (!CrdtDocumentSession.isPerUserNavigationKey(entry.key))
+          entry.key: entry.value,
+      'activePageId': local.activePageId,
+      'focusMode': local.focusMode,
+    };
+    try {
+      final parsed = CanvasNavigationState.fromJson(mergedJson);
+      final preservedActivePageId =
+          local.activePageId != null &&
+              parsed.pages.any((page) => page.id == local.activePageId)
+          ? local.activePageId
+          : parsed.activePageId;
+      return parsed.copyWith(
+        activePageId: preservedActivePageId,
+        focusMode: local.focusMode,
+      );
+    } catch (_) {
+      return local;
+    }
+  }
+
+  void beginLocalUndoGroup() {
+    if (_started && _canEditCanvas) {
+      _session?.beginLocalUndoGroup();
+    }
+  }
+
+  void endLocalUndoGroup() {
+    if (_started && _canEditCanvas) {
+      _session?.endLocalUndoGroup();
+    }
+  }
+
+  void clearUndoConflictNotice() {
+    if (_disposed || _suppressStateUpdates) return;
+    state = state.copyWith(clearUndoConflictNotice: true);
+  }
+
+  /// Reverts only the local actor's latest CRDT transaction without clobbering
+  /// collaborators' edits. Skipped fields overwritten by a newer remote dot are
+  /// surfaced via [CrdtUndoResult.skippedConflictTargets] and
+  /// [CollaborationSessionState.undoConflictNotice].
+  CrdtUndoResult undoLocalCrdt() {
+    final session = _session;
+    if (_disposed ||
+        _discardCloudStateOnDispose ||
+        !_started ||
+        !_canEditCanvas ||
+        session == null) {
+      return const CrdtUndoResult();
+    }
+    final result = session.undoLocal();
+    if (result.hasChanges) {
+      _applyMaterializedState();
+      _queueSessionOperations();
+    }
+    if (!_disposed && !_suppressStateUpdates) {
+      state = result.hadConflicts
+          ? state.copyWith(undoConflictNotice: result.conflictNotice)
+          : state.copyWith(clearUndoConflictNotice: true);
+    }
+    return result;
+  }
+
+  /// Re-applies the local actor's latest undone CRDT transaction with fresh
+  /// Lamport dots.
+  CrdtUndoResult redoLocalCrdt() {
+    final session = _session;
+    if (_disposed ||
+        _discardCloudStateOnDispose ||
+        !_started ||
+        !_canEditCanvas ||
+        session == null) {
+      return const CrdtUndoResult();
+    }
+    final result = session.redoLocal();
+    if (result.hasChanges) {
+      _applyMaterializedState();
+      _queueSessionOperations();
+    }
+    if (!_disposed && !_suppressStateUpdates) {
+      state = result.hadConflicts
+          ? state.copyWith(undoConflictNotice: result.conflictNotice)
+          : state.copyWith(clearUndoConflictNotice: true);
+    }
+    return result;
+  }
+
+  void _syncLocalSharedSnapshotsFromSession() {
+    final session = _session;
+    if (session == null) return;
+    final nextMetadata = _filterSharedMetadata(session.document.metadata);
+    final nextNavigation = _filterSharedNavigation(session.document.navigation);
+    _lastAppliedSharedMetadata = nextMetadata;
+    _lastAppliedSharedNavigation = nextNavigation;
+    if (!_disposed && !_suppressStateUpdates) {
+      state = state.copyWith(
+        sharedMetadata: nextMetadata,
+        sharedNavigation: nextNavigation,
+      );
+    }
+  }
+
+  static Map<String, dynamic> _filterSharedMetadata(Map<String, dynamic> raw) =>
+      <String, dynamic>{
+        for (final entry in raw.entries)
+          if (!CrdtDocumentSession.isPerUserMetadataKey(entry.key))
+            entry.key: entry.value,
+      };
+
+  static Map<String, dynamic> _filterSharedNavigation(
+    Map<String, dynamic> raw,
+  ) => <String, dynamic>{
+    for (final entry in raw.entries)
+      if (!CrdtDocumentSession.isPerUserNavigationKey(entry.key))
+        entry.key: entry.value,
+  };
 
   void _queueSessionOperations() {
     final session = _session;
@@ -2670,12 +3070,88 @@ class CollaborationSessionController
       _ref
           .read(designTokenSetProvider.notifier)
           .setSet(session.document.tokens);
+      final nextSharedMetadata = _filterSharedMetadata(
+        session.document.metadata,
+      );
+      final nextSharedNavigation = _filterSharedNavigation(
+        session.document.navigation,
+      );
+      if (jsonEncode(nextSharedMetadata['motionTimeline']) !=
+          jsonEncode(_lastAppliedSharedMetadata['motionTimeline'])) {
+        _ref
+            .read(motionTimelineProvider.notifier)
+            .loadFromJson(nextSharedMetadata['motionTimeline']);
+      }
+      if (jsonEncode(nextSharedMetadata['devStudio']) !=
+          jsonEncode(_lastAppliedSharedMetadata['devStudio'])) {
+        _ref
+            .read(devStudioMetaProvider.notifier)
+            .loadFromDocumentMetadata(nextSharedMetadata);
+      }
+      if (jsonEncode(nextSharedMetadata['guides']) !=
+          jsonEncode(_lastAppliedSharedMetadata['guides'])) {
+        _hydrateRemoteGuides(nextSharedMetadata['guides']);
+      }
+      final metadataChanged =
+          jsonEncode(nextSharedMetadata) !=
+          jsonEncode(_lastAppliedSharedMetadata);
+      final navigationChanged =
+          jsonEncode(nextSharedNavigation) !=
+          jsonEncode(_lastAppliedSharedNavigation);
+      _lastAppliedSharedMetadata = nextSharedMetadata;
+      _lastAppliedSharedNavigation = nextSharedNavigation;
+      if ((metadataChanged || navigationChanged) &&
+          !_disposed &&
+          !_suppressStateUpdates) {
+        state = state.copyWith(
+          sharedMetadata: nextSharedMetadata,
+          sharedNavigation: nextSharedNavigation,
+        );
+      }
       _projectComments.reconcile(session.comments);
       if (_localAccountId == null) {
         _ref.read(commentsProvider.notifier).reconcile(session.comments);
       }
     } finally {
       _remoteApply = false;
+    }
+  }
+
+  void _hydrateRemoteGuides(Object? rawGuides) {
+    final nextGuides = <CanvasGuide>[];
+    if (rawGuides is List) {
+      for (final item in rawGuides) {
+        if (item is! Map) continue;
+        try {
+          nextGuides.add(CanvasGuide.fromJson(Map<String, dynamic>.from(item)));
+        } catch (_) {
+          // Skip malformed guide entries without failing remote hydration.
+        }
+      }
+    }
+    final precisionNotifier = _ref.read(
+      canvasPrecisionProvider(projectId).notifier,
+    );
+    final currentGuides = _ref.read(canvasPrecisionProvider(projectId)).guides;
+    final currentById = {for (final guide in currentGuides) guide.id: guide};
+    final nextById = {for (final guide in nextGuides) guide.id: guide};
+
+    for (final existing in currentGuides) {
+      if (!nextById.containsKey(existing.id)) {
+        if (existing.locked) {
+          precisionNotifier.updateGuide(existing.copyWith(locked: false));
+        }
+        precisionNotifier.removeGuide(existing.id);
+      }
+    }
+    for (final incoming in nextGuides) {
+      final existing = currentById[incoming.id];
+      if (existing == null) {
+        precisionNotifier.addGuide(incoming);
+      } else if (jsonEncode(existing.toJson()) !=
+          jsonEncode(incoming.toJson())) {
+        precisionNotifier.updateGuide(incoming);
+      }
     }
   }
 
@@ -2708,6 +3184,7 @@ class CollaborationSessionController
       'viewportX': viewportX,
       'viewportY': viewportY,
       'viewportZoom': viewportZoom,
+      'crdtProtocolVersion': CrdtDocumentSession.crdtProtocolVersionV2,
       'updatedAt': DateTime.now().toUtc().toIso8601String(),
     };
     _lastPresencePayload = presence;
@@ -2755,6 +3232,14 @@ class CollaborationSessionController
     }());
   }
 
+  @visibleForTesting
+  void handleRemotePresenceForTesting(Map<String, dynamic> payload) =>
+      _handleRemotePresence(payload);
+
+  @visibleForTesting
+  void handlePresenceLeaveForTesting(Map<String, dynamic> payload) =>
+      _handlePresenceLeave(payload);
+
   void _handleRemotePresence(Map<String, dynamic> payload) {
     if (_disposed || _discardCloudStateOnDispose || !_started) return;
     final userId = payload['userId']?.toString();
@@ -2766,26 +3251,24 @@ class CollaborationSessionController
     }
     _remotePresenceSeenAt[userId] = DateTime.now();
     final existingMember = state.members[userId];
-    final displayName = CollaborationDisplayNameGenerator.resolve(
-      stableId: userId,
-      preferredName:
-          payload['userName']?.toString() ?? existingMember?.displayName,
+    final parsed = CollaboratorPresence.fromJson(
+      payload,
+      fallbackDisplayName: existingMember?.displayName,
     );
-    final selected = payload['selectedNodeIds'];
+    _peerProtocolVersions[userId] = parsed.crdtProtocolVersion;
     final presence = RemotePresence(
       userId: userId,
-      userName: displayName,
-      userColor: Color((payload['userColor'] as num?)?.toInt() ?? 0xFFF97316),
-      x: (payload['x'] as num?)?.toDouble() ?? 0.0,
-      y: (payload['y'] as num?)?.toDouble() ?? 0.0,
-      selectedNodeIds: selected is List
-          ? selected.map((value) => value.toString()).toSet()
-          : const {},
-      activeNodeId: payload['activeNodeId']?.toString(),
-      editing: payload['editing'] as bool? ?? false,
-      viewportX: (payload['viewportX'] as num?)?.toDouble() ?? 0,
-      viewportY: (payload['viewportY'] as num?)?.toDouble() ?? 0,
-      viewportZoom: (payload['viewportZoom'] as num?)?.toDouble() ?? 1,
+      userName: parsed.userName,
+      userColor: parsed.userColor,
+      x: parsed.x,
+      y: parsed.y,
+      selectedNodeIds: parsed.selectedNodeIds,
+      activeNodeId: parsed.activeNodeId,
+      editing: parsed.editing,
+      viewportX: parsed.viewportX,
+      viewportY: parsed.viewportY,
+      viewportZoom: parsed.viewportZoom,
+      crdtProtocolVersion: parsed.crdtProtocolVersion,
       lastActive: DateTime.now(),
     );
     state = state.copyWith(
@@ -2798,10 +3281,10 @@ class CollaborationSessionController
                       projectId: projectId,
                       userId: userId,
                       role: CollaborationRole.viewer.wireName,
-                      displayName: displayName,
+                      displayName: parsed.userName,
                     ))
                 .copyWith(
-                  displayName: displayName,
+                  displayName: parsed.userName,
                   online: true,
                   cursorActive: presence.editing,
                   lastSeenAt: presence.lastActive,
@@ -2861,6 +3344,12 @@ class CollaborationSessionController
       return;
     }
     _remotePresenceSeenAt[userId] = DateTime.now();
+    if (payload.containsKey('crdtProtocolVersion') ||
+        !_peerProtocolVersions.containsKey(userId)) {
+      _peerProtocolVersions[userId] = CollaboratorPresence.parseProtocolVersion(
+        payload['crdtProtocolVersion'],
+      );
+    }
     final member = state.members[userId];
     final wasOnline = member?.online ?? false;
     final displayName = CollaborationDisplayNameGenerator.resolve(
@@ -2946,6 +3435,7 @@ class CollaborationSessionController
   void _removePresence(String userId) {
     if (_disposed || _discardCloudStateOnDispose) return;
     _remotePresenceSeenAt.remove(userId);
+    _peerProtocolVersions.remove(userId);
     final collaborators = {...state.collaborators}..remove(userId);
     final member = state.members[userId];
     state = state.copyWith(
@@ -2965,6 +3455,7 @@ class CollaborationSessionController
 
   void _clearRemotePresence() {
     _remotePresenceSeenAt.clear();
+    _peerProtocolVersions.clear();
     final localUserId = _memberUserId ?? _localUserId;
     state = state.copyWith(
       collaborators: const {},
@@ -3257,6 +3748,78 @@ class CollaborationSessionController
           );
         }
       }
+
+      if (canEmitV2DocumentOps) {
+        final currentCollections = {
+          for (final c in currentDocument.tokens.collections) c.id: c,
+        };
+        final preparedCollections = {
+          for (final c in preparedDocument.tokens.collections) c.id: c,
+        };
+        for (final id in currentCollections.keys) {
+          if (!preparedCollections.containsKey(id)) {
+            session.deleteTokenCollection(id);
+          }
+        }
+        for (final entry in preparedCollections.entries) {
+          final current = currentCollections[entry.key];
+          if (current == null || current != entry.value) {
+            session.upsertTokenCollection(entry.value);
+          }
+        }
+        final activeModeChanged =
+            currentDocument.tokens.activeMode !=
+            preparedDocument.tokens.activeMode;
+        final stackiChanged =
+            jsonEncode(currentDocument.tokens.stackiProject.toJson()) !=
+            jsonEncode(preparedDocument.tokens.stackiProject.toJson());
+        if (activeModeChanged || stackiChanged) {
+          session.setTokenMeta(
+            activeMode: activeModeChanged
+                ? preparedDocument.tokens.activeMode
+                : null,
+            stackiProject: stackiChanged
+                ? preparedDocument.tokens.stackiProject
+                : null,
+          );
+        }
+        final currentSharedMeta = _filterSharedMetadata(
+          currentDocument.metadata,
+        );
+        final preparedSharedMeta = _filterSharedMetadata(
+          preparedDocument.metadata,
+        );
+        for (final key in currentSharedMeta.keys) {
+          if (!preparedSharedMeta.containsKey(key)) {
+            session.deleteMetadataEntry(key);
+          }
+        }
+        for (final entry in preparedSharedMeta.entries) {
+          if (!currentSharedMeta.containsKey(entry.key) ||
+              jsonEncode(currentSharedMeta[entry.key]) !=
+                  jsonEncode(entry.value)) {
+            session.setMetadataEntry(entry.key, entry.value);
+          }
+        }
+        final currentSharedNav = _filterSharedNavigation(
+          currentDocument.navigation,
+        );
+        final preparedSharedNav = _filterSharedNavigation(
+          preparedDocument.navigation,
+        );
+        for (final key in currentSharedNav.keys) {
+          if (!preparedSharedNav.containsKey(key)) {
+            session.deleteNavigationEntry(key);
+          }
+        }
+        for (final entry in preparedSharedNav.entries) {
+          if (!currentSharedNav.containsKey(entry.key) ||
+              jsonEncode(currentSharedNav[entry.key]) !=
+                  jsonEncode(entry.value)) {
+            session.setNavigationEntry(entry.key, entry.value);
+          }
+        }
+      }
     } catch (error) {
       debugPrint(
         '[CollaborationSession] Prepared document merge failed: $error',
@@ -3436,6 +3999,9 @@ class CollaborationSessionController
     _pendingPresence = null;
     _lastPresencePayload = null;
     _remotePresenceSeenAt.clear();
+    _peerProtocolVersions.clear();
+    _lastAppliedSharedMetadata = const {};
+    _lastAppliedSharedNavigation = const {};
     if (pendingCheckpoint != null && _started && _room.isConfigured) {
       unawaited(_updateCheckpointSafely(pendingCheckpoint));
     }
@@ -3519,6 +4085,9 @@ class CollaborationSessionController
     _pendingPresence = null;
     _lastPresencePayload = null;
     _remotePresenceSeenAt.clear();
+    _peerProtocolVersions.clear();
+    _lastAppliedSharedMetadata = const {};
+    _lastAppliedSharedNavigation = const {};
     unawaited(() async {
       _started = false;
       _session = null;

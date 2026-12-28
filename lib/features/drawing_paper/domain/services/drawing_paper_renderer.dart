@@ -16,6 +16,7 @@ import 'brush_engines/native_bridge/native_engine_renderer.dart';
 import 'brush_engines/unified_brush_engine.dart';
 import 'krita_brush_engine.dart';
 import 'layer_compositor_service.dart';
+import 'raster_asset_store_contract.dart';
 import 'raster_canvas_engine.dart';
 import 'studio_filter_service.dart';
 
@@ -131,6 +132,7 @@ class DrawingPaperRenderer {
   _buildRenderedWorkspacePreview(
     DrawingPaperPayload payload, {
     double? maxDimension = defaultPreviewMaxDimension,
+    RasterAssetStore? assetStore,
   }) async {
     final bounds = workspaceBounds(payload);
     final preview = _workspacePreviewSurface(payload, bounds, maxDimension);
@@ -138,6 +140,7 @@ class DrawingPaperRenderer {
       final pagePreview = await buildRenderedRasterPreview(
         page.payload,
         scale: preview.scale,
+        assetStore: assetStore,
       );
       _copyPageToWorkspace(preview, bounds, page, pagePreview.surface);
     }
@@ -403,10 +406,40 @@ class DrawingPaperRenderer {
     );
   }
 
+  static void _applyAdjustmentLayer(RasterSurface surface, DrawingLayer layer) {
+    final filterType = layer.adjustmentFilter;
+    if (filterType == null || layer.opacity <= 0.0) return;
+    if (filterType == AdjustmentFilterType.gaussianBlur) {
+      final sigma = ((layer.adjustmentParams['sigma'] ?? 4.0) * layer.opacity)
+          .clamp(0.5, 18.0);
+      final blurred = StudioFilterService.apply(
+        surface,
+        StudioRasterFilterKind.gaussianBlur,
+        radius: sigma,
+      );
+      surface.pixels.setAll(0, blurred.pixels);
+    } else if (filterType == AdjustmentFilterType.gradientMap) {
+      AdjustmentFilterService.applyGradientMapToRgbaBytes(
+        surface.pixels,
+        presetIndex: (layer.adjustmentParams['preset'] ?? 0.0).round(),
+        strength: ((layer.adjustmentParams['amount'] ?? 1.0) * layer.opacity)
+            .clamp(0.0, 1.0),
+      );
+    } else {
+      final matrix = AdjustmentFilterService.matrixFor(
+        filterType,
+        layer.adjustmentParams,
+        strength: layer.opacity,
+      );
+      AdjustmentFilterService.applyMatrixToRgbaBytes(surface.pixels, matrix);
+    }
+  }
+
   static ({RasterSurface surface, double scale}) buildRasterPreview(
     DrawingPaperPayload payload, {
     double? maxDimension = defaultPreviewMaxDimension,
     double? scale,
+    Map<String, RasterSurface>? layerBackingOverrides,
   }) {
     final largestDimension = math.max(payload.pixelWidth, payload.pixelHeight);
     final resolvedScale =
@@ -434,42 +467,14 @@ class DrawingPaperRenderer {
         continue;
       }
       if (layer.type == LayerType.adjustment) {
-        final filterType = layer.adjustmentFilter;
-        if (filterType != null && layer.opacity > 0.0) {
-          if (filterType == AdjustmentFilterType.gaussianBlur) {
-            final sigma =
-                ((layer.adjustmentParams['sigma'] ?? 4.0) * layer.opacity)
-                    .clamp(0.5, 18.0);
-            final blurred = StudioFilterService.apply(
-              surface,
-              StudioRasterFilterKind.gaussianBlur,
-              radius: sigma,
-            );
-            surface.pixels.setAll(0, blurred.pixels);
-          } else if (filterType == AdjustmentFilterType.gradientMap) {
-            AdjustmentFilterService.applyGradientMapToRgbaBytes(
-              surface.pixels,
-              presetIndex: (layer.adjustmentParams['preset'] ?? 0.0).round(),
-              strength:
-                  ((layer.adjustmentParams['amount'] ?? 1.0) * layer.opacity)
-                      .clamp(0.0, 1.0),
-            );
-          } else {
-            final matrix = AdjustmentFilterService.matrixFor(
-              filterType,
-              layer.adjustmentParams,
-              strength: layer.opacity,
-            );
-            AdjustmentFilterService.applyMatrixToRgbaBytes(
-              surface.pixels,
-              matrix,
-            );
-          }
-        }
+        _applyAdjustmentLayer(surface, layer);
         continue;
       }
 
+      final overrideSurface = layerBackingOverrides?[layer.id];
       final needsDedicatedLayer =
+          overrideSurface != null ||
+          layer.hasRasterBacking ||
           layer.blendMode != BlendMode.srcOver ||
           layer.clipToBelow ||
           layer.alphaLocked ||
@@ -486,6 +491,7 @@ class DrawingPaperRenderer {
           width: surface.width,
           height: surface.height,
           scale: previewScale,
+          overrideBackingSurface: overrideSurface,
         );
         LayerCompositorService.compositeSurface(
           source: layerSurface,
@@ -550,20 +556,64 @@ class DrawingPaperRenderer {
             layer.strokes.any((stroke) => stroke.engineConfigJson != null),
       );
 
-  /// Rasterizes vector brush content before replaying pixel operations.
+  static bool hasDurableRasterBacking(DrawingPaperPayload payload) =>
+      payload.layers.any(
+        (layer) => _isLayerVisible(payload, layer) && layer.hasRasterBacking,
+      );
+
+  static bool _pageRequiresRasterPipeline(DrawingPaperPayload payload) {
+    if (payload.rasterOperations.isNotEmpty) return true;
+    if (hasBrushStudioStrokes(payload)) return true;
+    if (hasDurableRasterBacking(payload)) return true;
+    for (final layer in payload.layers) {
+      if (!_isLayerVisible(payload, layer) || layer.type == LayerType.folder) {
+        continue;
+      }
+      if (layer.type == LayerType.adjustment ||
+          layer.blendMode != BlendMode.srcOver ||
+          layer.clipToBelow ||
+          layer.alphaLocked ||
+          (layer.hasMask && layer.maskEnabled) ||
+          layer.effects.isActive ||
+          layer.gradients.isNotEmpty ||
+          (layer.imageDataBase64?.isNotEmpty ?? false)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Rasterizes native-rendered & pure-Dart brush content layer-by-layer with
+  /// full compositing parity (`blendMode`, `clipToBelow`, `alphaLocked`,
+  /// `hasMask`/`maskEnabled`, `effects`, `gradients`, embedded images, durable
+  /// per-layer raster backings, and `LayerType.adjustment`) before replaying
+  /// any legacy pixel operations.
   static Future<({RasterSurface surface, double scale})>
   buildRenderedRasterPreview(
     DrawingPaperPayload payload, {
     double? maxDimension = defaultPreviewMaxDimension,
     double? scale,
+    Map<String, RasterSurface>? layerBackingOverrides,
+    RasterAssetStore? assetStore,
   }) async {
-    if (!hasBrushStudioStrokes(payload)) {
+    final needsStoreHydration =
+        assetStore != null &&
+        payload.layers.any(
+          (layer) =>
+              _isLayerVisible(payload, layer) &&
+              (layerBackingOverrides?[layer.id] == null) &&
+              (layer.rasterBackingBase64?.isEmpty ?? true) &&
+              (layer.rasterBackingRef?.isNotEmpty ?? false),
+        );
+    if (!hasBrushStudioStrokes(payload) && !needsStoreHydration) {
       return buildRasterPreview(
         payload,
         maxDimension: maxDimension,
         scale: scale,
+        layerBackingOverrides: layerBackingOverrides,
       );
     }
+
     final largest = math.max(payload.pixelWidth, payload.pixelHeight);
     final requestedScale =
         scale ??
@@ -575,87 +625,183 @@ class DrawingPaperRenderer {
         : 1.0;
     final width = math.max(1, (payload.pixelWidth * previewScale).round());
     final height = math.max(1, (payload.pixelHeight * previewScale).round());
-    final recorder = ui.PictureRecorder();
-    final canvas = Canvas(recorder);
-    canvas.drawColor(payload.paperColor, BlendMode.src);
-    canvas.scale(previewScale);
-    final nativeImages = <ui.Image>[];
-    try {
-      for (final layer in payload.layers.reversed) {
-        if (!_isLayerVisible(payload, layer) ||
-            layer.type == LayerType.folder) {
+    final surface = RasterSurface.solid(width, height, payload.paperColor);
+
+    RasterSurface? clipBaseSurface;
+
+    for (int i = payload.layers.length - 1; i >= 0; i--) {
+      final layer = payload.layers[i];
+      if (!_isLayerVisible(payload, layer) || layer.type == LayerType.folder) {
+        continue;
+      }
+      if (layer.type == LayerType.adjustment) {
+        _applyAdjustmentLayer(surface, layer);
+        continue;
+      }
+
+      final overrideSurface = layerBackingOverrides?[layer.id];
+      Uint8List? hydratedBackingBytes;
+      if (overrideSurface == null &&
+          (layer.rasterBackingBase64?.isEmpty ?? true) &&
+          (layer.rasterBackingRef?.isNotEmpty ?? false) &&
+          assetStore != null) {
+        try {
+          hydratedBackingBytes = await assetStore.read(layer.rasterBackingRef!);
+        } catch (_) {
+          hydratedBackingBytes = null;
+        }
+      }
+
+      final layerSurface = RasterSurface(width: width, height: height);
+      final layerEngine = RasterCanvasEngine(layerSurface);
+
+      // 0. Durable per-layer raster backing.
+      final hasBacking = LayerCompositorService.paintRasterBacking(
+        layerSurface,
+        base64Data: layer.rasterBackingBase64,
+        backingPngBytes: hydratedBackingBytes,
+        overrideSurface: overrideSurface,
+      );
+
+      // 1. Embedded imported raster image.
+      if (layer.imageDataBase64 != null && layer.imageDataBase64!.isNotEmpty) {
+        LayerCompositorService.paintEmbeddedImage(
+          layerSurface,
+          layer.imageDataBase64!,
+          layer.imageBounds,
+          previewScale,
+        );
+      }
+
+      // 2. Linear/Radial gradient fills.
+      for (final grad in layer.gradients) {
+        LayerCompositorService.paintGradientFill(
+          layerSurface,
+          grad,
+          previewScale,
+          alphaLocked: layer.alphaLocked,
+        );
+      }
+
+      // 3. Strokes (native Rust/WASM/JS engines with Dart fallback, honoring Alpha Lock).
+      final hasBaseContent =
+          hasBacking ||
+          (layer.imageDataBase64?.isNotEmpty ?? false) ||
+          layer.gradients.isNotEmpty;
+      for (int si = 0; si < layer.strokes.length; si++) {
+        final stroke = layer.strokes[si];
+        final clipToExistingAlpha =
+            layer.alphaLocked && (si > 0 || hasBaseContent);
+        final config = BrushStudioConfig.fromStoredStroke(
+          stroke.engineConfigJson,
+        );
+        if (config != null) {
+          final nativeResult =
+              await NativeBrushEngineRenderer.renderStrokePixels(
+                stroke: stroke,
+                config: config,
+                width: width,
+                height: height,
+                scale: previewScale,
+              );
+          if (nativeResult != null) {
+            final nativeSurface = RasterSurface(
+              width: nativeResult.width,
+              height: nativeResult.height,
+              pixels: nativeResult.rgba,
+            );
+            final strokeOpacity =
+                (config.engine == BrushEngineKind.capycanvas ||
+                    config.engine == BrushEngineKind.p5brush)
+                ? 1.0
+                : stroke.opacity.clamp(0.0, 1.0);
+            LayerCompositorService.compositeSurface(
+              source: nativeSurface,
+              destination: layerSurface,
+              blendMode: stroke.isEraser ? BlendMode.clear : config.blendMode,
+              opacity: strokeOpacity,
+              clipAlphaMask: clipToExistingAlpha ? layerSurface.pixels : null,
+            );
+            continue;
+          }
+
+          final target = clipToExistingAlpha
+              ? RasterSurface(width: width, height: height)
+              : layerSurface;
+          final scaledStroke = stroke.copyWith(
+            points: stroke.points
+                .map(
+                  (p) =>
+                      p.copyWith(x: p.x * previewScale, y: p.y * previewScale),
+                )
+                .toList(growable: false),
+            size: stroke.size * previewScale,
+          );
+          UnifiedBrushEngine.rasterizeStroke(
+            target,
+            scaledStroke,
+            config,
+            layerOpacity: 1.0,
+          );
+          if (clipToExistingAlpha) {
+            LayerCompositorService.compositeSurface(
+              source: target,
+              destination: layerSurface,
+              blendMode: stroke.isEraser ? BlendMode.clear : config.blendMode,
+              opacity: 1.0,
+              clipAlphaMask: layerSurface.pixels,
+            );
+          }
           continue;
         }
-        for (final stroke in layer.strokes) {
-          final config = BrushStudioConfig.fromStoredStroke(
-            stroke.engineConfigJson,
+
+        final target = clipToExistingAlpha
+            ? RasterSurface(width: width, height: height)
+            : layerSurface;
+        final strokeEngine = clipToExistingAlpha
+            ? RasterCanvasEngine(target)
+            : layerEngine;
+        strokeEngine.drawStroke(
+          points: stroke.points.map((p) => p.offset * previewScale).toList(),
+          pressures: stroke.points.map((p) => p.pressure).toList(),
+          color: stroke.color,
+          size: stroke.size * previewScale,
+          opacity: stroke.opacity,
+          eraser: stroke.isEraser,
+          soft: KritaBrushCatalog.isSoftRasterBrush(stroke.brush),
+          brush: stroke.brush,
+        );
+        if (clipToExistingAlpha) {
+          LayerCompositorService.compositeSurface(
+            source: target,
+            destination: layerSurface,
+            blendMode: stroke.blendMode,
+            opacity: 1.0,
+            clipAlphaMask: layerSurface.pixels,
           );
-          if (config != null) {
-            final nativeResult =
-                await NativeBrushEngineRenderer.renderStrokePixels(
-                  stroke: stroke,
-                  config: config,
-                  width: width,
-                  height: height,
-                  scale: previewScale,
-                );
-            if (nativeResult != null) {
-              final img = await NativeBrushEngineRenderer.decodeRgbaImage(
-                nativeResult.rgba,
-                nativeResult.width,
-                nativeResult.height,
-              );
-              nativeImages.add(img);
-              canvas.save();
-              canvas.scale(1.0 / previewScale);
-              canvas.drawImage(
-                img,
-                Offset.zero,
-                Paint()
-                  ..color = Colors.white.withValues(
-                    alpha: (layer.opacity * stroke.opacity).clamp(0.0, 1.0),
-                  )
-                  ..blendMode = stroke.isEraser
-                      ? BlendMode.dstOut
-                      : config.blendMode,
-              );
-              canvas.restore();
-              continue;
-            }
-          }
-          _paintVectorStroke(canvas, stroke, layer.opacity, payload);
         }
       }
-    } finally {
-      // Picture records hold references until endRecording/toImage complete.
-    }
-    final picture = recorder.endRecording();
-    final ui.Image image;
-    try {
-      image = await picture.toImage(width, height);
-    } finally {
-      picture.dispose();
-      for (final img in nativeImages) {
-        img.dispose();
+
+      // 4 & 5. Non-destructive Layer Mask & Layer Effects.
+      final finalLayerSurface = LayerCompositorService.applyMaskAndEffects(
+        layerSurface,
+        layer,
+        scale: previewScale,
+      );
+
+      // 6. Composite layer onto document honoring blendMode, opacity & clipToBelow.
+      LayerCompositorService.compositeSurface(
+        source: finalLayerSurface,
+        destination: surface,
+        blendMode: layer.blendMode,
+        opacity: layer.opacity,
+        clipAlphaMask: layer.clipToBelow ? clipBaseSurface?.pixels : null,
+      );
+      if (!layer.clipToBelow) {
+        clipBaseSurface = finalLayerSurface;
       }
     }
-    final ByteData? pixels;
-    try {
-      pixels = await image.toByteData(
-        format: ui.ImageByteFormat.rawStraightRgba,
-      );
-    } finally {
-      image.dispose();
-    }
-    if (pixels == null) throw StateError('Brush stroke rasterization failed');
-    final surface = RasterSurface(
-      width: width,
-      height: height,
-      pixels: pixels.buffer.asUint8List(
-        pixels.offsetInBytes,
-        pixels.lengthInBytes,
-      ),
-    );
+
     _replayRasterOperations(payload, RasterCanvasEngine(surface), previewScale);
     return (surface: surface, scale: previewScale);
   }
@@ -683,6 +829,19 @@ class DrawingPaperRenderer {
     }
 
     for (final operation in payload.rasterOperations) {
+      if (operation.kind == RasterEditKind.liquify ||
+          operation.kind == RasterEditKind.filter) {
+        // Per-layer liquify & filter results are baked durably into
+        // DrawingLayer.rasterBackingBase64 / rasterBackingRef.
+        continue;
+      }
+      if (operation.layerId != null &&
+          payload.layers.any(
+            (layer) => layer.id == operation.layerId && layer.hasRasterBacking,
+          )) {
+        // Already baked into the layer's durable raster backing.
+        continue;
+      }
       final selection = scaleSelection(operation.selection);
       switch (operation.kind) {
         case RasterEditKind.bucketFill:
@@ -728,6 +887,9 @@ class DrawingPaperRenderer {
               selection: selection,
             );
           }
+        case RasterEditKind.liquify:
+        case RasterEditKind.filter:
+          break;
       }
     }
   }
@@ -772,15 +934,16 @@ class DrawingPaperRenderer {
   static Future<Uint8List?> renderPng(
     DrawingPaperPayload payload, {
     double? maxDimension = defaultPreviewMaxDimension,
+    RasterAssetStore? assetStore,
   }) async {
     final hasEmbeddedPages = payload.studioPages.isNotEmpty;
-    final hasAnyRasterOps = hasEmbeddedPages
+    final hasAnyRasterPipeline = hasEmbeddedPages
         ? workspacePages(
             payload,
-          ).any((page) => page.payload.rasterOperations.isNotEmpty)
-        : payload.rasterOperations.isNotEmpty;
+          ).any((page) => _pageRequiresRasterPipeline(page.payload))
+        : _pageRequiresRasterPipeline(payload);
 
-    if (!hasAnyRasterOps) {
+    if (!hasAnyRasterPipeline) {
       final bounds = hasEmbeddedPages
           ? workspaceBounds(payload)
           : Rect.fromLTWH(0, 0, payload.pixelWidth, payload.pixelHeight);
@@ -811,8 +974,13 @@ class DrawingPaperRenderer {
         ? await _buildRenderedWorkspacePreview(
             payload,
             maxDimension: maxDimension,
+            assetStore: assetStore,
           )
-        : await buildRenderedRasterPreview(payload, maxDimension: maxDimension);
+        : await buildRenderedRasterPreview(
+            payload,
+            maxDimension: maxDimension,
+            assetStore: assetStore,
+          );
     final rasterImage = await _decodeSurface(preview.surface);
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);

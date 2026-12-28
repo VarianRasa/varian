@@ -535,6 +535,16 @@ class _PrototypeInteractionEditorDialogState
           enabled: false,
           readOnly: true,
         );
+      case PrototypeAction.playMotionState:
+        return UiTextField(
+          key: ValueKey('motion-state-${interaction.id}'),
+          initialValue: interaction.motionStateId ?? interaction.stateId ?? '',
+          label: 'Motion state range ID',
+          hint: 'hover-expand',
+          onChanged: (value) => _replaceSelected(
+            interaction.copyWith(motionStateId: value, stateId: value),
+          ),
+        );
     }
   }
 
@@ -591,6 +601,7 @@ class _PrototypeInteractionEditorDialogState
     PrototypeAction.setState => 'Set state',
     PrototypeAction.openUrl => 'Open URL / deep link',
     PrototypeAction.back => 'Back',
+    PrototypeAction.playMotionState => 'Play motion state',
   };
 
   String _transitionLabel(PrototypeTransition value) => switch (value) {

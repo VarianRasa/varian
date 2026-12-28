@@ -10,6 +10,7 @@ import '../../domain/models/design_tokens.dart';
 import '../../domain/models/node.dart';
 import '../../domain/models/node_payload.dart';
 import '../../domain/models/viewport.dart';
+import '../../domain/models/workspace_design_system.dart';
 import '../canvas/domain/deck_template_composer.dart';
 import '../canvas/presentation/painters/canvas_painter.dart';
 import '../canvas/presentation/painters/grid_painter.dart';
@@ -30,6 +31,7 @@ class DeckPptxExporter {
     required CanvasRenderTokens renderTokens,
     DesignTokenSet? designTokens,
     CanvasImageCache? imageCache,
+    WorkspaceBrandKit? brandKit,
   }) async {
     final slides = DeckTemplateComposer.sortedSlideFrames(allPageNodes);
     if (slides.isEmpty) {
@@ -57,8 +59,10 @@ class DeckPptxExporter {
     }
 
     final mediaFiles = <({String name, Uint8List bytes})>[];
+    final chartFiles = <({String name, String xml})>[];
     final slideHasNotes = <bool>[];
     var mediaCounter = 0;
+    var chartCounter = 0;
 
     for (var sIdx = 0; sIdx < slides.length; sIdx++) {
       final slide = slides[sIdx];
@@ -92,6 +96,7 @@ class DeckPptxExporter {
       }
 
       final shapeXml = StringBuffer();
+      final timedBuilds = <({int spId, int step})>[];
       var spId = 2;
       for (final node in slideNodes) {
         final relX = (node.x - slide.x) * scaleX;
@@ -105,10 +110,12 @@ class DeckPptxExporter {
         final rotUnits = ((node.rotation * 180.0 / math.pi) * 60000).round();
 
         final payload = node.payload;
+        int? emittedSpId;
         if (node.type == NodeType.text && payload is TextPayload) {
+          emittedSpId = spId++;
           shapeXml.writeln(
             _buildTextBoxXml(
-              id: spId++,
+              id: emittedSpId,
               name: node.name ?? 'Text',
               xEmu: xEmu,
               yEmu: yEmu,
@@ -131,9 +138,10 @@ class DeckPptxExporter {
             strokeColor = const Color(0xFF94A3B8);
             strokeWidth = 2.0;
           }
+          emittedSpId = spId++;
           shapeXml.writeln(
             _buildConnectorXml(
-              id: spId++,
+              id: emittedSpId,
               name: node.name ?? (isArrow ? 'Arrow' : 'Line'),
               xEmu: xEmu,
               yEmu: yEmu,
@@ -145,9 +153,10 @@ class DeckPptxExporter {
             ),
           );
         } else if (payload is ShapePayload) {
+          emittedSpId = spId++;
           shapeXml.writeln(
             _buildShapeXml(
-              id: spId++,
+              id: emittedSpId,
               name: node.name ?? 'Shape',
               type: node.type,
               xEmu: xEmu,
@@ -161,9 +170,10 @@ class DeckPptxExporter {
             ),
           );
         } else if (payload is StickyNotePayload) {
+          emittedSpId = spId++;
           shapeXml.writeln(
             _buildStickyNoteXml(
-              id: spId++,
+              id: emittedSpId,
               name: node.name ?? 'Sticky Note',
               xEmu: xEmu,
               yEmu: yEmu,
@@ -175,8 +185,43 @@ class DeckPptxExporter {
               opacity: node.opacity,
             ),
           );
+        } else if (payload is TablePayload) {
+          emittedSpId = spId++;
+          shapeXml.writeln(
+            _buildTableGraphicFrameXml(
+              id: emittedSpId,
+              name:
+                  node.name ??
+                  (payload.name.isNotEmpty ? payload.name : 'Table'),
+              xEmu: xEmu,
+              yEmu: yEmu,
+              wEmu: wEmu,
+              hEmu: hEmu,
+              payload: payload,
+              fontScale: uniformScale,
+            ),
+          );
+        } else if (payload is ChartPayload) {
+          final chartName = 'chart${++chartCounter}.xml';
+          chartFiles.add((name: chartName, xml: _buildChartPartXml(payload)));
+          final rId = 'rId${nextRelId++}';
+          relEntries.add(
+            '<Relationship Id="$rId" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/$chartName"/>',
+          );
+          emittedSpId = spId++;
+          shapeXml.writeln(
+            _buildChartGraphicFrameXml(
+              id: emittedSpId,
+              name: node.name ?? payload.title,
+              rId: rId,
+              xEmu: xEmu,
+              yEmu: yEmu,
+              wEmu: wEmu,
+              hEmu: hEmu,
+            ),
+          );
         } else if (node.type != NodeType.frame) {
-          // Complex nodes (images, charts, cards, drawings, mermaid) rasterize cleanly as embedded PNGs.
+          // Complex nodes (images, cards, drawings, mermaid) rasterize cleanly as embedded PNGs.
           final png = await _rasterizeSingleNodeToPng(
             node: node,
             renderTokens: renderTokens,
@@ -190,9 +235,10 @@ class DeckPptxExporter {
             relEntries.add(
               '<Relationship Id="$rId" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/$mediaName"/>',
             );
+            emittedSpId = spId++;
             shapeXml.writeln(
               _buildPictureXml(
-                id: spId++,
+                id: emittedSpId,
                 name: node.name ?? 'Media',
                 rId: rId,
                 xEmu: xEmu,
@@ -204,10 +250,15 @@ class DeckPptxExporter {
             );
           }
         }
+
+        if (emittedSpId != null && node.deckBuildStep > 0) {
+          timedBuilds.add((spId: emittedSpId, step: node.deckBuildStep));
+        }
       }
 
       final bgHex = _hexRgb(fp.background);
       final transitionXml = _transitionXmlFor(fp.deckTransition);
+      final timingXml = _buildTimingXml(timedBuilds);
 
       addTextFile(
         'ppt/slides/slide$slideNum.xml',
@@ -225,6 +276,7 @@ class DeckPptxExporter {
             '</p:cSld>'
             '<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>'
             '$transitionXml'
+            '$timingXml'
             '</p:sld>',
       );
       addTextFile(
@@ -254,6 +306,9 @@ class DeckPptxExporter {
     for (final media in mediaFiles) {
       addBinaryFile('ppt/media/${media.name}', media.bytes);
     }
+    for (final chart in chartFiles) {
+      addTextFile('ppt/charts/${chart.name}', chart.xml);
+    }
 
     final hasAnyNotes = slideHasNotes.any((has) => has);
     addTextFile(
@@ -262,6 +317,7 @@ class DeckPptxExporter {
         slideCount: slides.length,
         slideHasNotes: slideHasNotes,
         hasPng: mediaFiles.isNotEmpty,
+        chartNames: chartFiles.map((c) => c.name).toList(growable: false),
       ),
     );
     addTextFile(
@@ -279,7 +335,7 @@ class DeckPptxExporter {
       'ppt/_rels/presentation.xml.rels',
       _buildPresentationRelsXml(slides.length, hasAnyNotes: hasAnyNotes),
     );
-    addTextFile('ppt/theme/theme1.xml', _themeXml);
+    addTextFile('ppt/theme/theme1.xml', _buildThemeXml(brandKit));
     addTextFile('ppt/slideMasters/slideMaster1.xml', _slideMasterXml);
     addTextFile(
       'ppt/slideMasters/_rels/slideMaster1.xml.rels',
@@ -555,6 +611,292 @@ class DeckPptxExporter {
         '</p:pic>';
   }
 
+  static String _buildTableGraphicFrameXml({
+    required int id,
+    required String name,
+    required int xEmu,
+    required int yEmu,
+    required int wEmu,
+    required int hEmu,
+    required TablePayload payload,
+    required double fontScale,
+  }) {
+    final cols = payload.columns.isNotEmpty
+        ? payload.columns
+        : const <String>['Column 1'];
+    final colCount = cols.length;
+    final totalRows = 1 + payload.rows.length;
+    final colW = math.max(1, wEmu ~/ colCount);
+    final rowH = math.max(1, hEmu ~/ math.max(1, totalRows));
+    final cellFontSz = ((12.0 * fontScale).clamp(8.0, 28.0) * 100).round();
+    final headerBg = _hexRgb(payload.headerBgColor);
+    final headerInk = _hexRgb(payload.headerTextColor);
+    final rowBg = _hexRgb(payload.backgroundColor);
+    final zebraBg = _hexRgb(payload.zebraColor);
+    final borderHex = _hexRgb(payload.borderColor);
+    final bodyInk = payload.backgroundColor.computeLuminance() > 0.5
+        ? '0F172A'
+        : 'F8FAFC';
+
+    String buildCell(
+      String text, {
+      required String bgHex,
+      required String inkHex,
+      required bool bold,
+    }) {
+      final b = bold ? '1' : '0';
+      final paragraphs = text
+          .split('\n')
+          .map(
+            (line) =>
+                '<a:p><a:r><a:rPr lang="en-US" sz="$cellFontSz" b="$b">'
+                '<a:solidFill><a:srgbClr val="$inkHex"/></a:solidFill>'
+                '</a:rPr><a:t>${_esc(line)}</a:t></a:r></a:p>',
+          )
+          .join();
+      return '<a:tc>'
+          '<a:txBody><a:bodyPr/><a:lstStyle/>$paragraphs</a:txBody>'
+          '<a:tcPr>'
+          '<a:lnL w="12700"><a:solidFill><a:srgbClr val="$borderHex"/></a:solidFill></a:lnL>'
+          '<a:lnR w="12700"><a:solidFill><a:srgbClr val="$borderHex"/></a:solidFill></a:lnR>'
+          '<a:lnT w="12700"><a:solidFill><a:srgbClr val="$borderHex"/></a:solidFill></a:lnT>'
+          '<a:lnB w="12700"><a:solidFill><a:srgbClr val="$borderHex"/></a:solidFill></a:lnB>'
+          '<a:solidFill><a:srgbClr val="$bgHex"/></a:solidFill>'
+          '</a:tcPr>'
+          '</a:tc>';
+    }
+
+    final gridCols = List.filled(colCount, '<a:gridCol w="$colW"/>').join();
+    final rowsBuf = StringBuffer();
+    rowsBuf.write('<a:tr h="$rowH">');
+    for (final col in cols) {
+      rowsBuf.write(
+        buildCell(col, bgHex: headerBg, inkHex: headerInk, bold: true),
+      );
+    }
+    rowsBuf.write('</a:tr>');
+
+    for (var r = 0; r < payload.rows.length; r++) {
+      final row = payload.rows[r];
+      final bgHex = r.isOdd ? zebraBg : rowBg;
+      rowsBuf.write('<a:tr h="$rowH">');
+      for (var c = 0; c < colCount; c++) {
+        final cellText = c < row.length ? row[c] : '';
+        rowsBuf.write(
+          buildCell(cellText, bgHex: bgHex, inkHex: bodyInk, bold: false),
+        );
+      }
+      rowsBuf.write('</a:tr>');
+    }
+
+    return '<p:graphicFrame>'
+        '<p:nvGraphicFramePr>'
+        '<p:cNvPr id="$id" name="${_esc(name)}"/>'
+        '<p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr>'
+        '<p:nvPr/>'
+        '</p:nvGraphicFramePr>'
+        '<p:xfrm><a:off x="$xEmu" y="$yEmu"/><a:ext cx="$wEmu" cy="$hEmu"/></p:xfrm>'
+        '<a:graphic>'
+        '<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table">'
+        '<a:tbl>'
+        '<a:tblPr firstRow="1" bandRow="1"/>'
+        '<a:tblGrid>$gridCols</a:tblGrid>'
+        '${rowsBuf.toString()}'
+        '</a:tbl>'
+        '</a:graphicData>'
+        '</a:graphic>'
+        '</p:graphicFrame>';
+  }
+
+  static String _buildChartGraphicFrameXml({
+    required int id,
+    required String name,
+    required String rId,
+    required int xEmu,
+    required int yEmu,
+    required int wEmu,
+    required int hEmu,
+  }) {
+    return '<p:graphicFrame>'
+        '<p:nvGraphicFramePr>'
+        '<p:cNvPr id="$id" name="${_esc(name)}"/>'
+        '<p:cNvGraphicFramePr/>'
+        '<p:nvPr/>'
+        '</p:nvGraphicFramePr>'
+        '<p:xfrm><a:off x="$xEmu" y="$yEmu"/><a:ext cx="$wEmu" cy="$hEmu"/></p:xfrm>'
+        '<a:graphic>'
+        '<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">'
+        '<c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="$rId"/>'
+        '</a:graphicData>'
+        '</a:graphic>'
+        '</p:graphicFrame>';
+  }
+
+  static String _buildChartPartXml(ChartPayload payload) {
+    final categories = payload.categories;
+    final seriesList = payload.series.isNotEmpty
+        ? payload.series
+        : [
+            ChartSeries(name: 'Series 1', values: const [1, 2, 3]),
+          ];
+
+    String buildCatXml() {
+      final pts = StringBuffer();
+      for (var i = 0; i < categories.length; i++) {
+        pts.write('<c:pt idx="$i"><c:v>${_esc(categories[i])}</c:v></c:pt>');
+      }
+      return '<c:cat><c:strLit><c:ptCount val="${categories.length}"/>${pts.toString()}</c:strLit></c:cat>';
+    }
+
+    String buildNumLit(List<double> values) {
+      final pts = StringBuffer();
+      for (var i = 0; i < values.length; i++) {
+        pts.write('<c:pt idx="$i"><c:v>${values[i]}</c:v></c:pt>');
+      }
+      return '<c:numLit><c:ptCount val="${values.length}"/>${pts.toString()}</c:numLit>';
+    }
+
+    final serBuf = StringBuffer();
+    final isScatter = payload.chartType == ChartType.scatter;
+    for (var i = 0; i < seriesList.length; i++) {
+      final ser = seriesList[i];
+      final colorHex = _hexRgb(ser.color);
+      serBuf.write('<c:ser>');
+      serBuf.write('<c:idx val="$i"/><c:order val="$i"/>');
+      serBuf.write('<c:tx><c:v>${_esc(ser.name)}</c:v></c:tx>');
+      serBuf.write(
+        '<c:spPr><a:solidFill><a:srgbClr val="$colorHex"/></a:solidFill></c:spPr>',
+      );
+      if (isScatter) {
+        final xs = ser.points.isNotEmpty
+            ? ser.points.map((p) => p.x).toList()
+            : [for (var k = 0; k < ser.values.length; k++) k.toDouble() + 1.0];
+        final ys = ser.points.isNotEmpty
+            ? ser.points.map((p) => p.y).toList()
+            : ser.values;
+        serBuf.write('<c:xVal>${buildNumLit(xs)}</c:xVal>');
+        serBuf.write('<c:yVal>${buildNumLit(ys)}</c:yVal>');
+      } else {
+        serBuf.write(buildCatXml());
+        serBuf.write('<c:val>${buildNumLit(ser.values)}</c:val>');
+      }
+      serBuf.write('</c:ser>');
+    }
+
+    final plotTypeXml = switch (payload.chartType) {
+      ChartType.bar =>
+        '<c:barChart>'
+            '<c:barDir val="${payload.barOrientation == ChartBarOrientation.horizontal ? 'bar' : 'col'}"/>'
+            '<c:grouping val="clustered"/>'
+            '${serBuf.toString()}'
+            '<c:axId val="1001"/><c:axId val="1002"/>'
+            '</c:barChart>',
+      ChartType.line =>
+        '<c:lineChart>'
+            '<c:grouping val="standard"/>'
+            '${serBuf.toString()}'
+            '<c:axId val="1001"/><c:axId val="1002"/>'
+            '</c:lineChart>',
+      ChartType.pie => '<c:pieChart>${serBuf.toString()}</c:pieChart>',
+      ChartType.doughnut =>
+        '<c:doughnutChart>'
+            '${serBuf.toString()}'
+            '<c:holeSize val="${(payload.doughnutHoleRatio * 100).round().clamp(10, 90)}"/>'
+            '</c:doughnutChart>',
+      ChartType.radar =>
+        '<c:radarChart>'
+            '<c:radarStyle val="marker"/>'
+            '${serBuf.toString()}'
+            '<c:axId val="1001"/><c:axId val="1002"/>'
+            '</c:radarChart>',
+      ChartType.scatter =>
+        '<c:scatterChart>'
+            '<c:scatterStyle val="lineMarker"/>'
+            '${serBuf.toString()}'
+            '<c:axId val="1001"/><c:axId val="1002"/>'
+            '</c:scatterChart>',
+    };
+
+    final needsAxes =
+        payload.chartType != ChartType.pie &&
+        payload.chartType != ChartType.doughnut;
+    final axesXml = needsAxes
+        ? '<c:catAx><c:axId val="1001"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="${payload.showAxes ? '0' : '1'}"/><c:axPos val="b"/><c:crossAx val="1002"/></c:catAx>'
+              '<c:valAx><c:axId val="1002"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="${payload.showAxes ? '0' : '1'}"/><c:axPos val="l"/><c:crossAx val="1001"/></c:valAx>'
+        : '';
+    final legendXml = payload.showLegend
+        ? '<c:legend><c:legendPos val="b"/><c:overlay val="0"/></c:legend>'
+        : '';
+
+    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" '
+        'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        '<c:chart>'
+        '<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/>'
+        '<a:p><a:r><a:t>${_esc(payload.title)}</a:t></a:r></a:p>'
+        '</c:rich></c:tx><c:overlay val="0"/></c:title>'
+        '<c:plotArea><c:layout/>$plotTypeXml$axesXml</c:plotArea>'
+        '$legendXml'
+        '<c:plotVisOnly val="1"/>'
+        '</c:chart>'
+        '</c:chartSpace>';
+  }
+
+  static String _buildTimingXml(List<({int spId, int step})> builds) {
+    if (builds.isEmpty) return '';
+    final grouped = <int, List<int>>{};
+    for (final entry in builds) {
+      grouped.putIfAbsent(entry.step, () => []).add(entry.spId);
+    }
+    final orderedSteps = grouped.keys.toList()..sort();
+    var cTnId = 3;
+    final stepNodes = StringBuffer();
+    for (final step in orderedSteps) {
+      final stepGroupId = cTnId++;
+      final targetPars = StringBuffer();
+      final spIds = grouped[step]!;
+      for (var i = 0; i < spIds.length; i++) {
+        final wrapperId = cTnId++;
+        final effectId = cTnId++;
+        final setId = cTnId++;
+        final nodeType = i == 0 ? 'clickEffect' : 'withEffect';
+        targetPars.write(
+          '<p:par><p:cTn id="$wrapperId" fill="hold">'
+          '<p:stCondLst><p:cond delay="0"/></p:stCondLst>'
+          '<p:childTnLst><p:par>'
+          '<p:cTn id="$effectId" presetID="10" presetClass="entr" presetSubtype="0" fill="hold" nodeType="$nodeType">'
+          '<p:stCondLst><p:cond delay="0"/></p:stCondLst>'
+          '<p:childTnLst><p:set><p:cBhvr>'
+          '<p:cTn id="$setId" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn>'
+          '<p:tgtEl><p:spTgt spid="${spIds[i]}"/></p:tgtEl>'
+          '<p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst>'
+          '</p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set></p:childTnLst>'
+          '</p:cTn></p:par></p:childTnLst>'
+          '</p:cTn></p:par>',
+        );
+      }
+      stepNodes.write(
+        '<p:par><p:cTn id="$stepGroupId" fill="hold">'
+        '<p:stCondLst><p:cond delay="indefinite"/></p:stCondLst>'
+        '<p:childTnLst>${targetPars.toString()}</p:childTnLst>'
+        '</p:cTn></p:par>',
+      );
+    }
+
+    return '<p:timing><p:tnLst><p:par>'
+        '<p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot">'
+        '<p:childTnLst><p:seq concurrent="1" nextAc="seek">'
+        '<p:cTn id="2" dur="indefinite" nodeType="mainSeq">'
+        '<p:childTnLst>${stepNodes.toString()}</p:childTnLst>'
+        '</p:cTn>'
+        '<p:prevCondLst><p:cond evt="onPrev" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst>'
+        '<p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst>'
+        '</p:seq></p:childTnLst>'
+        '</p:cTn></p:par></p:tnLst></p:timing>';
+  }
+
   static String _transitionXmlFor(DeckSlideTransition transition) =>
       switch (transition) {
         DeckSlideTransition.none => '',
@@ -594,6 +936,7 @@ class DeckPptxExporter {
     required int slideCount,
     required List<bool> slideHasNotes,
     required bool hasPng,
+    List<String> chartNames = const [],
   }) {
     final buf = StringBuffer()
       ..write('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>')
@@ -638,6 +981,11 @@ class DeckPptxExporter {
           '<Override PartName="/ppt/notesSlides/notesSlide$n.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml"/>',
         );
       }
+    }
+    for (final chartName in chartNames) {
+      buf.write(
+        '<Override PartName="/ppt/charts/$chartName" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>',
+      );
     }
     if (slideHasNotes.any((e) => e)) {
       buf.write(
@@ -754,6 +1102,60 @@ class DeckPptxExporter {
       '</p:spTree></p:cSld>'
       '<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>'
       '</p:notesMaster>';
+
+  static String _buildThemeXml(WorkspaceBrandKit? brandKit) {
+    if (brandKit == null) return _themeXml;
+    final p = brandKit.paletteArgb;
+    String pick(List<String> keys, String fallbackHex) {
+      for (final k in keys) {
+        final raw = p[k];
+        if (raw != null) return _hexRgb(Color(raw));
+      }
+      return fallbackHex;
+    }
+
+    final dk1 = pick(const ['ink', 'text', 'foreground'], '0F172A');
+    final lt1 = pick(const ['background', 'bg', 'canvas'], 'FFFFFF');
+    final dk2 = pick(const ['mutedInk', 'muted', 'secondaryText'], '1E293B');
+    final lt2 = pick(const ['surface', 'card'], 'F1F5F9');
+    final accent1 = pick(const ['accent', 'primary', 'brand'], '38BDF8');
+    final accent2 = pick(const ['secondary', 'accent2'], '2563EB');
+    final accent3 = pick(const ['success', 'accent3'], '10B981');
+    final accent4 = pick(const ['warning', 'accent4'], 'F59E0B');
+    final accent5 = pick(const ['danger', 'error', 'accent5'], 'EF4444');
+    final accent6 = pick(const ['info', 'accent6'], '8B5CF6');
+    final majorFont = brandKit.displayFont.trim().isNotEmpty
+        ? brandKit.displayFont.trim()
+        : 'Inter';
+    final minorFont = brandKit.bodyFont.trim().isNotEmpty
+        ? brandKit.bodyFont.trim()
+        : majorFont;
+    final themeName = _esc(brandKit.name);
+
+    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="$themeName">'
+        '<a:themeElements>'
+        '<a:clrScheme name="$themeName">'
+        '<a:dk1><a:srgbClr val="$dk1"/></a:dk1>'
+        '<a:lt1><a:srgbClr val="$lt1"/></a:lt1>'
+        '<a:dk2><a:srgbClr val="$dk2"/></a:dk2>'
+        '<a:lt2><a:srgbClr val="$lt2"/></a:lt2>'
+        '<a:accent1><a:srgbClr val="$accent1"/></a:accent1>'
+        '<a:accent2><a:srgbClr val="$accent2"/></a:accent2>'
+        '<a:accent3><a:srgbClr val="$accent3"/></a:accent3>'
+        '<a:accent4><a:srgbClr val="$accent4"/></a:accent4>'
+        '<a:accent5><a:srgbClr val="$accent5"/></a:accent5>'
+        '<a:accent6><a:srgbClr val="$accent6"/></a:accent6>'
+        '<a:hlink><a:srgbClr val="$accent1"/></a:hlink>'
+        '<a:folHlink><a:srgbClr val="$accent2"/></a:folHlink>'
+        '</a:clrScheme>'
+        '<a:fontScheme name="$themeName">'
+        '<a:majorFont><a:latin typeface="${_esc(majorFont)}"/></a:majorFont>'
+        '<a:minorFont><a:latin typeface="${_esc(minorFont)}"/></a:minorFont>'
+        '</a:fontScheme>'
+        '<a:fmtScheme name="$themeName"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst><a:lnStyleLst><a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst><a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst><a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst></a:fmtScheme>'
+        '</a:themeElements></a:theme>';
+  }
 
   static const String _themeXml =
       '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'

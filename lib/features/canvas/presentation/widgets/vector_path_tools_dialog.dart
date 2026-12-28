@@ -17,23 +17,160 @@ enum VectorPathToolAction {
   booleanXor,
 }
 
-class VectorPathToolsDialog extends StatelessWidget {
+class VectorPathToolTarget {
+  final int subpathIndex;
+  final int pointIndex;
+  final int secondSubpathIndex;
+
+  const VectorPathToolTarget({
+    this.subpathIndex = 0,
+    this.pointIndex = 0,
+    this.secondSubpathIndex = 1,
+  });
+}
+
+class VectorPathToolsDialog extends StatefulWidget {
   final VectorPathPayload payload;
   final bool hasBooleanTarget;
+  final int? initialSubpathIndex;
+  final int? initialPointIndex;
+  final ValueChanged<VectorPathToolTarget>? onTargetSelected;
 
   const VectorPathToolsDialog({
     super.key,
     required this.payload,
     required this.hasBooleanTarget,
+    this.initialSubpathIndex,
+    this.initialPointIndex,
+    this.onTargetSelected,
   });
 
   @override
+  State<VectorPathToolsDialog> createState() => _VectorPathToolsDialogState();
+}
+
+class _VectorPathToolsDialogState extends State<VectorPathToolsDialog> {
+  late int _subpathIndex;
+  late int _pointIndex;
+  late int _secondSubpathIndex;
+  late bool _hasExplicitAnchor;
+
+  List<List<BezierPoint>> get _contours => widget.payload.allSubpaths;
+  List<bool> get _closedFlags => widget.payload.allSubpathClosed;
+
+  @override
+  void initState() {
+    super.initState();
+    final contours = _contours;
+    if (contours.isEmpty) {
+      _subpathIndex = 0;
+      _pointIndex = 0;
+      _secondSubpathIndex = 1;
+      _hasExplicitAnchor = false;
+    } else {
+      final rawSubpath = widget.initialSubpathIndex ?? 0;
+      _subpathIndex = rawSubpath.clamp(0, contours.length - 1);
+      final contour = contours[_subpathIndex];
+      _hasExplicitAnchor = widget.initialPointIndex != null;
+      if (contour.isEmpty) {
+        _pointIndex = 0;
+      } else {
+        final rawPoint = widget.initialPointIndex ?? (contour.length - 1);
+        _pointIndex = rawPoint.clamp(0, contour.length - 1);
+      }
+      _secondSubpathIndex = contours.length >= 2
+          ? (_subpathIndex == 0 ? 1 : 0)
+          : 1;
+    }
+  }
+
+  void _selectSubpath(int nextSubpath) {
+    final contours = _contours;
+    if (contours.isEmpty) return;
+    final clampedSubpath = nextSubpath.clamp(0, contours.length - 1);
+    final contour = contours[clampedSubpath];
+    setState(() {
+      _subpathIndex = clampedSubpath;
+      _pointIndex = contour.isEmpty
+          ? 0
+          : _pointIndex.clamp(0, contour.length - 1);
+      if (contours.length >= 2 && _secondSubpathIndex == _subpathIndex) {
+        _secondSubpathIndex = (_subpathIndex + 1) % contours.length;
+      }
+    });
+  }
+
+  void _selectPoint(int nextPoint) {
+    final contours = _contours;
+    if (contours.isEmpty) return;
+    final contour = contours[_subpathIndex];
+    if (contour.isEmpty) return;
+    setState(() {
+      _pointIndex = nextPoint.clamp(0, contour.length - 1);
+      _hasExplicitAnchor = true;
+    });
+  }
+
+  void _selectSecondSubpath(int nextSecond) {
+    final contours = _contours;
+    if (contours.length < 2) return;
+    final clamped = nextSecond.clamp(0, contours.length - 1);
+    if (clamped == _subpathIndex) return;
+    setState(() {
+      _secondSubpathIndex = clamped;
+    });
+  }
+
+  void _dispatchAction(
+    BuildContext dialogContext,
+    VectorPathToolAction action,
+  ) {
+    widget.onTargetSelected?.call(
+      VectorPathToolTarget(
+        subpathIndex: _subpathIndex,
+        pointIndex: _pointIndex,
+        secondSubpathIndex: _secondSubpathIndex,
+      ),
+    );
+    Navigator.of(dialogContext).pop(action);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final canRemove = payload.points.length > (payload.isClosed ? 3 : 2);
-    final canSplit = payload.points.length >= 3;
-    final canJoin = payload.subpaths.length >= 2;
+    final contours = _contours;
+    final hasContours = contours.isNotEmpty;
+    final activeContour = hasContours
+        ? contours[_subpathIndex]
+        : const <BezierPoint>[];
+    final activeClosed = hasContours
+        ? (_subpathIndex < _closedFlags.length
+              ? _closedFlags[_subpathIndex]
+              : widget.payload.isClosed)
+        : widget.payload.isClosed;
+    final canRemove = activeContour.length > (activeClosed ? 3 : 2);
+    final canSplit =
+        activeContour.length >= 3 &&
+        (!_hasExplicitAnchor ||
+            (_pointIndex > 0 && _pointIndex < activeContour.length - 1));
+    final canJoin = contours.length >= 2;
     final maxWidth = AppResponsive.dialogWidth(context, preferred: 460);
     final maxHeight = AppResponsive.dialogHeight(context, preferred: 560);
+    final insertSubtitle = _hasExplicitAnchor && activeContour.length >= 2
+        ? 'Split segment after anchor #${_pointIndex + 1} without changing its visible curve.'
+        : 'Split the first segment without changing its visible curve.';
+    final removeTitle = _hasExplicitAnchor && activeContour.isNotEmpty
+        ? 'Remove anchor #${_pointIndex + 1}'
+        : 'Remove last anchor';
+    final removeSubtitle = _hasExplicitAnchor && activeContour.isNotEmpty
+        ? 'Remove anchor #${_pointIndex + 1} from contour #${_subpathIndex + 1}.'
+        : 'Remove the last safe anchor from this contour.';
+    final splitSubtitle = _hasExplicitAnchor && activeContour.length >= 3
+        ? 'Split contour #${_subpathIndex + 1} at anchor #${_pointIndex + 1}.'
+        : 'Split the active contour into two editable open contours.';
+    final joinTitle = contours.length > 2
+        ? 'Join contours #${_subpathIndex + 1} and #${_secondSubpathIndex + 1}'
+        : 'Join first two contours';
+
     return UiDialog(
       semanticsLabel: 'Vector path tools',
       constraints: AppResponsive.dialogConstraints(
@@ -56,45 +193,53 @@ class VectorPathToolsDialog extends StatelessWidget {
                 onClose: () => Navigator.of(dialogContext).pop(),
               ),
               const SizedBox(height: AppSpacing.md),
+              if (hasContours) ...[
+                _buildTargetSelector(
+                  context,
+                  contours: contours,
+                  activeContour: activeContour,
+                ),
+                const SizedBox(height: AppSpacing.sm),
+              ],
               Flexible(
                 child: ListView(
                   shrinkWrap: true,
                   children: [
                     _actionTile(
-                      context,
+                      dialogContext,
                       VectorPathToolAction.insertAnchor,
                       LucideIcons.circlePlus,
                       'Insert midpoint anchor',
-                      'Split the first segment without changing its visible curve.',
+                      insertSubtitle,
                     ),
                     _actionTile(
-                      context,
+                      dialogContext,
                       VectorPathToolAction.removeAnchor,
                       LucideIcons.circleMinus,
-                      'Remove last anchor',
-                      'Remove the last safe anchor from this contour.',
+                      removeTitle,
+                      removeSubtitle,
                       enabled: canRemove,
                     ),
                     _actionTile(
-                      context,
+                      dialogContext,
                       VectorPathToolAction.splitContour,
                       LucideIcons.gitBranch,
                       'Split contour',
-                      'Split the active contour into two editable open contours.',
+                      splitSubtitle,
                       enabled: canSplit,
                     ),
                     _actionTile(
-                      context,
+                      dialogContext,
                       VectorPathToolAction.joinContours,
                       LucideIcons.gitMerge,
-                      'Join first two contours',
+                      joinTitle,
                       'Join two contours into one editable path.',
                       enabled: canJoin,
                     ),
-                    if (hasBooleanTarget) ...[
+                    if (widget.hasBooleanTarget) ...[
                       const Divider(),
                       Padding(
-                        padding: EdgeInsets.symmetric(
+                        padding: const EdgeInsets.symmetric(
                           horizontal: AppSpacing.lg,
                           vertical: AppSpacing.sm,
                         ),
@@ -105,28 +250,28 @@ class VectorPathToolsDialog extends StatelessWidget {
                         ),
                       ),
                       _actionTile(
-                        context,
+                        dialogContext,
                         VectorPathToolAction.booleanUnion,
                         LucideIcons.gitMerge,
                         'Union',
                         'Combine the selected vector areas.',
                       ),
                       _actionTile(
-                        context,
+                        dialogContext,
                         VectorPathToolAction.booleanIntersect,
                         LucideIcons.grip,
                         'Intersect',
                         'Keep only the overlapping area.',
                       ),
                       _actionTile(
-                        context,
+                        dialogContext,
                         VectorPathToolAction.booleanDifference,
                         LucideIcons.scissors,
                         'Subtract',
                         'Subtract the other vector from this one.',
                       ),
                       _actionTile(
-                        context,
+                        dialogContext,
                         VectorPathToolAction.booleanXor,
                         LucideIcons.inbox,
                         'Exclude overlap',
@@ -152,15 +297,155 @@ class VectorPathToolsDialog extends StatelessWidget {
     );
   }
 
+  Widget _buildTargetSelector(
+    BuildContext context, {
+    required List<List<BezierPoint>> contours,
+    required List<BezierPoint> activeContour,
+  }) {
+    final tokens = context.appTokens;
+    final labelStyle = Theme.of(
+      context,
+    ).textTheme.bodySmall!.copyWith(color: tokens.textMuted);
+    final valueStyle = Theme.of(
+      context,
+    ).textTheme.bodyMedium!.copyWith(fontWeight: FontWeight.w600);
+
+    return UiSurface(
+      color: tokens.panelElevated,
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.sm,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (contours.length > 1)
+            Row(
+              children: [
+                Text('Contour', style: labelStyle),
+                const Spacer(),
+                UiButton(
+                  key: const Key('vector-tools-subpath-prev'),
+                  variant: UiButtonVariant.ghost,
+                  onPressed: _subpathIndex > 0
+                      ? () => _selectSubpath(_subpathIndex - 1)
+                      : null,
+                  child: const Icon(LucideIcons.chevronLeft, size: 14),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.sm,
+                  ),
+                  child: Text(
+                    '${_subpathIndex + 1} / ${contours.length}',
+                    key: const Key('vector-tools-subpath-value'),
+                    style: valueStyle,
+                  ),
+                ),
+                UiButton(
+                  key: const Key('vector-tools-subpath-next'),
+                  variant: UiButtonVariant.ghost,
+                  onPressed: _subpathIndex < contours.length - 1
+                      ? () => _selectSubpath(_subpathIndex + 1)
+                      : null,
+                  child: const Icon(LucideIcons.chevronRight, size: 14),
+                ),
+              ],
+            ),
+          if (activeContour.isNotEmpty)
+            Row(
+              children: [
+                Text('Anchor', style: labelStyle),
+                const Spacer(),
+                UiButton(
+                  key: const Key('vector-tools-anchor-prev'),
+                  variant: UiButtonVariant.ghost,
+                  onPressed: _pointIndex > 0
+                      ? () => _selectPoint(_pointIndex - 1)
+                      : null,
+                  child: const Icon(LucideIcons.chevronLeft, size: 14),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.sm,
+                  ),
+                  child: Text(
+                    '${_pointIndex + 1} / ${activeContour.length}',
+                    key: const Key('vector-tools-anchor-value'),
+                    style: valueStyle,
+                  ),
+                ),
+                UiButton(
+                  key: const Key('vector-tools-anchor-next'),
+                  variant: UiButtonVariant.ghost,
+                  onPressed: _pointIndex < activeContour.length - 1
+                      ? () => _selectPoint(_pointIndex + 1)
+                      : null,
+                  child: const Icon(LucideIcons.chevronRight, size: 14),
+                ),
+              ],
+            ),
+          if (contours.length > 2)
+            Row(
+              children: [
+                Text('Join with contour', style: labelStyle),
+                const Spacer(),
+                UiButton(
+                  key: const Key('vector-tools-join-prev'),
+                  variant: UiButtonVariant.ghost,
+                  onPressed: () {
+                    for (var i = _secondSubpathIndex - 1; i >= 0; i--) {
+                      if (i != _subpathIndex) {
+                        _selectSecondSubpath(i);
+                        break;
+                      }
+                    }
+                  },
+                  child: const Icon(LucideIcons.chevronLeft, size: 14),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.sm,
+                  ),
+                  child: Text(
+                    '#${_secondSubpathIndex + 1}',
+                    key: const Key('vector-tools-join-value'),
+                    style: valueStyle,
+                  ),
+                ),
+                UiButton(
+                  key: const Key('vector-tools-join-next'),
+                  variant: UiButtonVariant.ghost,
+                  onPressed: () {
+                    for (
+                      var i = _secondSubpathIndex + 1;
+                      i < contours.length;
+                      i++
+                    ) {
+                      if (i != _subpathIndex) {
+                        _selectSecondSubpath(i);
+                        break;
+                      }
+                    }
+                  },
+                  child: const Icon(LucideIcons.chevronRight, size: 14),
+                ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _actionTile(
-    BuildContext context,
+    BuildContext dialogContext,
     VectorPathToolAction action,
     IconData icon,
     String title,
     String subtitle, {
     bool enabled = true,
   }) {
-    final tokens = context.appTokens;
+    final tokens = dialogContext.appTokens;
     return UiSurface(
       color: tokens.panelElevated,
       padding: const EdgeInsets.symmetric(
@@ -168,7 +453,9 @@ class VectorPathToolsDialog extends StatelessWidget {
         vertical: AppSpacing.xxs,
       ),
       child: UiButton(
-        onPressed: enabled ? () => Navigator.of(context).pop(action) : null,
+        onPressed: enabled
+            ? () => _dispatchAction(dialogContext, action)
+            : null,
         variant: UiButtonVariant.ghost,
         mainAxisSize: MainAxisSize.max,
         prefix: Icon(icon),
@@ -191,7 +478,7 @@ class VectorPathToolsDialog extends StatelessWidget {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(
-                    context,
+                    dialogContext,
                   ).textTheme.bodySmall!.copyWith(color: tokens.textMuted),
                 ),
               ),

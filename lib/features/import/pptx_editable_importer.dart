@@ -58,13 +58,14 @@ class PptxEditableImporter {
 
       final presentation = _parseDocument(entries['ppt/presentation.xml']);
       final slideSize = _slideSize(presentation);
+      final themeColors = _parseThemeColors(entries);
       final nodes = <CanvasNode>[];
       var assets = const DocumentAssetManifest();
       final imageAssetIds = <String, String>{};
       final transientAssetBytes = <String, Uint8List>{};
       final lossy = <String>[
-        'PPTX slide geometry, backgrounds, speaker notes, and text are mapped to editable canvas nodes.',
-        'Complex master themes, custom animations, and tables may be simplified.',
+        'PPTX slide geometry, backgrounds, speaker notes, tables, charts, click builds, and text are mapped to editable canvas nodes.',
+        'Complex master layouts and custom animation curves may be simplified.',
       ];
       final unsupported = <String>[];
 
@@ -74,9 +75,10 @@ class PptxEditableImporter {
         if (document == null) continue;
 
         final relationships = _relationships(entries, slideName);
-        final bgColor = _slideBackgroundColor(document);
+        final bgColor = _slideBackgroundColor(document, themeColors);
         final deckTransition = _slideTransition(document);
         final speakerNotes = _slideSpeakerNotes(relationships, entries);
+        final buildStepsBySpId = _parseTimingBuildSteps(document);
 
         final frameId = const Uuid().v4();
         final frameX = 80.0 + (index % 2) * (slideSize.width + 80.0);
@@ -113,6 +115,8 @@ class PptxEditableImporter {
             slideWidth: slideSize.width,
             slideHeight: slideSize.height,
             slideBackground: bgColor ?? const Color(0xFFFFFFFF),
+            themeColors: themeColors,
+            buildStepsBySpId: buildStepsBySpId,
             unsupported: unsupported,
           );
           if (node != null) nodes.add(node);
@@ -129,21 +133,46 @@ class PptxEditableImporter {
             frameY: frameY,
             slideWidth: slideSize.width,
             slideHeight: slideSize.height,
+            themeColors: themeColors,
+            buildStepsBySpId: buildStepsBySpId,
           );
           if (connNode != null) nodes.add(connNode);
+        }
+
+        final graphicFrames = document.descendants
+            .whereType<XmlElement>()
+            .where((element) => element.name.local == 'graphicFrame');
+        for (final graphicFrame in graphicFrames) {
+          final gfNode = _graphicFrameNode(
+            graphicFrame,
+            frameId: frameId,
+            frameX: frameX,
+            frameY: frameY,
+            slideWidth: slideSize.width,
+            slideHeight: slideSize.height,
+            relationships: relationships,
+            entries: entries,
+            themeColors: themeColors,
+            buildStepsBySpId: buildStepsBySpId,
+            unsupported: unsupported,
+          );
+          if (gfNode != null) nodes.add(gfNode);
         }
 
         final pictures = document.descendants.whereType<XmlElement>().where(
           (element) => element.name.local == 'pic',
         );
         for (var imageIndex = 0; imageIndex < pictures.length; imageIndex++) {
+          final pictureEl = pictures.elementAt(imageIndex);
           final placement = _imagePlacement(
-            pictures.elementAt(imageIndex),
+            pictureEl,
             relationships,
             entries,
             unsupported,
           );
           if (placement == null) continue;
+          final spId = _descendant(pictureEl, 'cNvPr')?.getAttribute('id');
+          final buildStep = spId != null ? (buildStepsBySpId[spId] ?? 0) : 0;
           final assetId = imageAssetIds.putIfAbsent(placement.targetPath, () {
             final now = DateTime.now().toUtc();
             final asset = DocumentAsset(
@@ -177,6 +206,7 @@ class PptxEditableImporter {
               height: placement.height,
               rotation: placement.rotation,
               parentId: frameId,
+              deckBuildStep: buildStep,
               name: 'Slide ${index + 1} image ${imageIndex + 1}',
               payload: ImagePayload(
                 assetId: assetId,
@@ -197,8 +227,9 @@ class PptxEditableImporter {
           format: ImportSourceFormat.pptx,
           preserved: [
             'Slide count and slide order',
-            'Slide backgrounds, speaker notes, and transitions',
-            'Editable text boxes, shapes, and connectors',
+            'Slide backgrounds, theme colors, speaker notes, and transitions',
+            'Editable text boxes, shapes, connectors, tables, and charts',
+            'Click-build reveal steps',
             'Embedded raster image assets',
           ],
           lossy: lossy,
@@ -218,6 +249,8 @@ class PptxEditableImporter {
     required double slideWidth,
     required double slideHeight,
     required Color slideBackground,
+    required Map<String, Color> themeColors,
+    required Map<String, int> buildStepsBySpId,
     required List<String> unsupported,
   }) {
     final spPr = _descendant(shape, 'spPr');
@@ -241,7 +274,10 @@ class PptxEditableImporter {
       'prstGeom',
     )?.getAttribute('prst');
     final label = _shapeText(shape);
-    final name = _descendant(shape, 'cNvPr')?.getAttribute('name');
+    final cNvPr = _descendant(shape, 'cNvPr');
+    final name = cNvPr?.getAttribute('name');
+    final spId = cNvPr?.getAttribute('id');
+    final buildStep = spId != null ? (buildStepsBySpId[spId] ?? 0) : 0;
     final rotation = _rotationRadians(
       _number(_attributeByLocalName(transform, 'rot')) ?? 0,
     );
@@ -249,7 +285,10 @@ class PptxEditableImporter {
     if (geometry == 'line' || geometry == 'straightConnector1') {
       final lineEl = _descendant(spPr ?? shape, 'ln');
       final stroke =
-          _colorFromElement(_descendant(lineEl, 'solidFill')) ??
+          _colorFromElement(
+            _descendant(lineEl, 'solidFill'),
+            themeColors: themeColors,
+          ) ??
           const Color(0xFF94A3B8);
       final tailEnd = _descendant(lineEl, 'tailEnd');
       final isArrow = tailEnd != null && tailEnd.getAttribute('type') != 'none';
@@ -262,6 +301,7 @@ class PptxEditableImporter {
         height: height,
         rotation: rotation,
         parentId: frameId,
+        deckBuildStep: buildStep,
         name: name,
         payload: ShapePayload(
           stroke: stroke,
@@ -282,7 +322,11 @@ class PptxEditableImporter {
       final defaultInk = slideBackground.computeLuminance() < 0.35
           ? const Color(0xFFF8FAFC)
           : const Color(0xFF0F172A);
-      final textStyle = _shapeTextStyle(shape, fallbackColor: defaultInk);
+      final textStyle = _shapeTextStyle(
+        shape,
+        fallbackColor: defaultInk,
+        themeColors: themeColors,
+      );
       return CanvasNode(
         id: const Uuid().v4(),
         type: NodeType.text,
@@ -292,6 +336,7 @@ class PptxEditableImporter {
         height: height,
         rotation: rotation,
         parentId: frameId,
+        deckBuildStep: buildStep,
         name: name ?? 'Text',
         payload: TextPayload(
           text: label,
@@ -311,7 +356,8 @@ class PptxEditableImporter {
         : _directChild(spPr, 'solidFill');
     final fill = hasExplicitNoFill
         ? Colors.transparent
-        : (_colorFromElement(fillEl) ?? const Color(0xFF2563EB));
+        : (_colorFromElement(fillEl, themeColors: themeColors) ??
+              const Color(0xFF2563EB));
     final fillOpacity = hasExplicitNoFill
         ? 0.0
         : (_opacityFromElement(fillEl) ?? 1.0);
@@ -320,9 +366,16 @@ class PptxEditableImporter {
         lineEl != null && _directChild(lineEl, 'noFill') != null;
     final stroke = lineHasNoFill
         ? Colors.transparent
-        : (_colorFromElement(_descendant(lineEl, 'solidFill')) ??
+        : (_colorFromElement(
+                _descendant(lineEl, 'solidFill'),
+                themeColors: themeColors,
+              ) ??
               const Color(0xFF60A5FA));
-    final textStyle = _shapeTextStyle(shape, fallbackColor: Colors.white);
+    final textStyle = _shapeTextStyle(
+      shape,
+      fallbackColor: Colors.white,
+      themeColors: themeColors,
+    );
 
     return CanvasNode(
       id: const Uuid().v4(),
@@ -333,6 +386,7 @@ class PptxEditableImporter {
       height: height,
       rotation: rotation,
       parentId: frameId,
+      deckBuildStep: buildStep,
       name: name,
       payload: ShapePayload(
         fill: fill,
@@ -355,6 +409,8 @@ class PptxEditableImporter {
     required double frameY,
     required double slideWidth,
     required double slideHeight,
+    required Map<String, Color> themeColors,
+    required Map<String, int> buildStepsBySpId,
   }) {
     final spPr = _descendant(connector, 'spPr');
     final transform = _descendant(spPr ?? connector, 'xfrm');
@@ -376,10 +432,16 @@ class PptxEditableImporter {
     );
     final lineEl = _descendant(spPr ?? connector, 'ln');
     final stroke =
-        _colorFromElement(_descendant(lineEl, 'solidFill')) ??
+        _colorFromElement(
+          _descendant(lineEl, 'solidFill'),
+          themeColors: themeColors,
+        ) ??
         const Color(0xFF94A3B8);
     final tailEnd = _descendant(lineEl, 'tailEnd');
     final isArrow = tailEnd != null && tailEnd.getAttribute('type') != 'none';
+    final cNvPr = _descendant(connector, 'cNvPr');
+    final spId = cNvPr?.getAttribute('id');
+    final buildStep = spId != null ? (buildStepsBySpId[spId] ?? 0) : 0;
     return CanvasNode(
       id: const Uuid().v4(),
       type: isArrow ? NodeType.arrow : NodeType.line,
@@ -391,9 +453,460 @@ class PptxEditableImporter {
         _number(_attributeByLocalName(transform, 'rot')) ?? 0,
       ),
       parentId: frameId,
-      name: _descendant(connector, 'cNvPr')?.getAttribute('name'),
+      deckBuildStep: buildStep,
+      name: cNvPr?.getAttribute('name'),
       payload: ShapePayload(stroke: stroke, strokeWidth: _strokeWidth(lineEl)),
     );
+  }
+
+  static CanvasNode? _graphicFrameNode(
+    XmlElement graphicFrame, {
+    required String frameId,
+    required double frameX,
+    required double frameY,
+    required double slideWidth,
+    required double slideHeight,
+    required Map<String, String> relationships,
+    required Map<String, ArchiveFile> entries,
+    required Map<String, Color> themeColors,
+    required Map<String, int> buildStepsBySpId,
+    required List<String> unsupported,
+  }) {
+    final transform = _descendant(graphicFrame, 'xfrm');
+    final offset = _descendant(transform, 'off');
+    final extent = _descendant(transform, 'ext');
+    final x = _emuToPixels(_number(offset?.getAttribute('x')) ?? 0);
+    final y = _emuToPixels(_number(offset?.getAttribute('y')) ?? 0);
+    final width = _safeDimension(
+      _emuToPixels(_number(extent?.getAttribute('cx')) ?? 0),
+      fallback: 360,
+      max: slideWidth,
+    );
+    final height = _safeDimension(
+      _emuToPixels(_number(extent?.getAttribute('cy')) ?? 0),
+      fallback: 220,
+      max: slideHeight,
+    );
+    final cNvPr = _descendant(graphicFrame, 'cNvPr');
+    final name = cNvPr?.getAttribute('name');
+    final spId = cNvPr?.getAttribute('id');
+    final buildStep = spId != null ? (buildStepsBySpId[spId] ?? 0) : 0;
+
+    final tblEl = _descendant(graphicFrame, 'tbl');
+    if (tblEl != null) {
+      return _parseTableNode(
+        tblEl,
+        frameId: frameId,
+        x: frameX + x,
+        y: frameY + y,
+        width: width,
+        height: height,
+        name: name ?? 'Table',
+        deckBuildStep: buildStep,
+        themeColors: themeColors,
+      );
+    }
+
+    final chartRefEl = _descendant(graphicFrame, 'chart');
+    if (chartRefEl != null) {
+      final rId = _attributeByLocalName(chartRefEl, 'id');
+      final chartPath = rId != null ? relationships[rId] : null;
+      final chartDoc = chartPath != null
+          ? _parseDocument(entries[chartPath])
+          : null;
+      if (chartDoc == null) {
+        unsupported.add(
+          'PPTX chart relationship ${rId ?? 'unknown'} could not be resolved.',
+        );
+        return null;
+      }
+      return _parseChartNode(
+        chartDoc,
+        frameId: frameId,
+        x: frameX + x,
+        y: frameY + y,
+        width: width,
+        height: height,
+        name: name ?? 'Chart',
+        deckBuildStep: buildStep,
+        themeColors: themeColors,
+      );
+    }
+
+    return null;
+  }
+
+  static CanvasNode? _parseTableNode(
+    XmlElement tblEl, {
+    required String frameId,
+    required double x,
+    required double y,
+    required double width,
+    required double height,
+    required String name,
+    required int deckBuildStep,
+    required Map<String, Color> themeColors,
+  }) {
+    final trElements = tblEl.children
+        .whereType<XmlElement>()
+        .where((el) => el.name.local == 'tr')
+        .toList(growable: false);
+    if (trElements.isEmpty) return null;
+
+    final allRows = <List<String>>[];
+    Color? headerBg;
+    Color? headerInk;
+    Color? rowBg;
+    Color? zebraBg;
+
+    for (var r = 0; r < trElements.length; r++) {
+      final cells = trElements[r].children
+          .whereType<XmlElement>()
+          .where((el) => el.name.local == 'tc')
+          .toList(growable: false);
+      final rowValues = <String>[];
+      for (var c = 0; c < cells.length; c++) {
+        final tc = cells[c];
+        rowValues.add(_shapeText(tc));
+        if (c == 0) {
+          final tcPr = _descendant(tc, 'tcPr');
+          final fillColor = _colorFromElement(
+            tcPr != null ? _directChild(tcPr, 'solidFill') : null,
+            themeColors: themeColors,
+          );
+          if (r == 0) {
+            headerBg ??= fillColor;
+            final rPr = _descendant(tc, 'rPr');
+            headerInk ??= _colorFromElement(
+              _descendant(rPr, 'solidFill'),
+              themeColors: themeColors,
+            );
+          } else if (r == 1) {
+            rowBg ??= fillColor;
+          } else if (r == 2) {
+            zebraBg ??= fillColor;
+          }
+        }
+      }
+      if (rowValues.isNotEmpty) {
+        allRows.add(rowValues);
+      }
+    }
+
+    if (allRows.isEmpty) return null;
+    final colCount = allRows.fold<int>(
+      1,
+      (prev, row) => math.max(prev, row.length),
+    );
+    List<String> padRow(List<String> row) => [
+      for (var i = 0; i < colCount; i++) i < row.length ? row[i] : '',
+    ];
+
+    final columns = padRow(allRows.first);
+    final dataRows = allRows.skip(1).map(padRow).toList(growable: false);
+
+    return CanvasNode(
+      id: const Uuid().v4(),
+      type: NodeType.tableGrid,
+      x: x,
+      y: y,
+      width: width,
+      height: height,
+      parentId: frameId,
+      deckBuildStep: deckBuildStep,
+      name: name,
+      payload: TablePayload(
+        name: name,
+        columns: columns,
+        rows: dataRows,
+        headerBgColor: headerBg ?? const Color(0xFF282B34),
+        headerTextColor: headerInk ?? const Color(0xFFF97316),
+        backgroundColor: rowBg ?? const Color(0xFF1E2026),
+        zebraColor: zebraBg ?? rowBg ?? const Color(0xFF22252C),
+      ),
+    );
+  }
+
+  static CanvasNode _parseChartNode(
+    XmlDocument chartDoc, {
+    required String frameId,
+    required double x,
+    required double y,
+    required double width,
+    required double height,
+    required String name,
+    required int deckBuildStep,
+    required Map<String, Color> themeColors,
+  }) {
+    final titleEl = _descendant(chartDoc.rootElement, 'title');
+    final titleText = titleEl != null ? _shapeText(titleEl) : '';
+    final plotArea = _descendant(chartDoc.rootElement, 'plotArea');
+
+    var chartType = ChartType.line;
+    var barOrientation = ChartBarOrientation.vertical;
+    var doughnutHoleRatio = 0.58;
+    XmlElement? chartElement;
+
+    if (plotArea != null) {
+      for (final child in plotArea.children.whereType<XmlElement>()) {
+        switch (child.name.local) {
+          case 'barChart':
+          case 'bar3DChart':
+            chartType = ChartType.bar;
+            chartElement = child;
+            final barDir = _descendant(child, 'barDir')?.getAttribute('val');
+            if (barDir == 'bar') {
+              barOrientation = ChartBarOrientation.horizontal;
+            }
+          case 'lineChart':
+          case 'line3DChart':
+            chartType = ChartType.line;
+            chartElement = child;
+          case 'pieChart':
+          case 'pie3DChart':
+            chartType = ChartType.pie;
+            chartElement = child;
+          case 'doughnutChart':
+            chartType = ChartType.doughnut;
+            chartElement = child;
+            final holeSize = _number(
+              _descendant(child, 'holeSize')?.getAttribute('val'),
+            );
+            if (holeSize != null) {
+              doughnutHoleRatio = (holeSize / 100.0).clamp(0.1, 0.9);
+            }
+          case 'radarChart':
+            chartType = ChartType.radar;
+            chartElement = child;
+          case 'scatterChart':
+            chartType = ChartType.scatter;
+            chartElement = child;
+        }
+        if (chartElement != null) break;
+      }
+    }
+
+    const defaultPalette = <Color>[
+      Color(0xFFF97316),
+      Color(0xFF38BDF8),
+      Color(0xFF10B981),
+      Color(0xFFA78BFA),
+      Color(0xFFF43F5E),
+      Color(0xFFEAB308),
+    ];
+
+    final categories = <String>[];
+    final series = <ChartSeries>[];
+    final serElements = (chartElement ?? plotArea ?? chartDoc.rootElement)
+        .descendants
+        .whereType<XmlElement>()
+        .where((e) => e.name.local == 'ser')
+        .toList(growable: false);
+
+    for (var i = 0; i < serElements.length; i++) {
+      final ser = serElements[i];
+      final tx = _descendant(ser, 'tx');
+      final serName =
+          _descendant(tx, 'v')?.innerText.trim() ??
+          (tx != null ? _shapeText(tx) : '');
+      final serColor =
+          _colorFromElement(
+            _descendant(_descendant(ser, 'spPr'), 'solidFill'),
+            themeColors: themeColors,
+          ) ??
+          defaultPalette[i % defaultPalette.length];
+
+      if (categories.isEmpty) {
+        final catEl = _descendant(ser, 'cat');
+        categories.addAll(_readChartStringPoints(catEl));
+      }
+
+      if (chartType == ChartType.scatter) {
+        final xs = _readChartNumericPoints(_descendant(ser, 'xVal'));
+        final ys = _readChartNumericPoints(_descendant(ser, 'yVal'));
+        final count = math.min(xs.length, ys.length);
+        final points = [
+          for (var p = 0; p < count; p++) ChartPoint(x: xs[p], y: ys[p]),
+        ];
+        series.add(
+          ChartSeries(
+            name: serName.isEmpty ? 'Series ${i + 1}' : serName,
+            values: ys,
+            points: points,
+            color: serColor,
+          ),
+        );
+      } else {
+        final vals = _readChartNumericPoints(_descendant(ser, 'val'));
+        series.add(
+          ChartSeries(
+            name: serName.isEmpty ? 'Series ${i + 1}' : serName,
+            values: vals,
+            color: serColor,
+          ),
+        );
+      }
+    }
+
+    final showLegend = _descendant(chartDoc.rootElement, 'legend') != null;
+
+    return CanvasNode(
+      id: const Uuid().v4(),
+      type: NodeType.chart,
+      x: x,
+      y: y,
+      width: width,
+      height: height,
+      parentId: frameId,
+      deckBuildStep: deckBuildStep,
+      name: titleText.isNotEmpty ? titleText : name,
+      payload: ChartPayload(
+        title: titleText.isNotEmpty ? titleText : name,
+        chartType: chartType,
+        barOrientation: barOrientation,
+        doughnutHoleRatio: doughnutHoleRatio,
+        categories: categories.isNotEmpty ? categories : const ['A', 'B', 'C'],
+        series: series.isNotEmpty
+            ? series
+            : [
+                ChartSeries(name: 'Series 1', values: const [1, 2, 3]),
+              ],
+        colors: series.isNotEmpty
+            ? [for (final s in series) s.color]
+            : defaultPalette,
+        showLegend: showLegend,
+      ),
+    );
+  }
+
+  static List<String> _readChartStringPoints(XmlElement? container) {
+    if (container == null) return const [];
+    final indexed = <({int idx, String value})>[];
+    for (final pt in container.descendants.whereType<XmlElement>().where(
+      (e) => e.name.local == 'pt',
+    )) {
+      final idx = int.tryParse(pt.getAttribute('idx') ?? '') ?? indexed.length;
+      final v = _descendant(pt, 'v')?.innerText ?? '';
+      indexed.add((idx: idx, value: v));
+    }
+    indexed.sort((a, b) => a.idx.compareTo(b.idx));
+    return indexed.map((e) => e.value).toList(growable: false);
+  }
+
+  static List<double> _readChartNumericPoints(XmlElement? container) {
+    if (container == null) return const [];
+    final indexed = <({int idx, double value})>[];
+    for (final pt in container.descendants.whereType<XmlElement>().where(
+      (e) => e.name.local == 'pt',
+    )) {
+      final idx = int.tryParse(pt.getAttribute('idx') ?? '') ?? indexed.length;
+      final v = _number(_descendant(pt, 'v')?.innerText) ?? 0.0;
+      indexed.add((idx: idx, value: v));
+    }
+    indexed.sort((a, b) => a.idx.compareTo(b.idx));
+    return indexed.map((e) => e.value).toList(growable: false);
+  }
+
+  static Map<String, int> _parseTimingBuildSteps(XmlDocument document) {
+    final timing = _descendant(document.rootElement, 'timing');
+    if (timing == null) return const {};
+
+    XmlElement? mainSeq;
+    for (final seq in timing.descendants.whereType<XmlElement>().where(
+      (e) => e.name.local == 'seq',
+    )) {
+      final cTn = _directChild(seq, 'cTn');
+      if (cTn?.getAttribute('nodeType') == 'mainSeq') {
+        mainSeq = seq;
+        break;
+      }
+      mainSeq ??= seq;
+    }
+    if (mainSeq == null) return const {};
+
+    final seqCTn = _directChild(mainSeq, 'cTn');
+    final childTnLst = seqCTn != null
+        ? _directChild(seqCTn, 'childTnLst')
+        : null;
+    if (childTnLst == null) return const {};
+
+    final stepsBySpId = <String, int>{};
+    var stepIndex = 0;
+    for (final stepPar in childTnLst.children.whereType<XmlElement>().where(
+      (e) => e.name.local == 'par',
+    )) {
+      final targets = stepPar.descendants
+          .whereType<XmlElement>()
+          .where((e) => e.name.local == 'spTgt')
+          .map((e) => e.getAttribute('spid'))
+          .whereType<String>()
+          .where((id) => id.isNotEmpty)
+          .toList(growable: false);
+      if (targets.isEmpty) continue;
+      stepIndex++;
+      final clampedStep = stepIndex.clamp(1, 99);
+      for (final spid in targets) {
+        stepsBySpId.putIfAbsent(spid, () => clampedStep);
+      }
+    }
+    return stepsBySpId;
+  }
+
+  static Map<String, Color> _parseThemeColors(
+    Map<String, ArchiveFile> entries,
+  ) {
+    String? themePath;
+    if (entries.containsKey('ppt/theme/theme1.xml')) {
+      themePath = 'ppt/theme/theme1.xml';
+    } else {
+      for (final key in entries.keys) {
+        if (RegExp(r'^ppt/theme/theme\d+\.xml$').hasMatch(key)) {
+          themePath = key;
+          break;
+        }
+      }
+    }
+    if (themePath == null) return const {};
+    final themeDoc = _parseDocument(entries[themePath]);
+    if (themeDoc == null) return const {};
+    final clrScheme = _descendant(themeDoc.rootElement, 'clrScheme');
+    if (clrScheme == null) return const {};
+
+    final colors = <String, Color>{};
+    for (final slot in clrScheme.children.whereType<XmlElement>()) {
+      final slotName = slot.name.local;
+      final srgb = _descendant(slot, 'srgbClr')?.getAttribute('val');
+      final sysClr = _descendant(slot, 'sysClr')?.getAttribute('lastClr');
+      final raw = srgb ?? sysClr;
+      if (raw != null && RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(raw)) {
+        colors[slotName] = Color(int.parse('FF$raw', radix: 16));
+      }
+    }
+
+    // Standard PresentationML clrMap defaults (override with slideMaster1 clrMap if present).
+    final clrMapAliases = <String, String>{
+      'bg1': 'lt1',
+      'tx1': 'dk1',
+      'bg2': 'lt2',
+      'tx2': 'dk2',
+    };
+    final masterDoc = _parseDocument(
+      entries['ppt/slideMasters/slideMaster1.xml'],
+    );
+    final clrMap = _descendant(masterDoc?.rootElement, 'clrMap');
+    if (clrMap != null) {
+      for (final attr in clrMap.attributes) {
+        clrMapAliases[attr.name.local] = attr.value;
+      }
+    }
+    for (final entry in clrMapAliases.entries) {
+      final targetColor = colors[entry.value];
+      if (targetColor != null) {
+        colors.putIfAbsent(entry.key, () => targetColor);
+      }
+    }
+
+    return colors;
   }
 
   static NodeType _nodeTypeForGeometry(
@@ -437,6 +950,7 @@ class PptxEditableImporter {
   static _PptxTextStyle _shapeTextStyle(
     XmlElement shape, {
     Color fallbackColor = Colors.white,
+    Map<String, Color> themeColors = const {},
   }) {
     final runProperties =
         _descendant(shape, 'rPr') ?? _descendant(shape, 'defRPr');
@@ -453,7 +967,10 @@ class PptxEditableImporter {
     final fontFamily = latin?.getAttribute('typeface')?.trim();
     return _PptxTextStyle(
       color:
-          _colorFromElement(_descendant(runProperties, 'solidFill')) ??
+          _colorFromElement(
+            _descendant(runProperties, 'solidFill'),
+            themeColors: themeColors,
+          ) ??
           fallbackColor,
       fontSize: fontSize == null
           ? 14.0
@@ -467,10 +984,16 @@ class PptxEditableImporter {
     );
   }
 
-  static Color? _slideBackgroundColor(XmlDocument document) {
+  static Color? _slideBackgroundColor(
+    XmlDocument document, [
+    Map<String, Color> themeColors = const {},
+  ]) {
     final bg = _descendant(document.rootElement, 'bg');
     final bgPr = _descendant(bg, 'bgPr');
-    return _colorFromElement(_descendant(bgPr ?? bg, 'solidFill'));
+    return _colorFromElement(
+      _descendant(bgPr ?? bg, 'solidFill') ?? _descendant(bg, 'bgRef'),
+      themeColors: themeColors,
+    );
   }
 
   static DeckSlideTransition _slideTransition(XmlDocument document) {
@@ -538,14 +1061,8 @@ class PptxEditableImporter {
     List<String> unsupported,
   ) {
     final elements = document.descendants.whereType<XmlElement>();
-    if (elements.any((element) => element.name.local == 'tbl')) {
-      unsupported.add('PPTX tables are not converted to editable table nodes.');
-    }
-    if (elements.any((element) => element.name.local == 'chart')) {
-      unsupported.add('PPTX charts are not converted to editable chart nodes.');
-    }
-    if (elements.any((element) => element.name.local == 'timing')) {
-      unsupported.add('PPTX animations and timings are not imported.');
+    if (elements.any((element) => element.name.local == 'oleObj')) {
+      unsupported.add('Embedded OLE objects are not imported.');
     }
   }
 
@@ -691,12 +1208,36 @@ class PptxEditableImporter {
     );
   }
 
-  static Color? _colorFromElement(XmlElement? element) {
+  static Color? _colorFromElement(
+    XmlElement? element, {
+    Map<String, Color> themeColors = const {},
+  }) {
     if (element == null) return null;
     final color = _descendant(element, 'srgbClr');
     final raw = color?.getAttribute('val');
-    if (raw == null || !RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(raw)) return null;
-    return Color(int.parse('FF$raw', radix: 16));
+    if (raw != null && RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(raw)) {
+      return Color(int.parse('FF$raw', radix: 16));
+    }
+    final schemeClr = _descendant(element, 'schemeClr');
+    final schemeVal = schemeClr?.getAttribute('val');
+    if (schemeVal != null) {
+      final resolved = themeColors[schemeVal];
+      if (resolved != null) {
+        final lumMod = _number(
+          _descendant(schemeClr, 'lumMod')?.getAttribute('val'),
+        );
+        final lumOff = _number(
+          _descendant(schemeClr, 'lumOff')?.getAttribute('val'),
+        );
+        if (lumMod == null && lumOff == null) return resolved;
+        final hsl = HSLColor.fromColor(resolved);
+        final mod = (lumMod ?? 100000.0) / 100000.0;
+        final off = (lumOff ?? 0.0) / 100000.0;
+        final nextL = (hsl.lightness * mod + off).clamp(0.0, 1.0);
+        return hsl.withLightness(nextL).toColor();
+      }
+    }
+    return null;
   }
 
   static XmlElement? _descendant(XmlNode? node, String localName) {

@@ -10,6 +10,7 @@ import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/data/remote/supabase_service.dart';
 import 'package:varian/domain/models/document.dart';
 import 'package:varian/features/auth/state/auth_provider.dart';
+import 'package:varian/features/canvas/domain/studio_document_preferences.dart';
 import 'package:varian/features/canvas/presentation/canvas_screen.dart';
 import 'package:varian/features/canvas/presentation/guest_canvas_promotion.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_services.dart';
@@ -21,6 +22,8 @@ import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 import 'package:varian/features/canvas/state/motion_timeline_provider.dart';
 import 'package:varian/features/canvas/state/selection_provider.dart';
 import 'package:varian/features/canvas/state/viewport_provider.dart';
+import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
+import 'package:varian/features/dev_studio/state/dev_studio_provider.dart';
 import 'package:varian/features/history/history_provider.dart';
 import 'package:varian/features/home/state/home_provider.dart';
 
@@ -28,10 +31,12 @@ import 'package:varian/features/home/state/home_provider.dart';
 /// Saving promotes the same draft ID to a project after authentication.
 class GuestCanvasRouteScreen extends ConsumerStatefulWidget {
   final bool saveAfterAuthentication;
+  final WorkspaceStudioMode? initialStudioMode;
 
   const GuestCanvasRouteScreen({
     super.key,
     this.saveAfterAuthentication = false,
+    this.initialStudioMode,
   });
 
   @override
@@ -136,7 +141,24 @@ class _GuestCanvasRouteScreenState
     }
   }
 
+  WorkspaceStudioMode? _resolveStudioOverride() {
+    if (widget.initialStudioMode != null) return widget.initialStudioMode;
+    GoRouterState? routerState;
+    try {
+      routerState = GoRouterState.of(context);
+    } on GoError {
+      routerState = null;
+    }
+    return StudioDocumentPreferences.parseExplicitStudioMode(
+      routerState?.uri.queryParameters['studio'],
+    );
+  }
+
   void _restoreDraft(CanvasDocument document) {
+    final studioOverride = _resolveStudioOverride();
+    final studioPrefs = StudioDocumentPreferences.fromDocumentMetadata(
+      document.metadata,
+    );
     ref.read(documentNodesProvider.notifier).setNodes(document.nodes);
     ref.read(documentEdgesProvider.notifier).setEdges(document.edges);
     ref.read(documentAssetsProvider.notifier).setManifest(document.assets);
@@ -144,6 +166,25 @@ class _GuestCanvasRouteScreenState
     ref
         .read(motionTimelineProvider.notifier)
         .loadFromJson(document.metadata['motionTimeline']);
+    ref
+        .read(devStudioMetaProvider.notifier)
+        .loadFromDocumentMetadata(document.metadata);
+    ref.read(workspaceStudioModeProvider.notifier).state =
+        studioOverride ?? studioPrefs.activeMode;
+    ref.read(workspaceDevFrameworkProvider.notifier).state =
+        studioPrefs.devFramework;
+    ref.read(workspaceDeckFormatProvider.notifier).state =
+        studioPrefs.deckFormat;
+    ref.read(workspaceDeckThemeProvider.notifier).state = studioPrefs.deckTheme;
+    ref
+        .read(autosaveControllerProvider)
+        .seedDocumentMetadata(
+          document.projectId,
+          document.metadata,
+          preservedDocumentActiveMode: studioOverride != null
+              ? studioPrefs.activeMode
+              : null,
+        );
     ref.read(viewportProvider.notifier).setViewport(document.viewport);
     ref.read(selectionProvider.notifier).clear();
     ref.read(historyProvider.notifier).clear();

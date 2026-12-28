@@ -1,6 +1,13 @@
 enum PrototypeTrigger { tap, hover, press, drag, pageLoad, scrollIntoView }
 
-enum PrototypeAction { navigate, overlay, setState, openUrl, back }
+enum PrototypeAction {
+  navigate,
+  overlay,
+  setState,
+  openUrl,
+  back,
+  playMotionState,
+}
 
 enum PrototypeTransition {
   instant,
@@ -20,6 +27,7 @@ class PrototypeInteraction {
   final String? targetFrameId;
   final String? targetNodeId;
   final String? stateId;
+  final String? motionStateId;
   final String? url;
   final PrototypeTransition transition;
   final int durationMs;
@@ -33,6 +41,7 @@ class PrototypeInteraction {
     this.targetFrameId,
     this.targetNodeId,
     this.stateId,
+    this.motionStateId,
     this.url,
     this.transition = PrototypeTransition.instant,
     this.durationMs = 300,
@@ -52,6 +61,8 @@ class PrototypeInteraction {
         return url?.trim().isNotEmpty == true;
       case PrototypeAction.back:
         return true;
+      case PrototypeAction.playMotionState:
+        return (motionStateId ?? stateId)?.trim().isNotEmpty == true;
     }
   }
 
@@ -62,6 +73,7 @@ class PrototypeInteraction {
     targetFrameId: _clean(targetFrameId),
     targetNodeId: _clean(targetNodeId),
     stateId: _clean(stateId),
+    motionStateId: _clean(motionStateId),
     url: _clean(url),
     transition: transition,
     durationMs: durationMs.clamp(0, 10_000).toInt(),
@@ -83,6 +95,7 @@ class PrototypeInteraction {
         targetFrameId: json['targetFrameId'] as String?,
         targetNodeId: json['targetNodeId'] as String?,
         stateId: json['stateId'] as String?,
+        motionStateId: json['motionStateId'] as String?,
         url: json['url'] as String?,
         transition: PrototypeTransition.values.firstWhere(
           (value) => value.name == json['transition'],
@@ -100,6 +113,7 @@ class PrototypeInteraction {
     'targetFrameId': targetFrameId,
     'targetNodeId': targetNodeId,
     'stateId': stateId,
+    if (motionStateId != null) 'motionStateId': motionStateId,
     'url': url,
     'transition': transition.name,
     'durationMs': durationMs,
@@ -114,6 +128,7 @@ class PrototypeInteraction {
     Object? targetFrameId = _sentinel,
     Object? targetNodeId = _sentinel,
     Object? stateId = _sentinel,
+    Object? motionStateId = _sentinel,
     Object? url = _sentinel,
     PrototypeTransition? transition,
     int? durationMs,
@@ -130,6 +145,9 @@ class PrototypeInteraction {
         ? this.targetNodeId
         : targetNodeId as String?,
     stateId: stateId == _sentinel ? this.stateId : stateId as String?,
+    motionStateId: motionStateId == _sentinel
+        ? this.motionStateId
+        : motionStateId as String?,
     url: url == _sentinel ? this.url : url as String?,
     transition: transition ?? this.transition,
     durationMs: durationMs ?? this.durationMs,

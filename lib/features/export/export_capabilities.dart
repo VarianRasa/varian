@@ -1,4 +1,7 @@
+import 'package:flutter/foundation.dart';
+
 import 'export_presets.dart';
+import 'video_export_worker.dart';
 
 enum ExportCapabilityStatus { supported, unavailable }
 
@@ -55,4 +58,34 @@ class ExportCapabilityRegistry {
           reason: 'Document export is supported.',
         ),
       };
+
+  static Future<ExportCapability> probeVideo({
+    VideoExportWorker? worker,
+    String? configuredFfmpegPath,
+  }) async {
+    final activeWorker =
+        worker ??
+        createPlatformVideoExportWorker(
+          configuredFfmpegPath: configuredFfmpegPath,
+        );
+    final capability = await activeWorker.probeCapability(
+      configuredFfmpegPath: configuredFfmpegPath,
+    );
+    return ExportCapability(
+      format: ExportPresetFormat.video,
+      status: capability.isAvailable
+          ? ExportCapabilityStatus.supported
+          : ExportCapabilityStatus.unavailable,
+      reason: capability.reason,
+      requiresNativeEncoder: !kIsWeb,
+      supportedPlatforms: const [
+        'web',
+        'windows',
+        'macos',
+        'linux',
+        'android',
+        'ios',
+      ],
+    );
+  }
 }

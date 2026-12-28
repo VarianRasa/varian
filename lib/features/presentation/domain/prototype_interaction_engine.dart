@@ -10,6 +10,7 @@ class PrototypeInteractionExecution {
   final String? targetFrameId;
   final String? targetNodeId;
   final String? stateId;
+  final String? motionStateId;
   final String? url;
   final PrototypeTransition transition;
   final int durationMs;
@@ -24,6 +25,7 @@ class PrototypeInteractionExecution {
     this.targetFrameId,
     this.targetNodeId,
     this.stateId,
+    this.motionStateId,
     this.url,
     this.transition = PrototypeTransition.instant,
     this.durationMs = 0,
@@ -87,6 +89,7 @@ class PrototypeInteractionEngine {
       targetFrameId: interaction.targetFrameId,
       targetNodeId: interaction.targetNodeId,
       stateId: interaction.stateId,
+      motionStateId: interaction.motionStateId,
       url: interaction.url,
       transition: interaction.transition,
       durationMs: interaction.durationMs,
@@ -120,6 +123,8 @@ class PrototypeInteractionEngine {
         }
       case PrototypeAction.back:
         break;
+      case PrototypeAction.playMotionState:
+        break;
     }
 
     return base;
@@ -141,6 +146,7 @@ class PrototypeInteractionEngine {
     targetFrameId: execution.targetFrameId,
     targetNodeId: execution.targetNodeId,
     stateId: execution.stateId,
+    motionStateId: execution.motionStateId,
     url: execution.url,
     transition: execution.transition,
     durationMs: execution.durationMs,

@@ -22,6 +22,8 @@ import 'package:varian/features/canvas/state/motion_timeline_provider.dart';
 import 'package:varian/features/canvas/state/viewport_provider.dart';
 import 'package:varian/features/dev_studio/state/dev_studio_provider.dart';
 import 'package:varian/features/canvas/domain/canvas_navigation.dart';
+import 'package:varian/features/canvas/domain/studio_document_preferences.dart';
+import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
 import 'package:varian/features/collaboration/state/collaboration_session_provider.dart';
 import 'package:varian/features/history/history_provider.dart';
 import 'package:varian/features/history/snapshot_manager.dart';
@@ -93,12 +95,23 @@ final autosaveControllerProvider = Provider.autoDispose<AutosaveController>((
 });
 
 class AutosaveController {
+  static const Set<String> _managedMetadataKeys = {
+    StudioDocumentPreferences.metadataKey,
+    'motionTimeline',
+    'devStudio',
+  };
+
   final Ref _ref;
   Timer? _debounceTimer;
   Timer? _cloudRetryTimer;
   String? _activeProjectId;
   CanvasDocument? _pendingCloudDocument;
   CanvasNavigationState? _navigationState;
+  Map<String, dynamic> _baseMetadata = const {};
+  String? _baseMetadataProjectId;
+  WorkspaceStudioMode? _deferredPersistedActiveMode;
+  String? _customDeckThemeId;
+  bool _hydratingDocument = false;
   int _cloudRetryCount = 0;
   int _cloudRetryGeneration = 0;
   int _cloudOperationEpoch = 0;
@@ -128,6 +141,84 @@ class AutosaveController {
     if (scheduleSave && isInitialized) _triggerDebouncedSave();
   }
 
+  /// Updates a single non-managed durable metadata key (e.g. `designSystemRef`)
+  /// and triggers debounced autosave when initialized.
+  void updateMetadataEntry(
+    String key,
+    Object? value, {
+    bool scheduleSave = true,
+  }) {
+    final trimmed = key.trim();
+    if (trimmed.isEmpty) return;
+    final next = Map<String, dynamic>.from(_baseMetadata);
+    if (value == null) {
+      next.remove(trimmed);
+    } else {
+      next[trimmed] = value;
+    }
+    _baseMetadata = _extractUnmanagedMetadata(next);
+    if (scheduleSave && isInitialized) _markChanged();
+  }
+
+  /// Retains non-managed durable metadata from a loaded document before
+  /// [init] runs, and optionally remembers a saved [preservedDocumentActiveMode]
+  /// when a deep link overrides the active studio on initial open.
+  void seedDocumentMetadata(
+    String projectId,
+    Map<String, dynamic> metadata, {
+    WorkspaceStudioMode? preservedDocumentActiveMode,
+  }) {
+    _baseMetadataProjectId = projectId;
+    _baseMetadata = _extractUnmanagedMetadata(metadata);
+    _deferredPersistedActiveMode = preservedDocumentActiveMode;
+    final studioPrefs = StudioDocumentPreferences.fromDocumentMetadata(
+      metadata,
+    );
+    _customDeckThemeId = studioPrefs.hasPresetDeckTheme
+        ? null
+        : studioPrefs.deckThemeId;
+  }
+
+  void _clearRetainedMetadata() {
+    _baseMetadata = const {};
+    _baseMetadataProjectId = null;
+    _deferredPersistedActiveMode = null;
+    _customDeckThemeId = null;
+  }
+
+  static Map<String, dynamic> _extractUnmanagedMetadata(
+    Map<String, dynamic> metadata,
+  ) {
+    if (metadata.isEmpty) return const {};
+    final extracted = <String, dynamic>{};
+    for (final entry in metadata.entries) {
+      if (_managedMetadataKeys.contains(entry.key)) continue;
+      extracted[entry.key] = _cloneMetadataValue(entry.value);
+    }
+    return extracted;
+  }
+
+  static Map<String, dynamic> _cloneMetadataMap(Map<String, dynamic> source) {
+    if (source.isEmpty) return <String, dynamic>{};
+    return <String, dynamic>{
+      for (final entry in source.entries)
+        entry.key: _cloneMetadataValue(entry.value),
+    };
+  }
+
+  static dynamic _cloneMetadataValue(Object? value) {
+    if (value is Map) {
+      return <String, dynamic>{
+        for (final entry in value.entries)
+          entry.key.toString(): _cloneMetadataValue(entry.value),
+      };
+    }
+    if (value is List) {
+      return value.map(_cloneMetadataValue).toList(growable: false);
+    }
+    return value;
+  }
+
   void init(String projectId, {bool syncCloud = true}) {
     if (_activeProjectId == projectId && !_disposed) {
       _syncCloudEnabled = syncCloud;
@@ -150,6 +241,12 @@ class AutosaveController {
     _transitionPaused = false;
     _disposed = false;
     _activeProjectId = projectId;
+    if (_baseMetadataProjectId != projectId) {
+      _baseMetadata = const {};
+      _baseMetadataProjectId = projectId;
+      _deferredPersistedActiveMode = null;
+      _customDeckThemeId = null;
+    }
     _changeRevision = 0;
     _savedRevision = 0;
     _lastDurableSaveSucceeded = true;
@@ -181,11 +278,38 @@ class AutosaveController {
           _markChanged();
         }
       });
+      _ref.listen(workspaceStudioModeProvider, (previous, next) {
+        if (_hydratingDocument) return;
+        if (previous != null && previous != next) {
+          _deferredPersistedActiveMode = null;
+          _markChanged();
+        }
+      });
+      _ref.listen(workspaceDevFrameworkProvider, (previous, next) {
+        if (_hydratingDocument) return;
+        if (previous != null && previous != next) {
+          _markChanged();
+        }
+      });
+      _ref.listen(workspaceDeckFormatProvider, (previous, next) {
+        if (_hydratingDocument) return;
+        if (previous != null && previous != next) {
+          _markChanged();
+        }
+      });
+      _ref.listen(workspaceDeckThemeProvider, (previous, next) {
+        if (_hydratingDocument) return;
+        if (previous != null && previous != next) {
+          _customDeckThemeId = null;
+          _markChanged();
+        }
+      });
     }
     _setStatus(SyncStatus.localOnly);
   }
 
   void _markChanged() {
+    if (_hydratingDocument) return;
     _changeRevision++;
     _triggerDebouncedSave();
   }
@@ -205,7 +329,18 @@ class AutosaveController {
     }
     final motionState = _ref.read(motionTimelineProvider);
     final devMetaJson = _ref.read(devStudioMetaProvider).toJson();
+    final studioPrefs = StudioDocumentPreferences(
+      activeMode:
+          _deferredPersistedActiveMode ??
+          _ref.read(workspaceStudioModeProvider),
+      devFramework: _ref.read(workspaceDevFrameworkProvider),
+      deckFormat: _ref.read(workspaceDeckFormatProvider),
+      deckThemeId:
+          _customDeckThemeId ?? _ref.read(workspaceDeckThemeProvider).name,
+    );
     final docMetadata = <String, dynamic>{
+      ..._cloneMetadataMap(_baseMetadata),
+      StudioDocumentPreferences.metadataKey: studioPrefs.toJson(),
       if (motionState.hasPersistedContent)
         'motionTimeline': motionState.toJson(),
       if (devMetaJson.isNotEmpty) 'devStudio': devMetaJson,
@@ -223,24 +358,52 @@ class AutosaveController {
     );
   }
 
-  Future<void> restoreDocument(CanvasDocument document) async {
+  Future<void> restoreDocument(
+    CanvasDocument document, {
+    bool preserveActiveStudioMode = false,
+  }) async {
     if (_disposed || _activeProjectId != document.projectId) return;
-    _ref.read(documentNodesProvider.notifier).setNodes(document.nodes);
-    _ref.read(documentEdgesProvider.notifier).setEdges(document.edges);
-    _ref.read(documentAssetsProvider.notifier).setManifest(document.assets);
-    _ref.read(designTokenSetProvider.notifier).setSet(document.tokens);
-    _ref
-        .read(motionTimelineProvider.notifier)
-        .loadFromJson(document.metadata['motionTimeline']);
-    _ref
-        .read(devStudioMetaProvider.notifier)
-        .loadFromDocumentMetadata(document.metadata);
-    _ref
-        .read(viewportProvider.notifier)
-        .setPosition(document.viewport.x, document.viewport.y);
-    _ref.read(viewportProvider.notifier).setZoom(document.viewport.zoom);
-    _ref.read(historyProvider.notifier).clear();
-    _ref.read(nodeHistoryProvider.notifier).clear();
+    final studioPrefs = StudioDocumentPreferences.fromDocumentMetadata(
+      document.metadata,
+    );
+    _hydratingDocument = true;
+    try {
+      seedDocumentMetadata(
+        document.projectId,
+        document.metadata,
+        preservedDocumentActiveMode: preserveActiveStudioMode
+            ? studioPrefs.activeMode
+            : null,
+      );
+      _ref.read(documentNodesProvider.notifier).setNodes(document.nodes);
+      _ref.read(documentEdgesProvider.notifier).setEdges(document.edges);
+      _ref.read(documentAssetsProvider.notifier).setManifest(document.assets);
+      _ref.read(designTokenSetProvider.notifier).setSet(document.tokens);
+      _ref
+          .read(motionTimelineProvider.notifier)
+          .loadFromJson(document.metadata['motionTimeline']);
+      _ref
+          .read(devStudioMetaProvider.notifier)
+          .loadFromDocumentMetadata(document.metadata);
+      if (!preserveActiveStudioMode) {
+        _ref.read(workspaceStudioModeProvider.notifier).state =
+            studioPrefs.activeMode;
+      }
+      _ref.read(workspaceDevFrameworkProvider.notifier).state =
+          studioPrefs.devFramework;
+      _ref.read(workspaceDeckFormatProvider.notifier).state =
+          studioPrefs.deckFormat;
+      _ref.read(workspaceDeckThemeProvider.notifier).state =
+          studioPrefs.deckTheme;
+      _ref
+          .read(viewportProvider.notifier)
+          .setPosition(document.viewport.x, document.viewport.y);
+      _ref.read(viewportProvider.notifier).setZoom(document.viewport.zoom);
+      _ref.read(historyProvider.notifier).clear();
+      _ref.read(nodeHistoryProvider.notifier).clear();
+    } finally {
+      _hydratingDocument = false;
+    }
     await saveImmediately(syncCloud: _syncCloudEnabled);
   }
 
@@ -275,6 +438,7 @@ class AutosaveController {
       _cancelCloudRetry(clearPending: true);
       _lifecycleGeneration++;
       _activeProjectId = null;
+      _clearRetainedMetadata();
       _changeRevision = 0;
       _savedRevision = 0;
       _lastDurableSaveSucceeded = true;
@@ -303,6 +467,7 @@ class AutosaveController {
         _cancelCloudRetry(clearPending: true);
         _lifecycleGeneration++;
         _activeProjectId = null;
+        _clearRetainedMetadata();
         _changeRevision = 0;
         _savedRevision = 0;
         _lastDurableSaveSucceeded = true;

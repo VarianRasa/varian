@@ -6,33 +6,60 @@ import '../../../domain/models/node.dart';
 import '../domain/motion_timeline_engine.dart';
 
 /// Riverpod controller managing real-time keyframe recording, cel clips,
-/// undo/redo history, and playback on canvas.
+/// multi-selection, audio lanes, state ranges, single-step gesture undo/redo,
+/// and playback on canvas.
 class MotionTimelineNotifier extends StateNotifier<MotionTimelineState> {
   static const int _maxHistory = 60;
 
   final List<MotionTimelineState> _undoStack = [];
   final List<MotionTimelineState> _redoStack = [];
+  MotionTimelineState? _gestureStartSnapshot;
 
   MotionTimelineNotifier() : super(const MotionTimelineState());
 
   bool get canUndo => _undoStack.isNotEmpty;
   bool get canRedo => _redoStack.isNotEmpty;
 
-  void _commitUndoable(MotionTimelineState next) {
+  void _pushUndoSnapshot(MotionTimelineState snapshot) {
     _undoStack.add(
-      state.copyWith(
+      snapshot.copyWith(
         isPlaying: false,
-        selectedKeyframe: state.selectedKeyframe,
+        selectedKeyframe: snapshot.selectedKeyframe,
       ),
     );
     if (_undoStack.length > _maxHistory) {
       _undoStack.removeAt(0);
     }
     _redoStack.clear();
+  }
+
+  void _commitUndoable(MotionTimelineState next) {
+    _pushUndoSnapshot(state);
     state = next;
   }
 
+  /// Captures a baseline snapshot before a continuous drag gesture (keyframe move,
+  /// clip trim, or Graph Editor handle drag) so the entire drag records at most 1 undo entry.
+  void beginGestureEdit() {
+    if (_gestureStartSnapshot != null) return;
+    _gestureStartSnapshot = state.copyWith(
+      isPlaying: false,
+      selectedKeyframe: state.selectedKeyframe,
+    );
+  }
+
+  /// Finalizes an active drag gesture, pushing 1 undo entry if durable state changed.
+  void commitGestureEdit() {
+    final start = _gestureStartSnapshot;
+    _gestureStartSnapshot = null;
+    if (start == null) return;
+    if (start.persistenceSignature() != state.persistenceSignature()) {
+      _pushUndoSnapshot(start);
+    }
+  }
+
   bool undo() {
+    _gestureStartSnapshot = null;
     if (_undoStack.isEmpty) return false;
     final previous = _undoStack.removeLast();
     _redoStack.add(state.copyWith(isPlaying: false));
@@ -41,6 +68,7 @@ class MotionTimelineNotifier extends StateNotifier<MotionTimelineState> {
   }
 
   bool redo() {
+    _gestureStartSnapshot = null;
     if (_redoStack.isEmpty) return false;
     final next = _redoStack.removeLast();
     _undoStack.add(state.copyWith(isPlaying: false));
@@ -51,7 +79,11 @@ class MotionTimelineNotifier extends StateNotifier<MotionTimelineState> {
   void togglePlay() {
     if (!state.isPlaying &&
         state.playheadSeconds >= state.durationSeconds - 0.02) {
-      state = state.copyWith(playheadSeconds: 0.0, isPlaying: true);
+      state = state.copyWith(
+        playheadSeconds: 0.0,
+        isPlaying: true,
+        activeStateRangeId: null,
+      );
       return;
     }
     state = state.copyWith(isPlaying: !state.isPlaying);
@@ -63,19 +95,35 @@ class MotionTimelineNotifier extends StateNotifier<MotionTimelineState> {
   }
 
   void seekTo(double seconds) {
+    final clamped = seconds.clamp(0.0, state.durationSeconds).toDouble();
+    var nextActiveRange = state.activeStateRangeId;
+    if (nextActiveRange != null) {
+      final active = _findStateRange(nextActiveRange);
+      if (active == null ||
+          clamped < active.startSeconds - 0.01 ||
+          clamped > active.endSeconds + 0.01) {
+        nextActiveRange = null;
+      }
+    }
     state = state.copyWith(
-      playheadSeconds: seconds.clamp(0.0, state.durationSeconds),
+      playheadSeconds: clamped,
+      activeStateRangeId: nextActiveRange,
     );
   }
 
   void jumpToStart() {
-    state = state.copyWith(isPlaying: false, playheadSeconds: 0.0);
+    state = state.copyWith(
+      isPlaying: false,
+      playheadSeconds: 0.0,
+      activeStateRangeId: null,
+    );
   }
 
   void jumpToEnd() {
     state = state.copyWith(
       isPlaying: false,
       playheadSeconds: state.durationSeconds,
+      activeStateRangeId: null,
     );
   }
 
@@ -122,8 +170,55 @@ class MotionTimelineNotifier extends StateNotifier<MotionTimelineState> {
     }
   }
 
+  MotionStateRange? _findStateRange(String id) {
+    for (final range in state.stateRanges) {
+      if (range.id == id) return range;
+    }
+    return null;
+  }
+
   void tickPlayback(double dtSeconds) {
     if (!state.isPlaying || dtSeconds <= 0) return;
+
+    final activeRangeId = state.activeStateRangeId;
+    if (activeRangeId != null) {
+      final range = _findStateRange(activeRangeId);
+      if (range != null) {
+        final start = range.startSeconds.clamp(0.0, state.durationSeconds);
+        final end = range.endSeconds.clamp(start, state.durationSeconds);
+        final next = state.playheadSeconds + dtSeconds * state.playbackSpeed;
+        if (next >= end) {
+          if (range.loop) {
+            final span = math.max(0.01, end - start);
+            final wrapped = start + ((next - start) % span);
+            state = state.copyWith(playheadSeconds: wrapped);
+            return;
+          }
+          final nextId = range.nextStateId;
+          final chained = nextId != null ? _findStateRange(nextId) : null;
+          if (chained != null) {
+            state = state.copyWith(
+              activeStateRangeId: chained.id,
+              playheadSeconds: chained.startSeconds.clamp(
+                0.0,
+                state.durationSeconds,
+              ),
+              isPlaying: true,
+            );
+            return;
+          }
+          state = state.copyWith(
+            playheadSeconds: end,
+            isPlaying: false,
+            activeStateRangeId: null,
+          );
+          return;
+        }
+        state = state.copyWith(playheadSeconds: next);
+        return;
+      }
+    }
+
     final next = state.playheadSeconds + dtSeconds * state.playbackSpeed;
     if (next >= state.durationSeconds) {
       if (state.isLooping) {
@@ -204,15 +299,143 @@ class MotionTimelineNotifier extends StateNotifier<MotionTimelineState> {
 
   void selectKeyframe(String? nodeId, double? timeSeconds) {
     if (nodeId == null || timeSeconds == null) {
-      state = state.copyWith(selectedKeyframe: null);
+      state = state.copyWith(
+        selectedKeyframe: null,
+        selectedKeyframes: const {},
+      );
       return;
     }
+    final sel = MotionKeyframeSelection(
+      nodeId: nodeId,
+      timeSeconds: timeSeconds,
+    );
     state = state.copyWith(
-      selectedKeyframe: MotionKeyframeSelection(
-        nodeId: nodeId,
-        timeSeconds: timeSeconds,
-      ),
+      selectedKeyframe: sel,
+      selectedKeyframes: Set.unmodifiable({sel}),
       playheadSeconds: timeSeconds.clamp(0.0, state.durationSeconds),
+    );
+  }
+
+  /// Adds or removes a keyframe from the multi-keyframe selection set.
+  void toggleKeyframeInSelection(String nodeId, double timeSeconds) {
+    final sel = MotionKeyframeSelection(
+      nodeId: nodeId,
+      timeSeconds: timeSeconds,
+    );
+    final next = Set<MotionKeyframeSelection>.from(
+      state.effectiveSelectedKeyframes,
+    );
+    if (!next.remove(sel)) {
+      next.add(sel);
+    }
+    final primary = next.isEmpty
+        ? null
+        : (next.contains(sel) ? sel : next.last);
+    state = state.copyWith(
+      selectedKeyframe: primary,
+      selectedKeyframes: Set.unmodifiable(next),
+      playheadSeconds: primary != null
+          ? primary.timeSeconds.clamp(0.0, state.durationSeconds)
+          : state.playheadSeconds,
+    );
+  }
+
+  /// Clears all selected keyframes.
+  void clearMultiSelection() {
+    state = state.copyWith(selectedKeyframe: null, selectedKeyframes: const {});
+  }
+
+  /// Staggers all currently selected keyframes evenly by [stepSeconds] starting
+  /// from the earliest selected keyframe timestamp.
+  void staggerSelectedKeyframes(double stepSeconds) {
+    final current = state.effectiveSelectedKeyframes;
+    if (current.length < 2) return;
+    final sorted = current.toList()
+      ..sort((a, b) {
+        final cmp = a.timeSeconds.compareTo(b.timeSeconds);
+        return cmp != 0 ? cmp : a.nodeId.compareTo(b.nodeId);
+      });
+    final baseTime = sorted.first.timeSeconds;
+    final targetBySelection = <MotionKeyframeSelection, double>{};
+    for (var i = 0; i < sorted.length; i++) {
+      targetBySelection[sorted[i]] = (baseTime + i * stepSeconds)
+          .clamp(0.0, state.durationSeconds)
+          .toDouble();
+    }
+    _applyBatchKeyframeRetiming(targetBySelection);
+  }
+
+  /// Shifts all currently selected keyframes by [deltaSeconds].
+  void offsetSelectedKeyframes(double deltaSeconds) {
+    final current = state.effectiveSelectedKeyframes;
+    if (current.isEmpty || deltaSeconds.abs() <= 1e-6) return;
+    final targetBySelection = <MotionKeyframeSelection, double>{
+      for (final sel in current)
+        sel: (sel.timeSeconds + deltaSeconds)
+            .clamp(0.0, state.durationSeconds)
+            .toDouble(),
+    };
+    _applyBatchKeyframeRetiming(targetBySelection);
+  }
+
+  void _applyBatchKeyframeRetiming(
+    Map<MotionKeyframeSelection, double> targets,
+  ) {
+    final byNode = <String, List<(MotionKeyframeSelection, double)>>{};
+    for (final entry in targets.entries) {
+      byNode.putIfAbsent(entry.key.nodeId, () => []).add((
+        entry.key,
+        entry.value,
+      ));
+    }
+
+    final nextTracks = Map<String, NodeMotionTrack>.from(state.tracks);
+    final nextSelections = <MotionKeyframeSelection>{};
+    var changed = false;
+
+    for (final entry in byNode.entries) {
+      final nodeId = entry.key;
+      final track = nextTracks[nodeId];
+      if (track == null) continue;
+
+      final remaining = List<MotionKeyframe>.from(track.keyframes);
+      final moved = <MotionKeyframe>[];
+
+      for (final (sel, nextTime) in entry.value) {
+        final idx = remaining.indexWhere(
+          (k) => (k.timeSeconds - sel.timeSeconds).abs() <= 0.04,
+        );
+        if (idx >= 0) {
+          final kf = remaining.removeAt(idx);
+          moved.add(kf.copyWith(timeSeconds: nextTime));
+          nextSelections.add(
+            MotionKeyframeSelection(nodeId: nodeId, timeSeconds: nextTime),
+          );
+          if ((kf.timeSeconds - nextTime).abs() > 1e-4) {
+            changed = true;
+          }
+        }
+      }
+
+      var rebuilt = track.copyWith(keyframes: List.unmodifiable(remaining));
+      for (final kf in moved) {
+        rebuilt = rebuilt.withUpsertedKeyframe(kf, epsilon: 0.005);
+      }
+      nextTracks[nodeId] = rebuilt;
+    }
+
+    if (!changed && nextSelections.isEmpty) return;
+
+    final sortedSelections = nextSelections.toList()
+      ..sort((a, b) => a.timeSeconds.compareTo(b.timeSeconds));
+    _commitUndoable(
+      state.copyWith(
+        tracks: Map.unmodifiable(nextTracks),
+        selectedKeyframes: Set.unmodifiable(nextSelections),
+        selectedKeyframe: sortedSelections.isNotEmpty
+            ? sortedSelections.last
+            : null,
+      ),
     );
   }
 
@@ -232,49 +455,94 @@ class MotionTimelineNotifier extends StateNotifier<MotionTimelineState> {
       updated = updated.withUpsertedKeyframe(MotionKeyframe.identity);
     }
     updated = updated.withUpsertedKeyframe(keyframe);
+    final sel = MotionKeyframeSelection(
+      nodeId: nodeId,
+      timeSeconds: keyframe.timeSeconds,
+    );
     _commitUndoable(
       state.copyWith(
         tracks: Map.unmodifiable({...state.tracks, nodeId: updated}),
-        selectedKeyframe: MotionKeyframeSelection(
-          nodeId: nodeId,
-          timeSeconds: keyframe.timeSeconds,
-        ),
+        selectedKeyframe: sel,
+        selectedKeyframes: Set.unmodifiable({sel}),
       ),
     );
   }
 
   /// Moves a keyframe from [fromTime] to [toTime] (clamped to timeline duration).
-  void moveKeyframe(String nodeId, double fromTime, double toTime) {
+  /// Set [recordUndo] to `false` during continuous drag updates bracketed by
+  /// [beginGestureEdit] and [commitGestureEdit].
+  void moveKeyframe(
+    String nodeId,
+    double fromTime,
+    double toTime, {
+    bool recordUndo = true,
+  }) {
     final existing = state.tracks[nodeId];
     if (existing == null) return;
-    final clamped = toTime.clamp(0.0, state.durationSeconds);
+    final clamped = toTime.clamp(0.0, state.durationSeconds).toDouble();
     final updated = existing.withMovedKeyframe(fromTime, clamped);
-    _commitUndoable(
-      state.copyWith(
-        tracks: Map.unmodifiable({...state.tracks, nodeId: updated}),
-        selectedKeyframe: MotionKeyframeSelection(
-          nodeId: nodeId,
-          timeSeconds: clamped,
-        ),
-        playheadSeconds: clamped,
-      ),
+    final sel = MotionKeyframeSelection(nodeId: nodeId, timeSeconds: clamped);
+    final next = state.copyWith(
+      tracks: Map.unmodifiable({...state.tracks, nodeId: updated}),
+      selectedKeyframe: sel,
+      selectedKeyframes: Set.unmodifiable({sel}),
+      playheadSeconds: clamped,
     );
+    if (recordUndo) {
+      _commitUndoable(next);
+    } else {
+      state = next;
+    }
   }
 
   /// Updates the easing curve of a specific keyframe.
   void setKeyframeEasing(
     String nodeId,
     double timeSeconds,
-    MotionEasing easing,
-  ) {
+    MotionEasing easing, {
+    bool recordUndo = true,
+  }) {
     final existing = state.tracks[nodeId];
     if (existing == null) return;
     final updated = existing.withUpdatedEasing(timeSeconds, easing);
-    _commitUndoable(
-      state.copyWith(
-        tracks: Map.unmodifiable({...state.tracks, nodeId: updated}),
-      ),
+    final next = state.copyWith(
+      tracks: Map.unmodifiable({...state.tracks, nodeId: updated}),
     );
+    if (recordUndo) {
+      _commitUndoable(next);
+    } else {
+      state = next;
+    }
+  }
+
+  /// Updates easing, custom cubic-bezier control points, and/or spring parameters
+  /// on a specific keyframe (used by the interactive Graph Editor).
+  void setKeyframeCurve(
+    String nodeId,
+    double timeSeconds, {
+    MotionEasing? easing,
+    MotionCubicBezier? cubicBezier,
+    MotionSpringParams? springParams,
+    bool recordUndo = true,
+  }) {
+    final existing = state.tracks[nodeId];
+    if (existing == null) return;
+    final updated = existing.withUpdatedCurve(
+      timeSeconds,
+      easing: easing,
+      cubicBezier:
+          cubicBezier ?? existing.keyframeNear(timeSeconds)?.cubicBezier,
+      springParams:
+          springParams ?? existing.keyframeNear(timeSeconds)?.springParams,
+    );
+    final next = state.copyWith(
+      tracks: Map.unmodifiable({...state.tracks, nodeId: updated}),
+    );
+    if (recordUndo) {
+      _commitUndoable(next);
+    } else {
+      state = next;
+    }
   }
 
   /// Copies the currently selected keyframe into the timeline clipboard.
@@ -322,10 +590,16 @@ class MotionTimelineNotifier extends StateNotifier<MotionTimelineState> {
     final widthChanged = (movedNode.width - baseNode.width).abs() > 0.5;
     final heightChanged = (movedNode.height - baseNode.height).abs() > 0.5;
     double rawScale = 1.0;
+    double? nonUniformScaleX;
+    double? nonUniformScaleY;
     if (hasWidth && hasHeight && widthChanged && heightChanged) {
-      final sx = movedNode.width / baseNode.width;
-      final sy = movedNode.height / baseNode.height;
+      final sx = (movedNode.width / baseNode.width).clamp(0.05, 6.0);
+      final sy = (movedNode.height / baseNode.height).clamp(0.05, 6.0);
       rawScale = math.sqrt((sx * sy).clamp(0.0025, 36.0));
+      if ((sx - sy).abs() > 0.02) {
+        nonUniformScaleX = sx;
+        nonUniformScaleY = sy;
+      }
     } else if (hasWidth && widthChanged) {
       rawScale = movedNode.width / baseNode.width;
     } else if (hasHeight && heightChanged) {
@@ -343,6 +617,8 @@ class MotionTimelineNotifier extends StateNotifier<MotionTimelineState> {
         dx: movedCenter.dx - baseCenter.dx,
         dy: movedCenter.dy - baseCenter.dy,
         scale: scale,
+        scaleX: nonUniformScaleX,
+        scaleY: nonUniformScaleY,
         rotationDeg: rotDeg,
         opacity: relOpacity,
         easing: easing,
@@ -370,12 +646,15 @@ class MotionTimelineNotifier extends StateNotifier<MotionTimelineState> {
   }
 
   /// Sets or trims the visibility clip window `[startTime, endTime]` on [nodeId].
+  /// Set [recordUndo] to `false` during continuous trim handle drags bracketed by
+  /// [beginGestureEdit] and [commitGestureEdit].
   void setTrackClipRange(
     String nodeId, {
     double? startTime,
     double? endTime,
     bool clearStart = false,
     bool clearEnd = false,
+    bool recordUndo = true,
   }) {
     final existing =
         state.tracks[nodeId] ??
@@ -409,7 +688,12 @@ class MotionTimelineNotifier extends StateNotifier<MotionTimelineState> {
     } else {
       nextTracks[nodeId] = updated;
     }
-    _commitUndoable(state.copyWith(tracks: Map.unmodifiable(nextTracks)));
+    final next = state.copyWith(tracks: Map.unmodifiable(nextTracks));
+    if (recordUndo) {
+      _commitUndoable(next);
+    } else {
+      state = next;
+    }
   }
 
   void toggleTrackMute(String nodeId) {
@@ -438,6 +722,147 @@ class MotionTimelineNotifier extends StateNotifier<MotionTimelineState> {
       nextTracks[nodeId] = updated;
     }
     _commitUndoable(state.copyWith(tracks: Map.unmodifiable(nextTracks)));
+  }
+
+  /// Adds or replaces an audio track lane on the timeline.
+  void upsertAudioTrack(MotionAudioTrack track) {
+    final next = <MotionAudioTrack>[];
+    var replaced = false;
+    for (final existing in state.audioTracks) {
+      if (existing.id == track.id) {
+        next.add(track);
+        replaced = true;
+      } else {
+        next.add(existing);
+      }
+    }
+    if (!replaced) {
+      next.add(track);
+    }
+    _commitUndoable(state.copyWith(audioTracks: List.unmodifiable(next)));
+  }
+
+  /// Removes an audio track lane by [trackId].
+  void removeAudioTrack(String trackId) {
+    final next = state.audioTracks
+        .where((t) => t.id != trackId)
+        .toList(growable: false);
+    if (next.length == state.audioTracks.length) return;
+    _commitUndoable(state.copyWith(audioTracks: List.unmodifiable(next)));
+  }
+
+  /// Toggles mute on an audio track lane.
+  void toggleAudioTrackMute(String trackId) {
+    var changed = false;
+    final next = [
+      for (final t in state.audioTracks)
+        if (t.id == trackId)
+          () {
+            changed = true;
+            return t.copyWith(muted: !t.muted);
+          }()
+        else
+          t,
+    ];
+    if (!changed) return;
+    _commitUndoable(state.copyWith(audioTracks: List.unmodifiable(next)));
+  }
+
+  /// Stamps a beat marker on audio track [trackId] at [timeSeconds].
+  void addBeatMarker(String trackId, double timeSeconds) {
+    final clamped = timeSeconds.clamp(0.0, state.durationSeconds).toDouble();
+    var changed = false;
+    final next = [
+      for (final t in state.audioTracks)
+        if (t.id == trackId)
+          () {
+            final alreadyExists = t.beatMarkers.any(
+              (m) => (m - clamped).abs() <= 0.03,
+            );
+            if (alreadyExists) return t;
+            changed = true;
+            final markers = [...t.beatMarkers, clamped]..sort();
+            return t.copyWith(beatMarkers: List.unmodifiable(markers));
+          }()
+        else
+          t,
+    ];
+    if (!changed) return;
+    _commitUndoable(state.copyWith(audioTracks: List.unmodifiable(next)));
+  }
+
+  /// Removes any beat marker near [timeSeconds] on audio track [trackId].
+  void removeBeatMarker(
+    String trackId,
+    double timeSeconds, {
+    double epsilon = 0.04,
+  }) {
+    var changed = false;
+    final next = [
+      for (final t in state.audioTracks)
+        if (t.id == trackId)
+          () {
+            final markers = t.beatMarkers
+                .where((m) => (m - timeSeconds).abs() > epsilon)
+                .toList(growable: false);
+            if (markers.length == t.beatMarkers.length) return t;
+            changed = true;
+            return t.copyWith(beatMarkers: List.unmodifiable(markers));
+          }()
+        else
+          t,
+    ];
+    if (!changed) return;
+    _commitUndoable(state.copyWith(audioTracks: List.unmodifiable(next)));
+  }
+
+  /// Adds or replaces a named playback state range.
+  void upsertStateRange(MotionStateRange range) {
+    final normalized = range.copyWith(
+      startSeconds: range.startSeconds.clamp(0.0, state.durationSeconds),
+      endSeconds: range.endSeconds.clamp(0.0, state.durationSeconds),
+    );
+    final next = <MotionStateRange>[];
+    var replaced = false;
+    for (final existing in state.stateRanges) {
+      if (existing.id == normalized.id) {
+        next.add(normalized);
+        replaced = true;
+      } else {
+        next.add(existing);
+      }
+    }
+    if (!replaced) {
+      next.add(normalized);
+    }
+    _commitUndoable(state.copyWith(stateRanges: List.unmodifiable(next)));
+  }
+
+  /// Removes a named playback state range by [rangeId].
+  void removeStateRange(String rangeId) {
+    final next = state.stateRanges
+        .where((r) => r.id != rangeId)
+        .toList(growable: false);
+    if (next.length == state.stateRanges.length) return;
+    _commitUndoable(
+      state.copyWith(
+        stateRanges: List.unmodifiable(next),
+        activeStateRangeId: state.activeStateRangeId == rangeId
+            ? null
+            : state.activeStateRangeId,
+      ),
+    );
+  }
+
+  /// Seeks to [id]'s start timestamp and begins playing the targeted state range.
+  void playStateRange(String id) {
+    final range = _findStateRange(id);
+    if (range == null) return;
+    state = state.copyWith(
+      activeStateRangeId: range.id,
+      playheadSeconds: range.startSeconds.clamp(0.0, state.durationSeconds),
+      isPlaying: true,
+    );
   }
 
   /// Applies a curated motion preset track onto [nodeId].
@@ -480,13 +905,23 @@ class MotionTimelineNotifier extends StateNotifier<MotionTimelineState> {
     } else {
       nextTracks[nodeId] = updated;
     }
-    final clearSel =
+    final remainingSelections = state.effectiveSelectedKeyframes
+        .where(
+          (sel) =>
+              sel.nodeId != nodeId ||
+              (sel.timeSeconds - timeSeconds).abs() > 0.04,
+        )
+        .toSet();
+    final clearPrimary =
         state.selectedKeyframe?.nodeId == nodeId &&
         ((state.selectedKeyframe!.timeSeconds - timeSeconds).abs() <= 0.04);
     _commitUndoable(
       state.copyWith(
         tracks: Map.unmodifiable(nextTracks),
-        selectedKeyframe: clearSel ? null : state.selectedKeyframe,
+        selectedKeyframe: clearPrimary
+            ? (remainingSelections.isNotEmpty ? remainingSelections.last : null)
+            : state.selectedKeyframe,
+        selectedKeyframes: Set.unmodifiable(remainingSelections),
       ),
     );
   }
@@ -495,17 +930,24 @@ class MotionTimelineNotifier extends StateNotifier<MotionTimelineState> {
     if (!state.tracks.containsKey(nodeId)) return;
     final nextTracks = Map<String, NodeMotionTrack>.from(state.tracks)
       ..remove(nodeId);
+    final remainingSelections = state.effectiveSelectedKeyframes
+        .where((sel) => sel.nodeId != nodeId)
+        .toSet();
     final clearSel = state.selectedKeyframe?.nodeId == nodeId;
     _commitUndoable(
       state.copyWith(
         tracks: Map.unmodifiable(nextTracks),
-        selectedKeyframe: clearSel ? null : state.selectedKeyframe,
+        selectedKeyframe: clearSel
+            ? (remainingSelections.isNotEmpty ? remainingSelections.last : null)
+            : state.selectedKeyframe,
+        selectedKeyframes: Set.unmodifiable(remainingSelections),
       ),
     );
   }
 
   /// Restores persisted motion data from document metadata without creating undo history.
   void loadFromJson(Object? raw) {
+    _gestureStartSnapshot = null;
     _undoStack.clear();
     _redoStack.clear();
     if (raw is Map) {
@@ -516,6 +958,7 @@ class MotionTimelineNotifier extends StateNotifier<MotionTimelineState> {
   }
 
   void resetAll() {
+    _gestureStartSnapshot = null;
     _undoStack.clear();
     _redoStack.clear();
     state = const MotionTimelineState();

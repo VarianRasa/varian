@@ -13,23 +13,170 @@ import 'raster_canvas_engine.dart';
 
 /// Pixel-exact layer rasterizer & compositor supporting all 18 Studio blend
 /// modes, Clipping Masks (`clipToBelow`), Alpha Lock (`alphaLocked`),
-/// non-destructive Layer Masks (`maskStrokes` / `maskInverted`), embedded
-/// raster images, and linear/radial gradients.
+/// non-destructive Layer Masks (`maskStrokes` / `maskInverted`), durable
+/// per-layer raster backings, embedded raster images, and linear/radial
+/// gradients.
 abstract final class LayerCompositorService {
-  /// Renders a single [DrawingLayer] onto its own transparent [RasterSurface],
-  /// honoring embedded images, gradients, strokes, Alpha Lock, and Layer Mask.
-  static RasterSurface renderLayerToSurface(
+  /// Encodes a straight-RGBA8 [RasterSurface] to compact PNG bytes.
+  static Uint8List encodeSurfaceToPng(RasterSurface surface) {
+    final image = img.Image.fromBytes(
+      width: surface.width,
+      height: surface.height,
+      bytes: surface.pixels.buffer,
+      bytesOffset: surface.pixels.offsetInBytes,
+      numChannels: 4,
+      order: img.ChannelOrder.rgba,
+    );
+    return Uint8List.fromList(img.encodePng(image, level: 1));
+  }
+
+  /// Decodes PNG/image bytes into a straight-RGBA8 [RasterSurface].
+  static RasterSurface? decodePngToSurface(Uint8List bytes) {
+    try {
+      final decoded = img.decodeImage(bytes);
+      if (decoded == null || decoded.width <= 0 || decoded.height <= 0) {
+        return null;
+      }
+      final surface = RasterSurface(
+        width: decoded.width,
+        height: decoded.height,
+      );
+      final pixels = surface.pixels;
+      for (int y = 0; y < decoded.height; y++) {
+        for (int x = 0; x < decoded.width; x++) {
+          final p = decoded.getPixel(x, y);
+          final idx = (y * decoded.width + x) * 4;
+          pixels[idx] = p.r.toInt().clamp(0, 255);
+          pixels[idx + 1] = p.g.toInt().clamp(0, 255);
+          pixels[idx + 2] = p.b.toInt().clamp(0, 255);
+          pixels[idx + 3] = p.a.toInt().clamp(0, 255);
+        }
+      }
+      return surface;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Paints durable per-layer raster backing pixels onto [target].
+  ///
+  /// Uses [overrideSurface] when already materialized in memory, falling back
+  /// to [backingPngBytes] or [base64Data].
+  static bool paintRasterBacking(
+    RasterSurface target, {
+    String? base64Data,
+    Uint8List? backingPngBytes,
+    RasterSurface? overrideSurface,
+  }) {
+    RasterSurface? source = overrideSurface;
+    if (source == null &&
+        backingPngBytes != null &&
+        backingPngBytes.isNotEmpty) {
+      source = decodePngToSurface(backingPngBytes);
+    }
+    if (source == null && base64Data != null && base64Data.isNotEmpty) {
+      try {
+        source = decodePngToSurface(base64Decode(base64Data));
+      } catch (_) {
+        source = null;
+      }
+    }
+    if (source == null) return false;
+
+    if (source.width == target.width && source.height == target.height) {
+      final src = source.pixels;
+      final dst = target.pixels;
+      for (int i = 0; i < src.length; i += 4) {
+        final a = src[i + 3];
+        if (a == 0) continue;
+        if (dst[i + 3] == 0) {
+          dst[i] = src[i];
+          dst[i + 1] = src[i + 1];
+          dst[i + 2] = src[i + 2];
+          dst[i + 3] = a;
+        } else {
+          final x = (i ~/ 4) % target.width;
+          final y = (i ~/ 4) ~/ target.width;
+          target.blendColor(
+            x,
+            y,
+            Color.fromARGB(a, src[i], src[i + 1], src[i + 2]),
+          );
+        }
+      }
+      return true;
+    }
+
+    final srcW = source.width;
+    final srcH = source.height;
+    final dstW = target.width;
+    final dstH = target.height;
+    for (int y = 0; y < dstH; y++) {
+      final sy = ((y + 0.5) * srcH / dstH - 0.5).clamp(
+        0.0,
+        math.max(0, srcH - 1).toDouble(),
+      );
+      final y0 = sy.floor();
+      final y1 = math.min(srcH - 1, y0 + 1);
+      final fy = sy - y0;
+      for (int x = 0; x < dstW; x++) {
+        final sx = ((x + 0.5) * srcW / dstW - 0.5).clamp(
+          0.0,
+          math.max(0, srcW - 1).toDouble(),
+        );
+        final x0 = sx.floor();
+        final x1 = math.min(srcW - 1, x0 + 1);
+        final fx = sx - x0;
+
+        final i00 = (y0 * srcW + x0) * 4;
+        final i10 = (y0 * srcW + x1) * 4;
+        final i01 = (y1 * srcW + x0) * 4;
+        final i11 = (y1 * srcW + x1) * 4;
+        final p = source.pixels;
+
+        int lerpCh(int c) {
+          final top = p[i00 + c] + (p[i10 + c] - p[i00 + c]) * fx;
+          final bot = p[i01 + c] + (p[i11 + c] - p[i01 + c]) * fx;
+          return (top + (bot - top) * fy).round().clamp(0, 255);
+        }
+
+        final a = lerpCh(3);
+        if (a == 0) continue;
+        target.blendColor(
+          x,
+          y,
+          Color.fromARGB(a, lerpCh(0), lerpCh(1), lerpCh(2)),
+        );
+      }
+    }
+    return true;
+  }
+
+  /// Renders a [DrawingLayer]'s base pixel content (durable raster backing,
+  /// embedded image, gradients, and strokes with Alpha Lock) without applying
+  /// non-destructive Layer Masks or Layer Effects.
+  static RasterSurface renderLayerBaseToSurface(
     DrawingLayer layer, {
     required int width,
     required int height,
     required double scale,
+    RasterSurface? overrideBackingSurface,
+    Uint8List? backingPngBytes,
   }) {
     final surface = RasterSurface(width: width, height: height);
     final engine = RasterCanvasEngine(surface);
 
+    // 0. Durable per-layer raster backing (Liquify / Filter / Raster edits).
+    final hasBacking = paintRasterBacking(
+      surface,
+      base64Data: layer.rasterBackingBase64,
+      backingPngBytes: backingPngBytes,
+      overrideSurface: overrideBackingSurface,
+    );
+
     // 1. Embedded imported raster image (PNG/JPEG/WebP).
     if (layer.imageDataBase64 != null && layer.imageDataBase64!.isNotEmpty) {
-      _paintEmbeddedImage(
+      paintEmbeddedImage(
         surface,
         layer.imageDataBase64!,
         layer.imageBounds,
@@ -39,11 +186,12 @@ abstract final class LayerCompositorService {
 
     // 2. Linear/Radial gradient fills.
     for (final grad in layer.gradients) {
-      _paintGradientFill(surface, grad, scale, alphaLocked: layer.alphaLocked);
+      paintGradientFill(surface, grad, scale, alphaLocked: layer.alphaLocked);
     }
 
     // 3. Strokes (respecting Alpha Lock by clipping subsequent strokes to prior alpha).
     final hasBaseContent =
+        hasBacking ||
         (layer.imageDataBase64?.isNotEmpty ?? false) ||
         layer.gradients.isNotEmpty;
     for (int i = 0; i < layer.strokes.length; i++) {
@@ -88,17 +236,29 @@ abstract final class LayerCompositorService {
         compositeSurface(
           source: target,
           destination: surface,
-          blendMode: stroke.blendMode,
+          blendMode: config?.blendMode ?? stroke.blendMode,
           opacity: 1.0,
           clipAlphaMask: surface.pixels,
         );
       }
     }
 
+    return surface;
+  }
+
+  /// Applies non-destructive Layer Mask and Layer Effects to [baseSurface].
+  static RasterSurface applyMaskAndEffects(
+    RasterSurface baseSurface,
+    DrawingLayer layer, {
+    required double scale,
+  }) {
+    final width = baseSurface.width;
+    final height = baseSurface.height;
+
     // 4. Non-destructive Layer Mask (grayscale luminance alpha modulation).
     if (layer.hasMask && layer.maskEnabled) {
       final maskAlpha = _buildLayerMaskAlpha(layer, width, height, scale);
-      final pixels = surface.pixels;
+      final pixels = baseSurface.pixels;
       for (int p = 0; p < width * height; p++) {
         final aIdx = p * 4 + 3;
         final currentA = pixels[aIdx];
@@ -112,10 +272,32 @@ abstract final class LayerCompositorService {
 
     // 5. Non-destructive Layer Effects (Drop Shadow, Outer Glow, Stroke Outline).
     if (layer.effects.isActive) {
-      return _applyLayerEffects(surface, layer.effects, scale);
+      return _applyLayerEffects(baseSurface, layer.effects, scale);
     }
 
-    return surface;
+    return baseSurface;
+  }
+
+  /// Renders a single [DrawingLayer] onto its own transparent [RasterSurface],
+  /// honoring durable raster backings, embedded images, gradients, strokes,
+  /// Alpha Lock, Layer Mask, and Layer Effects.
+  static RasterSurface renderLayerToSurface(
+    DrawingLayer layer, {
+    required int width,
+    required int height,
+    required double scale,
+    RasterSurface? overrideBackingSurface,
+    Uint8List? backingPngBytes,
+  }) {
+    final baseSurface = renderLayerBaseToSurface(
+      layer,
+      width: width,
+      height: height,
+      scale: scale,
+      overrideBackingSurface: overrideBackingSurface,
+      backingPngBytes: backingPngBytes,
+    );
+    return applyMaskAndEffects(baseSurface, layer, scale: scale);
   }
 
   static RasterSurface _applyLayerEffects(
@@ -356,7 +538,7 @@ abstract final class LayerCompositorService {
     }
   }
 
-  static void _paintEmbeddedImage(
+  static void paintEmbeddedImage(
     RasterSurface target,
     String base64Data,
     Rect? bounds,
@@ -413,7 +595,7 @@ abstract final class LayerCompositorService {
     }
   }
 
-  static void _paintGradientFill(
+  static void paintGradientFill(
     RasterSurface target,
     StudioGradientFill grad,
     double scale, {

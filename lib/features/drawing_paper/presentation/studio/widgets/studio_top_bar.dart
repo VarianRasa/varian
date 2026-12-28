@@ -8,8 +8,11 @@ import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
+import 'package:varian/features/canvas/state/document_nodes_provider.dart';
+import 'package:varian/features/canvas/state/motion_timeline_provider.dart';
 import 'package:varian/features/drawing_paper/domain/services/color_harmony_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
+import 'package:varian/features/drawing_paper/domain/services/drawing_studio_bridge_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/psd_export_service.dart';
 import 'package:varian/features/export/data/export_file_saver.dart';
 import 'package:varian/features/drawing_paper/presentation/studio/widgets/brush_studio_dialog.dart';
@@ -26,11 +29,13 @@ import 'package:varian/features/drawing_paper/state/drawing_paper_provider.dart'
 class StudioTopBar extends ConsumerWidget {
   final DrawingPaperPayload initialPayload;
   final VoidCallback onExit;
+  final VoidCallback? onFlushDraft;
 
   const StudioTopBar({
     super.key,
     required this.initialPayload,
     required this.onExit,
+    this.onFlushDraft,
   });
 
   @override
@@ -303,6 +308,108 @@ class StudioTopBar extends ConsumerWidget {
               thickness: AppBorder.thin,
               indent: AppSpacing.sm + AppSpacing.xxs,
               endIndent: AppSpacing.sm + AppSpacing.xxs,
+            ),
+
+            // Cross-Studio Bridges Menu
+            UiMenuButton<String>(
+              key: const ValueKey('studio-bridges-menu-btn'),
+              tooltip: 'Send to Studio',
+              icon: shadcn.LucideIcons.share2,
+              items: const [
+                UiMenuAction(
+                  value: 'vectorize_canvas',
+                  icon: shadcn.LucideIcons.spline,
+                  label: 'Vectorize to Canvas',
+                ),
+                UiMenuAction(
+                  value: 'send_decks_assets',
+                  icon: shadcn.LucideIcons.layoutTemplate,
+                  label: 'Send to Decks / Assets',
+                ),
+                UiMenuAction(
+                  value: 'send_motion',
+                  icon: shadcn.LucideIcons.clapperboard,
+                  label: 'Send to Motion',
+                ),
+              ],
+              onSelected: (action) async {
+                final nodesNotifier = ref.read(documentNodesProvider.notifier);
+                try {
+                  if (action == 'vectorize_canvas') {
+                    final nodes =
+                        DrawingStudioBridgeService.vectorizeStrokesToCanvasNodes(
+                          payload: state.payload,
+                          nodesNotifier: nodesNotifier,
+                        );
+                    onFlushDraft?.call();
+                    if (!context.mounted) return;
+                    showUiToast(
+                      context,
+                      nodes.isEmpty
+                          ? 'No visible strokes to vectorize.'
+                          : 'Vectorized ${nodes.length} stroke(s) to Canvas.',
+                      variant: nodes.isEmpty
+                          ? UiToastVariant.info
+                          : UiToastVariant.success,
+                    );
+                    return;
+                  }
+                  if (action == 'send_decks_assets') {
+                    final result =
+                        await DrawingStudioBridgeService.exportArtboardAsCanvasImageNode(
+                          payload: state.payload,
+                          transparentBackground: true,
+                          nodesNotifier: nodesNotifier,
+                        );
+                    onFlushDraft?.call();
+                    if (!context.mounted) return;
+                    if (result == null) {
+                      showUiToast(
+                        context,
+                        'Could not render transparent artboard.',
+                        variant: UiToastVariant.error,
+                      );
+                      return;
+                    }
+                    showUiToast(
+                      context,
+                      'Sent artboard to Decks / Assets (${result.pixelWidth}×${result.pixelHeight}).',
+                      variant: UiToastVariant.success,
+                    );
+                    return;
+                  }
+                  if (action == 'send_motion') {
+                    final result =
+                        await DrawingStudioBridgeService.exportAnimationToMotionTimeline(
+                          payload: state.payload,
+                          animationFps: state.animationFps,
+                          nodesNotifier: nodesNotifier,
+                          motionNotifier: ref.read(
+                            motionTimelineProvider.notifier,
+                          ),
+                          currentMotionState: ref.read(motionTimelineProvider),
+                        );
+                    onFlushDraft?.call();
+                    if (!context.mounted) return;
+                    showUiToast(
+                      context,
+                      result.isEmpty
+                          ? 'No drawable frames available for Motion Studio.'
+                          : 'Sent ${result.frameNodes.length} cel frame(s) to Motion Studio (${result.fps}fps).',
+                      variant: result.isEmpty
+                          ? UiToastVariant.info
+                          : UiToastVariant.success,
+                    );
+                  }
+                } catch (error) {
+                  if (!context.mounted) return;
+                  showUiToast(
+                    context,
+                    'Cross-studio export failed: $error',
+                    variant: UiToastVariant.error,
+                  );
+                }
+              },
             ),
 
             // Export Button

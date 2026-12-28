@@ -4,6 +4,10 @@ import 'dart:ui';
 import '../../../domain/models/document.dart';
 import '../../../domain/models/node.dart';
 import '../../../domain/models/node_payload.dart';
+import '../../canvas/state/workspace_studio_provider.dart';
+import '../../dev_studio/domain/dev_layout_ir.dart';
+import '../../dev_studio/domain/dev_recursive_codegen.dart';
+import '../../dev_studio/domain/dev_studio_models.dart';
 import '../../export/export_service.dart';
 
 enum InspectHandoffFormat { css, flutter, svg, json }
@@ -157,19 +161,51 @@ class InspectHandoffService {
     final bundle = inspect(document, nodeIds: nodeIds);
     switch (format) {
       case InspectHandoffFormat.css:
-        return _exportCss(bundle);
+        return _exportCss(document, bundle);
       case InspectHandoffFormat.flutter:
-        return _exportFlutter(bundle);
+        return _exportFlutter(document, bundle);
       case InspectHandoffFormat.svg:
         return _exportSvg(document, bundle);
       case InspectHandoffFormat.json:
-        return bundle.encodeJson();
+        return _exportJson(document, bundle);
     }
   }
 
-  static String _exportCss(InspectHandoffBundle bundle) {
+  static List<DevIrNode> _buildIrNodes(
+    CanvasDocument document,
+    InspectHandoffBundle bundle,
+  ) {
+    final meta = DevStudioDocumentMeta.fromJson(document.metadata['devStudio']);
+    final nodesById = {for (final node in document.nodes) node.id: node};
+    return [
+      for (final id in bundle.sourceNodeIds)
+        if (nodesById[id] != null)
+          DevLayoutIrBuilder.build(
+            root: nodesById[id],
+            allNodes: document.nodes,
+            meta: meta,
+          ),
+    ];
+  }
+
+  static String _exportJson(
+    CanvasDocument document,
+    InspectHandoffBundle bundle,
+  ) {
+    final irNodes = _buildIrNodes(document, bundle);
+    final payload = Map<String, dynamic>.from(bundle.toJson());
+    payload['ir'] = [for (final ir in irNodes) ir.toJson()];
+    return const JsonEncoder.withIndent('  ').convert(payload);
+  }
+
+  static String _exportCss(
+    CanvasDocument document,
+    InspectHandoffBundle bundle,
+  ) {
+    final irNodes = _buildIrNodes(document, bundle);
+    final irById = {for (final ir in irNodes) ir.id: ir};
     final output = StringBuffer()
-      ..writeln('/* Varian inspect handoff */')
+      ..writeln('/* Varian inspect handoff (Dev Studio unified IR) */')
       ..writeln('/* documentSchemaVersion: ${bundle.documentSchemaVersion} */')
       ..writeln('.varian-handoff {')
       ..writeln('  position: relative;')
@@ -179,10 +215,12 @@ class InspectHandoffService {
       ..writeln();
 
     for (final node in bundle.nodes) {
+      final ir = irById[node.id];
       final className = _cssIdentifier(node.id);
       final left = node.bounds.left - bundle.bounds.left;
       final top = node.bounds.top - bundle.bounds.top;
       output
+        ..writeln('/* @varian-node:${node.id} */')
         ..writeln('.varian-node--$className {')
         ..writeln('  position: absolute;')
         ..writeln('  left: ${_cssNumber(left)}px;')
@@ -193,17 +231,74 @@ class InspectHandoffService {
       if (node.rotation != 0) {
         output.writeln('  transform: rotate(${_cssNumber(node.rotation)}deg);');
       }
-      _writeCssMap(output, node.styles);
-      _writeCssMap(output, node.typography);
-      output
-        ..writeln('}')
-        ..writeln();
+      if (ir != null) {
+        final generated = DevRecursiveCodegen.generate(
+          WorkspaceDevFramework.htmlCss,
+          ir,
+          options: const DevCodegenOptions(useDesignTokens: false),
+        );
+        final rootDecls = _extractCssRootDeclarations(generated);
+        for (final decl in rootDecls) {
+          if (decl.startsWith('width:') ||
+              decl.startsWith('min-height:') ||
+              decl.startsWith('position:') ||
+              decl.startsWith('opacity:')) {
+            continue;
+          }
+          output.writeln('  $decl');
+        }
+        output.writeln('}');
+        final mediaBlocks = _extractCssMediaBlocks(
+          generated,
+          className: 'varian-node--$className',
+        );
+        if (mediaBlocks.isNotEmpty) {
+          output.writeln(mediaBlocks);
+        }
+        output.writeln();
+      } else {
+        _writeCssMap(output, node.styles);
+        _writeCssMap(output, node.typography);
+        output
+          ..writeln('}')
+          ..writeln();
+      }
     }
     return output.toString().trimRight();
   }
 
-  static String _exportFlutter(InspectHandoffBundle bundle) {
+  static List<String> _extractCssRootDeclarations(String htmlCssOutput) {
+    final styleMatch = RegExp(
+      r'\.canvas-node\s*\{([\s\S]*?)\}',
+    ).firstMatch(htmlCssOutput);
+    if (styleMatch == null) return const [];
+    return [
+      for (final rawLine in styleMatch.group(1)!.split('\n'))
+        if (rawLine.trim().isNotEmpty) rawLine.trim(),
+    ];
+  }
+
+  static String _extractCssMediaBlocks(
+    String htmlCssOutput, {
+    required String className,
+  }) {
+    final matches = RegExp(
+      r'@media[^{]+\{[\s\S]*?\n\}',
+    ).allMatches(htmlCssOutput);
+    if (matches.isEmpty) return '';
+    return matches
+        .map((m) => m.group(0)!.replaceAll('.canvas-node', '.$className'))
+        .join('\n');
+  }
+
+  static String _exportFlutter(
+    CanvasDocument document,
+    InspectHandoffBundle bundle,
+  ) {
+    final irNodes = _buildIrNodes(document, bundle);
+    final irById = {for (final ir in irNodes) ir.id: ir};
     final output = StringBuffer()
+      ..writeln('/* Varian inspect handoff (Dev Studio unified IR) */')
       ..writeln('Widget buildVarianHandoff() {')
       ..writeln('  return SizedBox(')
       ..writeln('    width: ${_dartNumber(bundle.bounds.width)},')
@@ -211,16 +306,30 @@ class InspectHandoffService {
       ..writeln('    child: Stack(')
       ..writeln('      children: [');
 
+    final generatedWidgets = <String>[];
     for (final node in bundle.nodes) {
+      final ir = irById[node.id];
       final left = node.bounds.left - bundle.bounds.left;
       final top = node.bounds.top - bundle.bounds.top;
+      final childExpr = ir != null
+          ? _flutterChildFromIr(ir, node)
+          : _flutterNode(node);
+      if (ir != null) {
+        generatedWidgets.add(
+          DevRecursiveCodegen.generate(
+            WorkspaceDevFramework.flutter,
+            ir,
+            options: const DevCodegenOptions(useDesignTokens: false),
+          ),
+        );
+      }
       output
         ..writeln('        Positioned(')
         ..writeln('          left: ${_dartNumber(left)},')
         ..writeln('          top: ${_dartNumber(top)},')
         ..writeln('          width: ${_dartNumber(node.bounds.width)},')
         ..writeln('          height: ${_dartNumber(node.bounds.height)},')
-        ..writeln('          child: ${_flutterNode(node)},')
+        ..writeln('          child: $childExpr,')
         ..writeln('        ),');
     }
     output
@@ -228,7 +337,31 @@ class InspectHandoffService {
       ..writeln('    ),')
       ..writeln('  );')
       ..writeln('}');
+    if (generatedWidgets.isNotEmpty) {
+      output
+        ..writeln()
+        ..writeln('// Dev Studio recursive widget definitions')
+        ..writeln(generatedWidgets.join('\n\n'));
+    }
     return output.toString().trimRight();
+  }
+
+  static String _flutterChildFromIr(DevIrNode ir, InspectNodeSnapshot node) {
+    if (ir.nodeType == NodeType.text && ir.text != null) {
+      final t = ir.typography;
+      final args = <String>[
+        if (t != null) 'fontSize: ${_dartNumber(t.fontSize)}',
+        if (t != null && t.fontFamily.trim().isNotEmpty)
+          'fontFamily: ${jsonEncode(t.fontFamily)}',
+        if (t != null)
+          'color: Color(${DevLayoutIrBuilder.dartHexColor(t.color)})',
+      ];
+      if (args.isEmpty) {
+        return '/* @varian-node:${ir.id} */ Text(${jsonEncode(ir.text)})';
+      }
+      return '/* @varian-node:${ir.id} */ Text(${jsonEncode(ir.text)}, style: TextStyle(${args.join(', ')}))';
+    }
+    return '/* @varian-node:${ir.id} */ ${_flutterNode(node)}';
   }
 
   static String _exportSvg(

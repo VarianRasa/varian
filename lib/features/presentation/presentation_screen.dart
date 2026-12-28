@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:flutter/material.dart' hide Viewport;
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:varian/app/theme.dart';
@@ -12,6 +13,7 @@ import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/domain/models/prototype_interaction.dart';
 import 'package:varian/domain/models/viewport.dart';
+import 'package:varian/features/canvas/domain/motion_timeline_engine.dart';
 import 'package:varian/features/canvas/presentation/painters/canvas_painter.dart';
 import 'package:varian/features/canvas/presentation/painters/grid_painter.dart';
 import 'package:varian/features/presentation/domain/presentation_plan.dart';
@@ -30,6 +32,7 @@ class PresentationScreen extends StatefulWidget {
   final ValueChanged<PresenterRemoteCommandResult>? onRemoteCommand;
   final ValueChanged<TalktrackRecording>? onTalktrackRecorded;
   final TalktrackRecording? initialTalktrack;
+  final MotionTimelineState? motionTimeline;
 
   const PresentationScreen({
     super.key,
@@ -39,13 +42,15 @@ class PresentationScreen extends StatefulWidget {
     this.onRemoteCommand,
     this.onTalktrackRecorded,
     this.initialTalktrack,
+    this.motionTimeline,
   });
 
   @override
   State<PresentationScreen> createState() => _PresentationScreenState();
 }
 
-class _PresentationScreenState extends State<PresentationScreen> {
+class _PresentationScreenState extends State<PresentationScreen>
+    with SingleTickerProviderStateMixin {
   late List<CanvasNode> _frames;
   late PresentationPlan _presentationPlan;
   int _currentFrameIndex = 0;
@@ -73,7 +78,125 @@ class _PresentationScreenState extends State<PresentationScreen> {
   Viewport? _talktrackPlaybackViewport;
   Size _lastCanvasSize = Size.zero;
 
+  Ticker? _motionStateTicker;
+  Duration? _lastMotionStateElapsed;
+  MotionStateRange? _activeMotionStateRange;
+  double _motionPlayheadSeconds = 0.0;
+  bool _motionPoseActive = false;
+
   static const int _talktrackPlaybackTickMs = 50;
+
+  MotionStateRange? _findMotionStateRange(String? id) {
+    final cleaned = id?.trim();
+    if (cleaned == null || cleaned.isEmpty) return null;
+    final ranges = widget.motionTimeline?.stateRanges;
+    if (ranges == null || ranges.isEmpty) return null;
+    for (final range in ranges) {
+      if (range.id == cleaned) return range;
+    }
+    return null;
+  }
+
+  void _stopMotionStatePlayback({bool resetPose = false}) {
+    _motionStateTicker?.stop();
+    _lastMotionStateElapsed = null;
+    _activeMotionStateRange = null;
+    if (resetPose) {
+      _motionPlayheadSeconds = 0.0;
+      _motionPoseActive = false;
+    }
+  }
+
+  bool _startMotionStatePlayback(String? stateId) {
+    final timeline = widget.motionTimeline;
+    final range = _findMotionStateRange(stateId);
+    if (timeline == null || range == null) return false;
+    final start = range.startSeconds.clamp(0.0, timeline.durationSeconds);
+    final end = range.endSeconds.clamp(start, timeline.durationSeconds);
+    if (mounted && MediaQuery.disableAnimationsOf(context)) {
+      _motionStateTicker?.stop();
+      _lastMotionStateElapsed = null;
+      setState(() {
+        _activeMotionStateRange = null;
+        _motionPlayheadSeconds = end;
+        _motionPoseActive = true;
+      });
+      return true;
+    }
+    _lastMotionStateElapsed = null;
+    setState(() {
+      _activeMotionStateRange = range;
+      _motionPlayheadSeconds = start;
+      _motionPoseActive = true;
+    });
+    _motionStateTicker ??= createTicker(_onMotionStateTick);
+    if (!_motionStateTicker!.isActive) {
+      _motionStateTicker!.start();
+    }
+    return true;
+  }
+
+  void _onMotionStateTick(Duration elapsed) {
+    if (!mounted) {
+      _motionStateTicker?.stop();
+      return;
+    }
+    final timeline = widget.motionTimeline;
+    final range = _activeMotionStateRange;
+    if (timeline == null || range == null) {
+      _motionStateTicker?.stop();
+      return;
+    }
+    final prev = _lastMotionStateElapsed;
+    _lastMotionStateElapsed = elapsed;
+    if (prev == null) return;
+    final dt = ((elapsed - prev).inMicroseconds / 1e6).clamp(0.0, 0.1);
+    if (dt <= 0) return;
+
+    final start = range.startSeconds.clamp(0.0, timeline.durationSeconds);
+    final end = range.endSeconds.clamp(start, timeline.durationSeconds);
+    final next = _motionPlayheadSeconds + dt * timeline.playbackSpeed;
+    if (next >= end) {
+      if (range.loop) {
+        final span = math.max(0.01, end - start);
+        setState(() {
+          _motionPlayheadSeconds = start + ((next - start) % span);
+        });
+        return;
+      }
+      final chained = _findMotionStateRange(range.nextStateId);
+      if (chained != null) {
+        setState(() {
+          _activeMotionStateRange = chained;
+          _motionPlayheadSeconds = chained.startSeconds.clamp(
+            0.0,
+            timeline.durationSeconds,
+          );
+        });
+        return;
+      }
+      _motionStateTicker?.stop();
+      _lastMotionStateElapsed = null;
+      setState(() {
+        _motionPlayheadSeconds = end;
+        _activeMotionStateRange = null;
+      });
+      return;
+    }
+    setState(() => _motionPlayheadSeconds = next);
+  }
+
+  List<CanvasNode> _evaluatedPresentationNodes() {
+    final timeline = widget.motionTimeline;
+    if (!_motionPoseActive || timeline == null || timeline.tracks.isEmpty) {
+      return widget.document.nodes;
+    }
+    return MotionTimelineEngine.evaluateNodes(
+      widget.document.nodes,
+      timeline,
+      overrideTimeSeconds: _motionPlayheadSeconds,
+    );
+  }
 
   PrototypeDevicePreset get _activeDevicePreset {
     final preset = prototypeDevicePresets.firstWhere(
@@ -283,6 +406,10 @@ class _PresentationScreenState extends State<PresentationScreen> {
       _frameHistory.clear();
       _activeOverlayNodeId = null;
       _activePrototypeStateId = null;
+      _stopMotionStatePlayback(resetPose: true);
+    }
+    if (oldWidget.motionTimeline != widget.motionTimeline) {
+      _stopMotionStatePlayback(resetPose: true);
     }
     if (oldWidget.initialTalktrack != widget.initialTalktrack &&
         !_isRecordingTalktrack) {
@@ -374,6 +501,7 @@ class _PresentationScreenState extends State<PresentationScreen> {
       _activeTransitionDurationMs = durationMs;
       _activeOverlayNodeId = null;
       _activePrototypeStateId = null;
+      _stopMotionStatePlayback(resetPose: true);
       _remoteController?.syncLocalFrame(index, _frames.length);
     });
     _recordCurrentFrameKeyframe();
@@ -537,6 +665,12 @@ class _PresentationScreenState extends State<PresentationScreen> {
       case PrototypeAction.setState:
         if (!mounted) return;
         setState(() => _activePrototypeStateId = execution.stateId);
+        _startMotionStatePlayback(execution.stateId);
+      case PrototypeAction.playMotionState:
+        if (!mounted) return;
+        final targetStateId = execution.motionStateId ?? execution.stateId;
+        setState(() => _activePrototypeStateId = targetStateId);
+        _startMotionStatePlayback(targetStateId);
       case PrototypeAction.openUrl:
         final rawUrl = execution.url;
         if (rawUrl != null) await _openPrototypeUrl(rawUrl);
@@ -901,7 +1035,7 @@ class _PresentationScreenState extends State<PresentationScreen> {
                         child: CustomPaint(
                           key: ValueKey(currentFrame.id),
                           painter: CanvasPainter(
-                            nodes: widget.document.nodes,
+                            nodes: _evaluatedPresentationNodes(),
                             edges: widget.document.edges,
                             cursors: const [],
                             viewport: presentationViewport,
@@ -1169,6 +1303,8 @@ class _PresentationScreenState extends State<PresentationScreen> {
 
   @override
   void dispose() {
+    _motionStateTicker?.dispose();
+    _motionStateTicker = null;
     _talktrackPlaybackTimer?.cancel();
     _talktrackPlaybackTimer = null;
     unawaited(_remoteCommandSubscription?.cancel());

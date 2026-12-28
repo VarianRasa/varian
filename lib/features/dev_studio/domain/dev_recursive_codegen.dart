@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import '../../../domain/models/design_tokens.dart';
 import '../../../domain/models/node.dart';
 import '../../../domain/models/node_payload.dart';
+import '../../../domain/models/prototype_interaction.dart';
 import '../../canvas/domain/motion_timeline_engine.dart';
 import '../../canvas/state/workspace_studio_provider.dart';
 import 'dev_layout_ir.dart';
@@ -228,21 +229,51 @@ abstract final class DevRecursiveCodegen {
           '  padding: ${node.padding.top.round()}px ${node.padding.right.round()}px ${node.padding.bottom.round()}px ${node.padding.left.round()}px;',
         );
       }
-      if (node.shadow != null) {
+      if (!node.margin.isZero) {
+        cssRules.writeln(
+          '  margin: ${node.margin.top.round()}px ${node.margin.right.round()}px ${node.margin.bottom.round()}px ${node.margin.left.round()}px;',
+        );
+      }
+      if (node.boxShadowCss != null) {
+        cssRules.writeln('  box-shadow: ${node.boxShadowCss};');
+      } else if (node.shadow != null) {
         final s = node.shadow!;
         cssRules.writeln(
           '  box-shadow: ${s.offsetX.round()}px ${s.offsetY.round()}px ${s.blurRadius.round()}px ${DevLayoutIrBuilder.hexColor(s.color)};',
         );
       }
-      if (node.layoutMode == DevIrLayoutMode.row ||
+      if (node.filterCss != null) {
+        cssRules.writeln('  filter: ${node.filterCss};');
+      }
+      if (node.backdropFilterCss != null) {
+        cssRules.writeln('  backdrop-filter: ${node.backdropFilterCss};');
+      }
+      if (node.layoutMode == DevIrLayoutMode.grid) {
+        cssRules.writeln('  display: ${node.cssDisplay ?? 'grid'};');
+        if (node.gridColumnTracks.isNotEmpty) {
+          cssRules.writeln(
+            '  grid-template-columns: ${node.gridColumnTracks.join(' ')};',
+          );
+        }
+        if (node.gridRowTracks.isNotEmpty) {
+          cssRules.writeln(
+            '  grid-template-rows: ${node.gridRowTracks.join(' ')};',
+          );
+        }
+        if (node.gap > 0) {
+          cssRules.writeln('  gap: ${node.gap.round()}px;');
+        }
+      } else if (node.layoutMode == DevIrLayoutMode.row ||
           node.layoutMode == DevIrLayoutMode.column) {
-        cssRules.writeln('  display: flex;');
+        cssRules.writeln('  display: ${node.cssDisplay ?? 'flex'};');
         cssRules.writeln(
           '  flex-direction: ${node.layoutMode == DevIrLayoutMode.row ? 'row' : 'column'};',
         );
         if (node.gap > 0) {
           cssRules.writeln('  gap: ${node.gap.round()}px;');
         }
+      } else if (node.cssDisplay != null) {
+        cssRules.writeln('  display: ${node.cssDisplay};');
       }
       if (node.typography != null) {
         final t = node.typography!;
@@ -259,9 +290,24 @@ abstract final class DevRecursiveCodegen {
         }
       }
       cssRules.writeln('}');
+      for (final ov in node.responsiveOverrides.values) {
+        if (ov.cssDeclarations.isEmpty) continue;
+        cssRules.writeln('${ov.mediaQuery} {');
+        cssRules.writeln('  .$cls {');
+        for (final entry in ov.cssDeclarations.entries) {
+          cssRules.writeln('    ${entry.key}: ${entry.value};');
+        }
+        cssRules.writeln('  }');
+        cssRules.writeln('}');
+      }
 
       final tag = node.semanticTag == 'img' ? 'div' : node.semanticTag;
-      bodyHtml.write('<$tag class="$cls">');
+      final idAttr = node.htmlId != null
+          ? ' id="${_escapeAttr(node.htmlId!)}"'
+          : '';
+      bodyHtml.write(
+        '<$tag$idAttr class="$cls" data-varian-id="${_escapeAttr(node.id)}">',
+      );
       if (node.children.isNotEmpty) {
         for (final child in node.children) {
           walk(
@@ -329,9 +375,8 @@ abstract final class DevRecursiveCodegen {
               ? interactions.first.durationMs / 1000.0
               : 0.24);
     final durationMs = (durationSec * 1000).round();
-    final easing = keyframes.length >= 2
-        ? keyframes.last.easing
-        : MotionEasing.easeOut;
+    final primaryKf = keyframes.length >= 2 ? keyframes.last : null;
+    final easing = primaryKf?.easing ?? MotionEasing.easeOut;
 
     switch (target) {
       case DevMotionTarget.css:
@@ -351,18 +396,43 @@ abstract final class DevRecursiveCodegen {
         } else {
           final start = keyframes.first.timeSeconds;
           final span = math.max(0.01, keyframes.last.timeSeconds - start);
-          for (final kf in keyframes) {
-            final pct = (((kf.timeSeconds - start) / span) * 100).round();
-            buf.writeln(
-              '  $pct% { opacity: ${kf.opacity.toStringAsFixed(2)}; transform: translate(${kf.dx.round()}px, ${kf.dy.round()}px) scale(${kf.scale.toStringAsFixed(2)}) rotate(${kf.rotationDeg.round()}deg); }',
-            );
+          for (var i = 0; i < keyframes.length; i++) {
+            final kf = keyframes[i];
+            final pct = keyframes.length == 1
+                ? 100
+                : (((kf.timeSeconds - start) / span) * 100).round();
+            final transforms = <String>[
+              'translate(${kf.dx.round()}px, ${kf.dy.round()}px)',
+              if (kf.scaleX != null ||
+                  kf.scaleY != null ||
+                  (kf.effectiveScaleX - kf.effectiveScaleY).abs() > 1e-3)
+                'scaleX(${kf.effectiveScaleX.toStringAsFixed(2)}) scaleY(${kf.effectiveScaleY.toStringAsFixed(2)})'
+              else
+                'scale(${kf.scale.toStringAsFixed(2)})',
+              if (kf.skewX.abs() > 1e-3)
+                'skewX(${kf.skewX.toStringAsFixed(1)}deg)',
+              if (kf.skewY.abs() > 1e-3)
+                'skewY(${kf.skewY.toStringAsFixed(1)}deg)',
+              'rotate(${kf.rotationDeg.round()}deg)',
+            ];
+            final decls = <String>[
+              'opacity: ${kf.opacity.toStringAsFixed(2)}',
+              'transform: ${transforms.join(' ')}',
+              if (kf.blurSigma != null && kf.blurSigma! > 0.01)
+                'filter: blur(${kf.blurSigma!.toStringAsFixed(1)}px)',
+              if (kf.cornerRadius != null)
+                'border-radius: ${kf.cornerRadius!.toStringAsFixed(1)}px',
+              if (i < keyframes.length - 1)
+                'animation-timing-function: ${_cssEasingForKeyframe(keyframes[i + 1])}',
+            ];
+            buf.writeln('  $pct% { ${decls.join('; ')}; }');
           }
         }
         buf
           ..writeln('}')
           ..writeln('.$slug {')
           ..writeln(
-            '  animation: $slug-motion ${durationMs}ms ${_cssEasing(easing)} both;',
+            '  animation: $slug-motion ${durationMs}ms ${primaryKf != null ? _cssEasingForKeyframe(primaryKf) : _cssEasing(easing)} both;',
           )
           ..writeln('}')
           ..writeln('@media (prefers-reduced-motion: reduce) {')
@@ -371,16 +441,81 @@ abstract final class DevRecursiveCodegen {
         return buf.toString();
 
       case DevMotionTarget.framerMotion:
-        final initial = keyframes.isNotEmpty ? keyframes.first : null;
-        final targetKf = keyframes.length >= 2 ? keyframes.last : null;
+        if (keyframes.length < 2) {
+          final initial = keyframes.isNotEmpty ? keyframes.first : null;
+          return '''import { motion } from 'framer-motion';
+
+export function Animated$name({ children }: { children: React.ReactNode }) {
+  return (
+    <motion.div
+      initial={{ opacity: ${initial?.opacity.toStringAsFixed(2) ?? '0'}, x: ${initial?.dx.round() ?? 0}, y: ${initial?.dy.round() ?? 8}, scaleX: ${initial?.effectiveScaleX.toStringAsFixed(2) ?? '0.98'}, scaleY: ${initial?.effectiveScaleY.toStringAsFixed(2) ?? '0.98'}, rotate: ${initial?.rotationDeg.round() ?? 0} }}
+      animate={{ opacity: 1, x: 0, y: 0, scaleX: 1, scaleY: 1, rotate: 0 }}
+      transition={{ duration: ${durationSec.toStringAsFixed(2)}, ease: '${_framerEase(easing)}' }}
+    >
+      {children}
+    </motion.div>
+  );
+}''';
+        }
+        final start = keyframes.first.timeSeconds;
+        final span = math.max(0.01, keyframes.last.timeSeconds - start);
+        final times = [
+          for (final kf in keyframes)
+            ((kf.timeSeconds - start) / span)
+                .clamp(0.0, 1.0)
+                .toStringAsFixed(3),
+        ].join(', ');
+        final xs = keyframes.map((k) => k.dx.round()).join(', ');
+        final ys = keyframes.map((k) => k.dy.round()).join(', ');
+        final scaleXs = keyframes
+            .map((k) => k.effectiveScaleX.toStringAsFixed(2))
+            .join(', ');
+        final scaleYs = keyframes
+            .map((k) => k.effectiveScaleY.toStringAsFixed(2))
+            .join(', ');
+        final rotates = keyframes.map((k) => k.rotationDeg.round()).join(', ');
+        final opacities = keyframes
+            .map((k) => k.opacity.toStringAsFixed(2))
+            .join(', ');
+        final hasSkewX = keyframes.any((k) => k.skewX.abs() > 1e-3);
+        final skewXs = keyframes
+            .map((k) => k.skewX.toStringAsFixed(1))
+            .join(', ');
+        final hasBlur = keyframes.any((k) => (k.blurSigma ?? 0.0) > 0.01);
+        final filters = keyframes
+            .map((k) => "'blur(${(k.blurSigma ?? 0.0).toStringAsFixed(1)}px)'")
+            .join(', ');
+        final segmentEases = [
+          for (var i = 1; i < keyframes.length; i++)
+            _framerSegmentEase(keyframes[i]),
+        ];
+        final isSingleSpring =
+            keyframes.length == 2 &&
+            keyframes.last.easing == MotionEasing.spring;
+        final springParams =
+            keyframes.last.springParams ?? MotionSpringParams.standard;
+        final transitionBlock = isSingleSpring
+            ? "type: 'spring', mass: ${springParams.mass.toStringAsFixed(2)}, stiffness: ${springParams.stiffness.toStringAsFixed(1)}, damping: ${springParams.damping.toStringAsFixed(2)}, times: [$times]"
+            : 'duration: ${durationSec.toStringAsFixed(2)}, times: [$times], ease: [${segmentEases.join(', ')}]';
+        final animateFields = <String>[
+          'x: [$xs]',
+          'y: [$ys]',
+          'scaleX: [$scaleXs]',
+          'scaleY: [$scaleYs]',
+          if (hasSkewX) 'skewX: [$skewXs]',
+          'rotate: [$rotates]',
+          'opacity: [$opacities]',
+          if (hasBlur) 'filter: [$filters]',
+        ].join(', ');
+        final first = keyframes.first;
         return '''import { motion } from 'framer-motion';
 
 export function Animated$name({ children }: { children: React.ReactNode }) {
   return (
     <motion.div
-      initial={{ opacity: ${initial?.opacity.toStringAsFixed(2) ?? '0'}, x: ${initial?.dx.round() ?? 0}, y: ${initial?.dy.round() ?? 8}, scale: ${initial?.scale.toStringAsFixed(2) ?? '0.98'} }}
-      animate={{ opacity: ${targetKf?.opacity.toStringAsFixed(2) ?? '1'}, x: ${targetKf?.dx.round() ?? 0}, y: ${targetKf?.dy.round() ?? 0}, scale: ${targetKf?.scale.toStringAsFixed(2) ?? '1'} }}
-      transition={{ duration: ${durationSec.toStringAsFixed(2)}, ease: '${_framerEase(easing)}' }}
+      initial={{ x: ${first.dx.round()}, y: ${first.dy.round()}, scaleX: ${first.effectiveScaleX.toStringAsFixed(2)}, scaleY: ${first.effectiveScaleY.toStringAsFixed(2)}, rotate: ${first.rotationDeg.round()}, opacity: ${first.opacity.toStringAsFixed(2)} }}
+      animate={{ $animateFields }}
+      transition={{ $transitionBlock }}
     >
       {children}
     </motion.div>
@@ -388,24 +523,85 @@ export function Animated$name({ children }: { children: React.ReactNode }) {
 }''';
 
       case DevMotionTarget.gsap:
-        final targetKf = keyframes.length >= 2 ? keyframes.last : null;
-        return '''import gsap from 'gsap';
+        if (keyframes.length < 2) {
+          final targetKf = keyframes.isNotEmpty ? keyframes.first : null;
+          return '''import gsap from 'gsap';
 
 export function play${name}Motion(target: gsap.TweenTarget) {
-  return gsap.to(target, {
+  const tl = gsap.timeline();
+  tl.to(target, {
     duration: ${durationSec.toStringAsFixed(2)},
     x: ${targetKf?.dx.round() ?? 0},
     y: ${targetKf?.dy.round() ?? 0},
-    scale: ${targetKf?.scale.toStringAsFixed(2) ?? '1'},
+    scaleX: ${targetKf?.effectiveScaleX.toStringAsFixed(2) ?? '1.00'},
+    scaleY: ${targetKf?.effectiveScaleY.toStringAsFixed(2) ?? '1.00'},
     rotation: ${targetKf?.rotationDeg.round() ?? 0},
-    opacity: ${targetKf?.opacity.toStringAsFixed(2) ?? '1'},
+    opacity: ${targetKf?.opacity.toStringAsFixed(2) ?? '1.00'},
     ease: '${_gsapEase(easing)}',
   });
+  return tl;
 }''';
+        }
+        final first = keyframes.first;
+        final gsapBuf = StringBuffer()
+          ..writeln("import gsap from 'gsap';")
+          ..writeln('')
+          ..writeln(
+            'export function play${name}Motion(target: gsap.TweenTarget) {',
+          )
+          ..writeln('  const tl = gsap.timeline();')
+          ..writeln('  tl.set(target, {')
+          ..writeln('    x: ${first.dx.round()},')
+          ..writeln('    y: ${first.dy.round()},')
+          ..writeln('    scaleX: ${first.effectiveScaleX.toStringAsFixed(2)},')
+          ..writeln('    scaleY: ${first.effectiveScaleY.toStringAsFixed(2)},')
+          ..writeln(
+            first.skewX.abs() > 1e-3
+                ? '    skewX: ${first.skewX.toStringAsFixed(1)},'
+                : '',
+          )
+          ..writeln('    rotation: ${first.rotationDeg.round()},')
+          ..writeln('    opacity: ${first.opacity.toStringAsFixed(2)},')
+          ..writeln('  });');
+        for (var i = 1; i < keyframes.length; i++) {
+          final prev = keyframes[i - 1];
+          final curr = keyframes[i];
+          final segDur = math.max(0.01, curr.timeSeconds - prev.timeSeconds);
+          gsapBuf
+            ..writeln('  tl.to(target, {')
+            ..writeln('    duration: ${segDur.toStringAsFixed(3)},')
+            ..writeln('    x: ${curr.dx.round()},')
+            ..writeln('    y: ${curr.dy.round()},')
+            ..writeln('    scaleX: ${curr.effectiveScaleX.toStringAsFixed(2)},')
+            ..writeln(
+              '    scaleY: ${curr.effectiveScaleY.toStringAsFixed(2)},',
+            );
+          if (curr.skewX.abs() > 1e-3 || prev.skewX.abs() > 1e-3) {
+            gsapBuf.writeln('    skewX: ${curr.skewX.toStringAsFixed(1)},');
+          }
+          if (curr.blurSigma != null || prev.blurSigma != null) {
+            gsapBuf.writeln(
+              "    filter: 'blur(${(curr.blurSigma ?? 0.0).toStringAsFixed(1)}px)',",
+            );
+          }
+          gsapBuf
+            ..writeln('    rotation: ${curr.rotationDeg.round()},')
+            ..writeln('    opacity: ${curr.opacity.toStringAsFixed(2)},')
+            ..writeln("    ease: '${_gsapEaseForKeyframe(curr)}',")
+            ..writeln('  });');
+        }
+        gsapBuf
+          ..writeln('  return tl;')
+          ..writeln('}');
+        return gsapBuf.toString().replaceAll(
+          '\n\n    rotation:',
+          '\n    rotation:',
+        );
 
       case DevMotionTarget.flutterAnimate:
-        final targetKf = keyframes.length >= 2 ? keyframes.last : null;
-        return '''class Animated$name extends StatelessWidget {
+        if (keyframes.length < 2) {
+          final targetKf = keyframes.isNotEmpty ? keyframes.first : null;
+          return '''class Animated$name extends StatelessWidget {
   final bool active;
   final Widget child;
 
@@ -428,10 +624,119 @@ export function play${name}Motion(target: gsap.TweenTarget) {
     );
   }
 }''';
+        }
+        String buildSequence(
+          String fieldName,
+          double Function(MotionKeyframe) pick,
+        ) {
+          final items = StringBuffer();
+          final span = math.max(
+            0.01,
+            keyframes.last.timeSeconds - keyframes.first.timeSeconds,
+          );
+          for (var i = 0; i < keyframes.length - 1; i++) {
+            final a = keyframes[i];
+            final b = keyframes[i + 1];
+            final segWeight = math.max(
+              0.01,
+              ((b.timeSeconds - a.timeSeconds) / span) * 100.0,
+            );
+            items.writeln('''      TweenSequenceItem<double>(
+        tween: Tween<double>(begin: ${pick(a).toStringAsFixed(3)}, end: ${pick(b).toStringAsFixed(3)})
+            .chain(CurveTween(curve: ${_flutterCurveForKeyframe(b)})),
+        weight: ${segWeight.toStringAsFixed(2)},
+      ),''');
+          }
+          return '''    _$fieldName = TweenSequence<double>([
+${items.toString().trimRight()}
+    ]).animate(_controller);''';
+        }
+        final hasSkewX = keyframes.any((k) => k.skewX.abs() > 1e-3);
+        return '''class Animated$name extends StatefulWidget {
+  final bool active;
+  final Widget child;
+
+  const Animated$name({super.key, required this.active, required this.child});
+
+  @override
+  State<Animated$name> createState() => _Animated${name}State();
+}
+
+class _Animated${name}State extends State<Animated$name>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late final Animation<double> _dx;
+  late final Animation<double> _dy;
+  late final Animation<double> _scaleX;
+  late final Animation<double> _scaleY;
+  late final Animation<double> _rotationDeg;
+  late final Animation<double> _opacity;${hasSkewX ? '\n  late final Animation<double> _skewX;' : ''}
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: $durationMs),
+    );
+${buildSequence('dx', (k) => k.dx)}
+${buildSequence('dy', (k) => k.dy)}
+${buildSequence('scaleX', (k) => k.effectiveScaleX)}
+${buildSequence('scaleY', (k) => k.effectiveScaleY)}
+${buildSequence('rotationDeg', (k) => k.rotationDeg)}
+${buildSequence('opacity', (k) => k.opacity)}${hasSkewX ? '\n${buildSequence('skewX', (k) => k.skewX)}' : ''}
+    if (widget.active) _controller.forward();
+  }
+
+  @override
+  void didUpdateWidget(covariant Animated$name oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    _controller.duration = reduceMotion
+        ? Duration.zero
+        : const Duration(milliseconds: $durationMs);
+    if (widget.active != oldWidget.active) {
+      if (widget.active) {
+        _controller.forward(from: 0.0);
+      } else {
+        _controller.reverse();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      child: widget.child,
+      builder: (context, child) {
+        final matrix = Matrix4.identity()
+          ..translate(_dx.value, _dy.value)
+          ..rotateZ(_rotationDeg.value * 3.14159265 / 180.0)${hasSkewX ? '\n          ..setEntry(0, 1, math.tan(_skewX.value * 3.14159265 / 180.0))' : ''}
+          ..scale(_scaleX.value, _scaleY.value, 1.0);
+        return Opacity(
+          opacity: _opacity.value.clamp(0.0, 1.0),
+          child: Transform(
+            alignment: Alignment.center,
+            transform: matrix,
+            child: child,
+          ),
+        );
+      },
+    );
+  }
+}''';
 
       case DevMotionTarget.swiftUi:
-        final targetKf = keyframes.length >= 2 ? keyframes.last : null;
-        return '''struct Animated${name}Modifier: ViewModifier {
+        if (keyframes.length < 2) {
+          final targetKf = keyframes.isNotEmpty ? keyframes.first : null;
+          return '''struct Animated${name}Modifier: ViewModifier {
   let isActive: Bool
 
   func body(content: Content) -> some View {
@@ -440,6 +745,59 @@ export function play${name}Motion(target: gsap.TweenTarget) {
       .scaleEffect(isActive ? ${targetKf?.scale.toStringAsFixed(2) ?? '1.0'} : 0.96)
       .offset(x: isActive ? ${targetKf?.dx.round() ?? 0} : 0, y: isActive ? ${targetKf?.dy.round() ?? 0} : 8)
       .animation(${_swiftAnimation(easing, durationSec)}, value: isActive)
+  }
+}''';
+        }
+        String buildTrack(
+          String keyPath,
+          double Function(MotionKeyframe) pick,
+        ) {
+          final lines = StringBuffer()
+            ..writeln('        KeyframeTrack(\\.$keyPath) {');
+          for (var i = 1; i < keyframes.length; i++) {
+            final prev = keyframes[i - 1];
+            final curr = keyframes[i];
+            final segDur = math.max(0.01, curr.timeSeconds - prev.timeSeconds);
+            lines.writeln(
+              '          ${_swiftKeyframeExpr(curr, pick(curr), segDur)}',
+            );
+          }
+          lines.write('        }');
+          return lines.toString();
+        }
+        final first = keyframes.first;
+        return '''import SwiftUI
+
+struct ${name}AnimationValues {
+  var dx: Double = ${first.dx.toStringAsFixed(2)}
+  var dy: Double = ${first.dy.toStringAsFixed(2)}
+  var scaleX: Double = ${first.effectiveScaleX.toStringAsFixed(3)}
+  var scaleY: Double = ${first.effectiveScaleY.toStringAsFixed(3)}
+  var rotationDeg: Double = ${first.rotationDeg.toStringAsFixed(2)}
+  var opacity: Double = ${first.opacity.toStringAsFixed(3)}
+}
+
+struct Animated${name}Modifier: ViewModifier {
+  let isActive: Bool
+
+  func body(content: Content) -> some View {
+    KeyframeAnimator(
+      initialValue: ${name}AnimationValues(),
+      trigger: isActive
+    ) { value in
+      content
+        .opacity(value.opacity)
+        .scaleEffect(x: value.scaleX, y: value.scaleY)
+        .rotationEffect(.degrees(value.rotationDeg))
+        .offset(x: value.dx, y: value.dy)
+    } keyframes: { _ in
+${buildTrack('dx', (k) => k.dx)}
+${buildTrack('dy', (k) => k.dy)}
+${buildTrack('scaleX', (k) => k.effectiveScaleX)}
+${buildTrack('scaleY', (k) => k.effectiveScaleY)}
+${buildTrack('rotationDeg', (k) => k.rotationDeg)}
+${buildTrack('opacity', (k) => k.opacity)}
+    }
   }
 }''';
     }
@@ -656,24 +1014,30 @@ export function play${name}Motion(target: gsap.TweenTarget) {
     bool isRoot = false,
   }) {
     final pad = ' ' * indent;
+    final anchor = '/* @varian-node:${_safeCommentText(node.id)} */ ';
     if (options.useCodeConnect && node.codeConnect != null) {
       final cc = node.codeConnect!;
       if (cc.snippetTemplate.trim().isNotEmpty) {
-        return cc.snippetTemplate.trim();
+        return '$anchor${cc.snippetTemplate.trim()}';
       }
       final args = [
         for (final entry in cc.propBindings.entries)
           '${entry.key}: ${entry.value}',
         if (node.text != null && node.text!.isNotEmpty)
           "label: '${_escapeDart(node.text!)}'",
+        if (node.activeVariantName != null)
+          "variant: '${_escapeDart(node.activeVariantName!)}'",
       ].join(', ');
-      return '${cc.componentName}($args)';
+      return '$anchor${cc.componentName}($args)';
     }
 
     if (node.nodeType == NodeType.text &&
         node.children.isEmpty &&
-        node.backgroundColor == null) {
-      return _flutterTextExpr(node, options: options);
+        node.backgroundColor == null &&
+        node.margin.isZero &&
+        node.responsiveOverrides.isEmpty &&
+        node.interactions.isEmpty) {
+      return '$anchor${_flutterTextExpr(node, options: options)}';
     }
 
     final w = (node.width * options.scale).round();
@@ -705,6 +1069,8 @@ export function play${name}Motion(target: gsap.TweenTarget) {
       decLines.add(
         'boxShadow: const [BoxShadow(color: Color(${DevLayoutIrBuilder.dartHexColor(s.color)}), blurRadius: ${s.blurRadius.round()}, offset: Offset(${s.offsetX.round()}, ${s.offsetY.round()}))],',
       );
+    } else if (node.boxShadowCss != null) {
+      decLines.add('// box-shadow: ${_safeCommentText(node.boxShadowCss!)}');
     }
 
     final childExpr = _flutterChildExpr(
@@ -712,13 +1078,18 @@ export function play${name}Motion(target: gsap.TweenTarget) {
       indent: indent + 2,
       options: options,
     );
-    final buf = StringBuffer()..writeln('Container(');
+    final buf = StringBuffer()..writeln('${anchor}Container(');
     if (isRoot ||
         node.layoutMode == DevIrLayoutMode.stack ||
         node.children.isEmpty) {
       buf
         ..writeln('$pad  width: $w,')
         ..writeln('$pad  height: $h,');
+    }
+    if (!node.margin.isZero) {
+      buf.writeln(
+        '$pad  margin: ${_flutterPadding(node.margin, options.scale)},',
+      );
     }
     if (!node.padding.isZero) {
       buf.writeln(
@@ -738,12 +1109,26 @@ export function play${name}Motion(target: gsap.TweenTarget) {
     buf.write('$pad)');
 
     var expr = buf.toString();
+    if (node.filterCss != null) {
+      expr = '/* filter: ${_safeCommentText(node.filterCss!)} */ $expr';
+    }
     if (node.opacity < 0.999) {
       expr =
           'Opacity(opacity: ${node.opacity.toStringAsFixed(2)}, child: $expr)';
     }
-    if (node.semanticTag == 'button' && !isRoot) {
+    if (node.interactions.isNotEmpty) {
+      final primary = node.interactions.first;
+      final comment = _interactionComment(primary);
+      expr = 'InkWell(onTap: () { /* $comment */ }, child: $expr)';
+    } else if (node.semanticTag == 'button' && !isRoot) {
       expr = 'InkWell(onTap: () {}, child: $expr)';
+    }
+    if (node.responsiveOverrides.isNotEmpty) {
+      final bpSummary = node.responsiveOverrides.entries
+          .map((e) => '${e.key}: ${e.value.mediaQuery}')
+          .join(', ');
+      expr =
+          'LayoutBuilder(builder: (context, constraints) { /* responsive: ${_safeCommentText(bpSummary)} */ return $expr; })';
     }
     return expr;
   }
@@ -762,6 +1147,31 @@ export function play${name}Motion(target: gsap.TweenTarget) {
         return _flutterTextExpr(node, options: options);
       }
       return null;
+    }
+
+    if (node.layoutMode == DevIrLayoutMode.grid) {
+      final cols = math.max(1, node.gridColumnTracks.length);
+      final gapPx = (node.gap * options.scale).round();
+      final buf = StringBuffer()
+        ..writeln('GridView.count(')
+        ..writeln('$pad  crossAxisCount: $cols,')
+        ..writeln('$pad  shrinkWrap: true,')
+        ..writeln('$pad  physics: const NeverScrollableScrollPhysics(),');
+      if (gapPx > 0) {
+        buf
+          ..writeln('$pad  mainAxisSpacing: $gapPx,')
+          ..writeln('$pad  crossAxisSpacing: $gapPx,');
+      }
+      buf.writeln('$pad  children: [');
+      for (final child in node.children) {
+        buf.writeln(
+          '$pad    ${_flutterNode(child, indent: indent + 4, options: options)},',
+        );
+      }
+      buf
+        ..writeln('$pad  ],')
+        ..write('$pad)');
+      return buf.toString();
     }
 
     if (node.layoutMode == DevIrLayoutMode.stack) {
@@ -927,8 +1337,10 @@ export function play${name}Motion(target: gsap.TweenTarget) {
     final pad = ' ' * indent;
     if (options.useCodeConnect && node.codeConnect != null) {
       final cc = node.codeConnect!;
+      final anchorLine =
+          '$pad{/* @varian-node:${_safeCommentText(node.id)} */}';
       if (cc.snippetTemplate.trim().isNotEmpty) {
-        return '$pad${cc.snippetTemplate.trim()}';
+        return '$anchorLine\n$pad${cc.snippetTemplate.trim()}';
       }
       final attrs = [
         for (final entry in cc.propBindings.entries)
@@ -937,21 +1349,34 @@ export function play${name}Motion(target: gsap.TweenTarget) {
       final inner = node.text != null && node.text!.isNotEmpty
           ? _escapeHtml(node.text!)
           : '';
-      return inner.isEmpty
+      final compTag = inner.isEmpty
           ? '$pad<${cc.componentName}${attrs.isEmpty ? '' : ' $attrs'} />'
           : '$pad<${cc.componentName}${attrs.isEmpty ? '' : ' $attrs'}>$inner</${cc.componentName}>';
+      return '$anchorLine\n$compTag';
     }
 
     final tag = node.semanticTag;
+    final dataIdAttr = 'data-varian-id="${_escapeAttr(node.id)}"';
+    final extraHtmlAttrs = _formatHtmlAttributes(node, isJsx: true);
+
     if (tag == 'img') {
       final alt = _escapeAttr(node.imageAlt ?? node.name);
       final src = _escapeAttr(node.imageSource ?? '/assets/image.png');
-      return '$pad<img src="$src" alt="$alt" width={${node.width.round()}} height={${node.height.round()}} className="object-cover rounded-[${node.cornerRadius.round()}px]" />';
+      final attrs = [
+        dataIdAttr,
+        ...extraHtmlAttrs,
+        'src="$src"',
+        'alt="$alt"',
+        'width={${node.width.round()}}',
+        'height={${node.height.round()}}',
+        'className="object-cover rounded-[${node.cornerRadius.round()}px]"',
+      ].join(' ');
+      return '$pad<img $attrs />';
     }
 
     final classes = useTailwind
         ? _tailwindClasses(node, options: options, isAbsolute: isAbsolute)
-        : '';
+        : (node.cssClass ?? '');
     final styleEntries = useTailwind
         ? <String>[
             if (isAbsolute) ...[
@@ -965,14 +1390,20 @@ export function play${name}Motion(target: gsap.TweenTarget) {
             isAbsolute: isAbsolute,
           );
 
+    final handlerAttrs = _reactInteractionAttrs(node);
     final attrParts = <String>[
+      dataIdAttr,
+      ...extraHtmlAttrs,
       if (classes.isNotEmpty) 'className="$classes"',
       if (styleEntries.isNotEmpty) 'style={{ ${styleEntries.join(', ')} }}',
       if (tag == 'button') 'type="button"',
+      if (node.linkDestination != null && tag == 'a') ...[
+        'href="${_escapeAttr(node.linkDestination!)}"',
+        if (node.linkOpenInNewTab) 'target="_blank" rel="noopener noreferrer"',
+      ],
+      ...handlerAttrs,
     ];
-    final openTag = attrParts.isEmpty
-        ? '<$tag>'
-        : '<$tag ${attrParts.join(' ')}>';
+    final openTag = '<$tag ${attrParts.join(' ')}>';
 
     if (node.children.isEmpty) {
       final content = options.includeDataBindings && node.dataBindingKey != null
@@ -1003,19 +1434,52 @@ export function play${name}Motion(target: gsap.TweenTarget) {
   }) {
     String walk(DevIrNode node, int indent, bool isAbsolute) {
       final pad = ' ' * indent;
+      if (options.useCodeConnect && node.codeConnect != null) {
+        final cc = node.codeConnect!;
+        final comment =
+            '$pad<!-- @varian-node:${_safeCommentText(node.id)} | import { ${cc.componentName} } from \'${_escapeAttr(cc.packageImport)}\' -->';
+        if (cc.snippetTemplate.trim().isNotEmpty) {
+          return '$comment\n$pad${cc.snippetTemplate.trim()}';
+        }
+        final attrs = [
+          'data-varian-id="${_escapeAttr(node.id)}"',
+          for (final entry in cc.propBindings.entries)
+            '${entry.key}="${_escapeAttr(entry.value)}"',
+        ].join(' ');
+        final inner = node.text != null && node.text!.isNotEmpty
+            ? _escapeHtml(node.text!)
+            : '';
+        final el = inner.isEmpty
+            ? '$pad<${cc.componentName} $attrs />'
+            : '$pad<${cc.componentName} $attrs>$inner</${cc.componentName}>';
+        return '$comment\n$el';
+      }
+
       final tag = node.semanticTag;
       final cls = _tailwindClasses(
         node,
         options: options,
         isAbsolute: isAbsolute,
       );
+      final attrs = <String>[
+        'data-varian-id="${_escapeAttr(node.id)}"',
+        ..._formatHtmlAttributes(node, isJsx: false),
+        if (cls.isNotEmpty) 'class="$cls"',
+        if (node.linkDestination != null && tag == 'a') ...[
+          'href="${_escapeAttr(node.linkDestination!)}"',
+          if (node.linkOpenInNewTab)
+            'target="_blank" rel="noopener noreferrer"',
+        ],
+        if (node.interactions.isNotEmpty)
+          'data-varian-action="${_escapeAttr(_interactionActionSlug(node.interactions.first))}"',
+      ].join(' ');
       if (tag == 'img') {
-        return '$pad<img src="${_escapeAttr(node.imageSource ?? '/assets/image.png')}" alt="${_escapeAttr(node.imageAlt ?? node.name)}" class="$cls" />';
+        return '$pad<img src="${_escapeAttr(node.imageSource ?? '/assets/image.png')}" alt="${_escapeAttr(node.imageAlt ?? node.name)}" $attrs />';
       }
       if (node.children.isEmpty) {
-        return '$pad<$tag class="$cls">${_escapeHtml(node.text ?? node.name)}</$tag>';
+        return '$pad<$tag $attrs>${_escapeHtml(node.text ?? node.name)}</$tag>';
       }
-      final buf = StringBuffer()..writeln('$pad<$tag class="$cls">');
+      final buf = StringBuffer()..writeln('$pad<$tag $attrs>');
       for (final c in node.children) {
         buf.writeln(
           walk(c, indent + 2, node.layoutMode == DevIrLayoutMode.stack),
@@ -1031,12 +1495,40 @@ export function play${name}Motion(target: gsap.TweenTarget) {
   static String _emitHtmlCss(
     DevIrNode root, {
     required DevCodegenOptions options,
+    bool vueBindings = false,
+    bool svelteBindings = false,
   }) {
     final css = StringBuffer();
+    final mediaCss = StringBuffer();
     var idx = 0;
 
     String walk(DevIrNode node, int indent, bool isAbsolute) {
       final pad = ' ' * indent;
+      if (options.useCodeConnect && node.codeConnect != null) {
+        final cc = node.codeConnect!;
+        final comment =
+            '$pad<!-- @varian-node:${_safeCommentText(node.id)} | ${cc.packageImport} -->';
+        if (cc.snippetTemplate.trim().isNotEmpty) {
+          return '$comment\n$pad${cc.snippetTemplate.trim()}';
+        }
+        final propAttrs = [
+          'data-varian-id="${_escapeAttr(node.id)}"',
+          for (final entry in cc.propBindings.entries)
+            vueBindings
+                ? ':${entry.key}="${_escapeAttr(entry.value)}"'
+                : svelteBindings
+                ? '${entry.key}={${entry.value}}'
+                : '${entry.key}="${_escapeAttr(entry.value)}"',
+        ].join(' ');
+        final inner = node.text != null && node.text!.isNotEmpty
+            ? _escapeHtml(node.text!)
+            : '';
+        final tagMarkup = inner.isEmpty
+            ? '$pad<${cc.componentName} $propAttrs />'
+            : '$pad<${cc.componentName} $propAttrs>$inner</${cc.componentName}>';
+        return '$comment\n$tagMarkup';
+      }
+
       final isRoot = idx == 0;
       final slug = DevLayoutIrBuilder.snakeIdentifier(
         node.name,
@@ -1062,6 +1554,9 @@ export function play${name}Motion(target: gsap.TweenTarget) {
       css.writeln(
         '  min-height: ${options.unit.format(node.height, remBase: options.remBase, scale: options.scale)};',
       );
+      if (node.opacity < 0.999) {
+        css.writeln('  opacity: ${node.opacity.toStringAsFixed(2)};');
+      }
       if (node.backgroundColor != null) {
         css.writeln(
           '  background: ${_cssColorExpr(node.backgroundColor!, node.backgroundTokenName, options)};',
@@ -1085,9 +1580,46 @@ export function play${name}Motion(target: gsap.TweenTarget) {
           '${options.unit.format(node.padding.left, remBase: options.remBase, scale: options.scale)};',
         );
       }
-      if (node.layoutMode == DevIrLayoutMode.row ||
+      if (!node.margin.isZero) {
+        css.writeln(
+          '  margin: ${options.unit.format(node.margin.top, remBase: options.remBase, scale: options.scale)} '
+          '${options.unit.format(node.margin.right, remBase: options.remBase, scale: options.scale)} '
+          '${options.unit.format(node.margin.bottom, remBase: options.remBase, scale: options.scale)} '
+          '${options.unit.format(node.margin.left, remBase: options.remBase, scale: options.scale)};',
+        );
+      }
+      if (node.boxShadowCss != null) {
+        css.writeln('  box-shadow: ${node.boxShadowCss};');
+      } else if (node.shadow != null) {
+        final s = node.shadow!;
+        css.writeln(
+          '  box-shadow: ${s.offsetX.round()}px ${s.offsetY.round()}px ${s.blurRadius.round()}px ${DevLayoutIrBuilder.hexColor(s.color)};',
+        );
+      }
+      if (node.filterCss != null) {
+        css.writeln('  filter: ${node.filterCss};');
+      }
+      if (node.backdropFilterCss != null) {
+        css.writeln('  backdrop-filter: ${node.backdropFilterCss};');
+      }
+      if (node.layoutMode == DevIrLayoutMode.grid) {
+        css.writeln('  display: ${node.cssDisplay ?? 'grid'};');
+        if (node.gridColumnTracks.isNotEmpty) {
+          css.writeln(
+            '  grid-template-columns: ${node.gridColumnTracks.join(' ')};',
+          );
+        }
+        if (node.gridRowTracks.isNotEmpty) {
+          css.writeln('  grid-template-rows: ${node.gridRowTracks.join(' ')};');
+        }
+        if (node.gap > 0) {
+          css.writeln(
+            '  gap: ${options.unit.format(node.gap, remBase: options.remBase, scale: options.scale)};',
+          );
+        }
+      } else if (node.layoutMode == DevIrLayoutMode.row ||
           node.layoutMode == DevIrLayoutMode.column) {
-        css.writeln('  display: flex;');
+        css.writeln('  display: ${node.cssDisplay ?? 'flex'};');
         css.writeln(
           '  flex-direction: ${node.layoutMode == DevIrLayoutMode.row ? 'row' : 'column'};',
         );
@@ -1096,12 +1628,17 @@ export function play${name}Motion(target: gsap.TweenTarget) {
             '  gap: ${options.unit.format(node.gap, remBase: options.remBase, scale: options.scale)};',
           );
         }
+      } else if (node.cssDisplay != null) {
+        css.writeln('  display: ${node.cssDisplay};');
       }
       if (node.typography != null) {
         final t = node.typography!;
         css.writeln(
           '  color: ${_cssColorExpr(t.color, node.textTokenName, options)};',
         );
+        if (t.fontFamily.trim().isNotEmpty) {
+          css.writeln('  font-family: ${t.fontFamily};');
+        }
         css.writeln(
           '  font-size: ${options.unit.formatFont(t.fontSize, remBase: options.remBase, scale: options.scale)};',
         );
@@ -1109,11 +1646,45 @@ export function play${name}Motion(target: gsap.TweenTarget) {
       }
       css.writeln('}\n');
 
-      final tag = isRoot ? 'div' : node.semanticTag;
-      if (node.children.isEmpty) {
-        return '$pad<$tag class="$cls">${_escapeHtml(node.text ?? node.name)}</$tag>';
+      for (final ov in node.responsiveOverrides.values) {
+        if (ov.cssDeclarations.isEmpty) continue;
+        mediaCss.writeln('${ov.mediaQuery} {');
+        mediaCss.writeln('  .$cls {');
+        for (final entry in ov.cssDeclarations.entries) {
+          mediaCss.writeln('    ${entry.key}: ${entry.value};');
+        }
+        mediaCss.writeln('  }');
+        mediaCss.writeln('}\n');
       }
-      final buf = StringBuffer()..writeln('$pad<$tag class="$cls">');
+
+      final tag = isRoot && node.semanticTag == 'section'
+          ? 'div'
+          : node.semanticTag;
+      final classAttr = node.cssClass != null && node.cssClass!.isNotEmpty
+          ? '$cls ${node.cssClass}'
+          : cls;
+      final interactionAttr = node.interactions.isEmpty
+          ? null
+          : (vueBindings
+                ? '@click="on${DevLayoutIrBuilder.pascalIdentifier(node.name)}Action"'
+                : svelteBindings
+                ? 'onclick={on${DevLayoutIrBuilder.pascalIdentifier(node.name)}Action}'
+                : 'data-varian-action="${_escapeAttr(_interactionActionSlug(node.interactions.first))}"');
+      final attrs = <String>[
+        'data-varian-id="${_escapeAttr(node.id)}"',
+        ..._formatHtmlAttributes(node, isJsx: false),
+        'class="$classAttr"',
+        if (node.linkDestination != null && tag == 'a') ...[
+          'href="${_escapeAttr(node.linkDestination!)}"',
+          if (node.linkOpenInNewTab)
+            'target="_blank" rel="noopener noreferrer"',
+        ],
+        ?interactionAttr,
+      ].join(' ');
+      if (node.children.isEmpty) {
+        return '$pad<$tag $attrs>${_escapeHtml(node.text ?? node.name)}</$tag>';
+      }
+      final buf = StringBuffer()..writeln('$pad<$tag $attrs>');
       for (final c in node.children) {
         buf.writeln(
           walk(c, indent + 2, node.layoutMode == DevIrLayoutMode.stack),
@@ -1124,11 +1695,12 @@ export function play${name}Motion(target: gsap.TweenTarget) {
     }
 
     final html = walk(root, 0, false);
+    final allCss = '${css.toString()}${mediaCss.toString()}'.trimRight();
     return '''<!-- ${root.name} -->
 $html
 
 <style>
-${css.toString().trimRight()}
+$allCss
 </style>''';
   }
 
@@ -1138,7 +1710,14 @@ ${css.toString().trimRight()}
     required DevCodegenOptions options,
     Map<String, dynamic>? mockData,
   }) {
-    final htmlAndCss = _emitHtmlCss(root, options: options);
+    final imports = <String>[];
+    _collectCodeConnectImports(
+      root,
+      imports,
+      isDart: false,
+      enabled: options.useCodeConnect,
+    );
+    final htmlAndCss = _emitHtmlCss(root, options: options, vueBindings: true);
     final splitIdx = htmlAndCss.indexOf('<style>');
     final template = splitIdx >= 0
         ? htmlAndCss.substring(0, splitIdx).trim()
@@ -1148,22 +1727,26 @@ ${css.toString().trimRight()}
               .substring(splitIdx)
               .replaceFirst('<style>', '<style scoped>')
         : '<style scoped></style>';
-    final propsBuf = StringBuffer();
+    final scriptBuf = StringBuffer();
+    for (final imp in imports) {
+      scriptBuf.writeln(imp);
+    }
     if (options.includeDataBindings &&
         mockData != null &&
         mockData.isNotEmpty) {
-      propsBuf.writeln('defineProps<{');
+      scriptBuf.writeln('defineProps<{');
       for (final entry in mockData.entries) {
-        propsBuf.writeln(
+        scriptBuf.writeln(
           '  ${DevLayoutIrBuilder.camelIdentifier(entry.key)}: ${_tsTypeOf(entry.value)};',
         );
       }
-      propsBuf.writeln('}>();');
+      scriptBuf.writeln('}>();');
     } else {
-      propsBuf.writeln("const componentLabel = '${_escapeDart(root.name)}';");
+      scriptBuf.writeln("const componentLabel = '${_escapeDart(root.name)}';");
     }
+    _emitJsInteractionHandlers(root, scriptBuf);
     return '''<script setup lang="ts">
-${propsBuf.toString().trimRight()}
+${scriptBuf.toString().trimRight()}
 </script>
 
 <template>
@@ -1179,12 +1762,29 @@ $styleBlock''';
     required DevCodegenOptions options,
     Map<String, dynamic>? mockData,
   }) {
-    final htmlAndCss = _emitHtmlCss(root, options: options);
+    final imports = <String>[];
+    _collectCodeConnectImports(
+      root,
+      imports,
+      isDart: false,
+      enabled: options.useCodeConnect,
+    );
+    final htmlAndCss = _emitHtmlCss(
+      root,
+      options: options,
+      svelteBindings: true,
+    );
+    final scriptBuf = StringBuffer();
+    for (final imp in imports) {
+      scriptBuf.writeln('  $imp');
+    }
     final props = mockData != null && mockData.isNotEmpty
         ? '  let { ${mockData.keys.map(DevLayoutIrBuilder.camelIdentifier).join(', ')} } = \$props();'
         : "  let title = \$state('${_escapeDart(root.name)}');";
+    scriptBuf.writeln(props);
+    _emitJsInteractionHandlers(root, scriptBuf, indent: '  ');
     return '''<script lang="ts">
-$props
+${scriptBuf.toString().trimRight()}
 </script>
 
 $htmlAndCss''';
@@ -1196,6 +1796,12 @@ $htmlAndCss''';
     required DevCodegenOptions options,
     Map<String, dynamic>? mockData,
   }) {
+    final imports = <String>['import SwiftUI'];
+    _collectSwiftCodeConnectImports(
+      root,
+      imports,
+      enabled: options.useCodeConnect,
+    );
     final propsBuf = StringBuffer();
     if (options.includeDataBindings &&
         mockData != null &&
@@ -1209,7 +1815,22 @@ $htmlAndCss''';
 
     String emitNode(DevIrNode node, int indent) {
       final pad = ' ' * indent;
-      final buf = StringBuffer();
+      final anchor = '$pad/* @varian-node:${_safeCommentText(node.id)} */';
+      if (options.useCodeConnect && node.codeConnect != null) {
+        final cc = node.codeConnect!;
+        if (cc.snippetTemplate.trim().isNotEmpty) {
+          return '$anchor\n$pad${cc.snippetTemplate.trim()}';
+        }
+        final args = [
+          for (final entry in cc.propBindings.entries)
+            '${entry.key}: ${entry.value}',
+          if (node.text != null && node.text!.isNotEmpty)
+            'label: "${_escapeSwift(node.text!)}"',
+        ].join(', ');
+        return '$anchor\n$pad${cc.componentName}($args)';
+      }
+
+      final buf = StringBuffer()..writeln(anchor);
       if (node.children.isEmpty) {
         final txt = options.includeDataBindings && node.dataBindingKey != null
             ? DevLayoutIrBuilder.camelIdentifier(node.dataBindingKey!)
@@ -1224,6 +1845,15 @@ $htmlAndCss''';
             '$pad  .foregroundStyle(Color(hex: "${DevLayoutIrBuilder.hexColor(t.color)}"))',
           );
         }
+      } else if (node.layoutMode == DevIrLayoutMode.grid) {
+        final cols = math.max(1, node.gridColumnTracks.length);
+        buf.writeln(
+          '${pad}LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: $cols), spacing: ${node.gap.round()}) {',
+        );
+        for (final c in node.children) {
+          buf.writeln(emitNode(c, indent + 2));
+        }
+        buf.writeln('$pad}');
       } else {
         final container = switch (node.layoutMode) {
           DevIrLayoutMode.row =>
@@ -1260,10 +1890,20 @@ $htmlAndCss''';
           '$pad  .overlay(RoundedRectangle(cornerRadius: ${node.cornerRadius.round()}).stroke(Color(hex: "${DevLayoutIrBuilder.hexColor(node.borderColor!)}"), lineWidth: ${node.borderWidth.toStringAsFixed(1)}))',
         );
       }
+      if (node.interactions.isNotEmpty) {
+        buf.writeln(
+          '$pad  .onTapGesture { /* ${_interactionComment(node.interactions.first)} */ }',
+        );
+      }
+      if (node.responsiveOverrides.isNotEmpty) {
+        final bps = node.responsiveOverrides.keys.join(', ');
+        buf.writeln('$pad  // Responsive overrides: $bps');
+      }
       return buf.toString().trimRight();
     }
 
-    return '''import SwiftUI
+    final importBlock = imports.join('\n');
+    return '''$importBlock
 
 struct $compName: View {
 ${propsBuf.isEmpty ? '' : '$propsBuf\n'}  var body: some View {
@@ -1278,11 +1918,34 @@ ${emitNode(root, 4)}
     required DevCodegenOptions options,
     Map<String, dynamic>? mockData,
   }) {
+    final extraImports = <String>[];
+    _collectComposeCodeConnectImports(
+      root,
+      extraImports,
+      enabled: options.useCodeConnect,
+    );
+
     String emitNode(DevIrNode node, int indent) {
       final pad = ' ' * indent;
+      final anchor = '$pad/* @varian-node:${_safeCommentText(node.id)} */';
+      if (options.useCodeConnect && node.codeConnect != null) {
+        final cc = node.codeConnect!;
+        if (cc.snippetTemplate.trim().isNotEmpty) {
+          return '$anchor\n$pad${cc.snippetTemplate.trim()}';
+        }
+        final args = [
+          for (final entry in cc.propBindings.entries)
+            '${entry.key} = ${entry.value}',
+          if (node.text != null && node.text!.isNotEmpty)
+            'text = "${_escapeSwift(node.text!)}"',
+        ].join(', ');
+        return '$anchor\n$pad${cc.componentName}($args)';
+      }
+
       final modifiers = <String>[
         if (node == root || node.children.isNotEmpty)
           '.size(width = ${(node.width * options.scale).round()}.dp, height = ${(node.height * options.scale).round()}.dp)',
+        if (!node.margin.isZero) '.padding(${node.margin.top.round()}.dp)',
         if (node.cornerRadius > 0)
           '.clip(RoundedCornerShape(${node.cornerRadius.round()}.dp))',
         if (node.backgroundColor != null)
@@ -1290,6 +1953,8 @@ ${emitNode(root, 4)}
         if (node.borderColor != null && node.borderWidth > 0)
           '.border(${node.borderWidth.toStringAsFixed(1)}.dp, Color(${DevLayoutIrBuilder.dartHexColor(node.borderColor!)}), RoundedCornerShape(${node.cornerRadius.round()}.dp))',
         if (!node.padding.isZero) '.padding(${node.padding.top.round()}.dp)',
+        if (node.interactions.isNotEmpty)
+          '.clickable { /* ${_interactionComment(node.interactions.first)} */ }',
       ];
       final modChain = modifiers.isEmpty
           ? 'Modifier'
@@ -1297,7 +1962,7 @@ ${emitNode(root, 4)}
 
       if (node.children.isEmpty) {
         final t = node.typography ?? const DevTypographySpec();
-        return '${pad}Text(\n$pad  text = "${_escapeSwift(node.text ?? node.name)}",\n$pad  color = Color(${DevLayoutIrBuilder.dartHexColor(t.color)}),\n$pad  fontSize = ${(t.fontSize * options.scale).round()}.sp,\n$pad  modifier = $modChain,\n$pad)';
+        return '$anchor\n${pad}Text(\n$pad  text = "${_escapeSwift(node.text ?? node.name)}",\n$pad  color = Color(${DevLayoutIrBuilder.dartHexColor(t.color)}),\n$pad  fontSize = ${(t.fontSize * options.scale).round()}.sp,\n$pad  modifier = $modChain,\n$pad)';
       }
 
       final layout = switch (node.layoutMode) {
@@ -1310,7 +1975,14 @@ ${emitNode(root, 4)}
                 ? 'horizontalArrangement = Arrangement.spacedBy(${node.gap.round()}.dp), '
                 : 'verticalArrangement = Arrangement.spacedBy(${node.gap.round()}.dp), ')
           : '';
+      final gridNote = node.layoutMode == DevIrLayoutMode.grid
+          ? '\n$pad// Grid tracks: ${node.gridColumnTracks.join(' ')}'
+          : '';
+      final respNote = node.responsiveOverrides.isNotEmpty
+          ? '\n$pad// Responsive overrides: ${node.responsiveOverrides.keys.join(', ')}'
+          : '';
       final buf = StringBuffer()
+        ..writeln('$anchor$gridNote$respNote')
         ..writeln('$pad$layout(${arrangement}modifier = $modChain) {');
       for (final c in node.children) {
         buf.writeln(emitNode(c, indent + 2));
@@ -1319,8 +1991,15 @@ ${emitNode(root, 4)}
       return buf.toString();
     }
 
+    final clickableImport = root.hasAnyInteractive
+        ? '\nimport androidx.compose.foundation.clickable'
+        : '';
+    final ccImports = extraImports.isEmpty
+        ? ''
+        : '\n${extraImports.join('\n')}';
+
     return '''import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.border$clickableImport
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -1329,7 +2008,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.sp$ccImports
 
 @Composable
 fun $compName() {
@@ -1343,8 +2022,40 @@ ${emitNode(root, 2)}
     required DevCodegenOptions options,
     Map<String, dynamic>? mockData,
   }) {
+    final imports = <String>[
+      "import React from 'react';",
+      root.hasAnyInteractive
+          ? "import { Pressable, Text, View } from 'react-native';"
+          : "import { Text, View } from 'react-native';",
+    ];
+    _collectCodeConnectImports(
+      root,
+      imports,
+      isDart: false,
+      enabled: options.useCodeConnect,
+    );
+
     String emitNode(DevIrNode node, int indent) {
       final pad = ' ' * indent;
+      final anchor = '$pad{/* @varian-node:${_safeCommentText(node.id)} */}';
+      if (options.useCodeConnect && node.codeConnect != null) {
+        final cc = node.codeConnect!;
+        if (cc.snippetTemplate.trim().isNotEmpty) {
+          return '$anchor\n$pad${cc.snippetTemplate.trim()}';
+        }
+        final attrs = [
+          for (final entry in cc.propBindings.entries)
+            '${entry.key}={${entry.value}}',
+        ].join(' ');
+        final inner = node.text != null && node.text!.isNotEmpty
+            ? _escapeHtml(node.text!)
+            : '';
+        final tag = inner.isEmpty
+            ? '$pad<${cc.componentName}${attrs.isEmpty ? '' : ' $attrs'} />'
+            : '$pad<${cc.componentName}${attrs.isEmpty ? '' : ' $attrs'}>$inner</${cc.componentName}>';
+        return '$anchor\n$tag';
+      }
+
       final styles = <String>[
         if (node == root || node.children.isNotEmpty) ...[
           'width: ${(node.width * options.scale).round()}',
@@ -1358,24 +2069,43 @@ ${emitNode(root, 2)}
         ],
         if (node.cornerRadius > 0) 'borderRadius: ${node.cornerRadius.round()}',
         if (!node.padding.isZero) 'padding: ${node.padding.top.round()}',
+        if (!node.margin.isZero) 'margin: ${node.margin.top.round()}',
         if (node.layoutMode == DevIrLayoutMode.row) "flexDirection: 'row'",
+        if (node.layoutMode == DevIrLayoutMode.grid) ...[
+          "flexDirection: 'row'",
+          "flexWrap: 'wrap'",
+        ],
         if (node.gap > 0) 'gap: ${node.gap.round()}',
       ];
-      if (node.children.isEmpty) {
+      final interactive = node.interactions.isNotEmpty;
+      final wrapperTag = interactive ? 'Pressable' : 'View';
+      final pressAttr = interactive
+          ? ' onPress={() => { /* ${_interactionComment(node.interactions.first)} */ }}'
+          : '';
+      if (node.children.isEmpty && !interactive) {
         final t = node.typography ?? const DevTypographySpec();
-        return "$pad<Text style={{ color: '${DevLayoutIrBuilder.hexColor(t.color)}', fontSize: ${(t.fontSize * options.scale).round()}, fontWeight: '${t.fontWeight.value}' }}>${_escapeHtml(node.text ?? node.name)}</Text>";
+        return "$anchor\n$pad<Text style={{ color: '${DevLayoutIrBuilder.hexColor(t.color)}', fontSize: ${(t.fontSize * options.scale).round()}, fontWeight: '${t.fontWeight.value}' }}>${_escapeHtml(node.text ?? node.name)}</Text>";
       }
       final buf = StringBuffer()
-        ..writeln('$pad<View style={{ ${styles.join(', ')} }}>');
-      for (final c in node.children) {
-        buf.writeln(emitNode(c, indent + 2));
+        ..writeln(anchor)
+        ..writeln(
+          '$pad<$wrapperTag$pressAttr style={{ ${styles.join(', ')} }}>',
+        );
+      if (node.children.isEmpty) {
+        final t = node.typography ?? const DevTypographySpec();
+        buf.writeln(
+          "$pad  <Text style={{ color: '${DevLayoutIrBuilder.hexColor(t.color)}', fontSize: ${(t.fontSize * options.scale).round()}, fontWeight: '${t.fontWeight.value}' }}>${_escapeHtml(node.text ?? node.name)}</Text>",
+        );
+      } else {
+        for (final c in node.children) {
+          buf.writeln(emitNode(c, indent + 2));
+        }
       }
-      buf.write('$pad</View>');
+      buf.write('$pad</$wrapperTag>');
       return buf.toString();
     }
 
-    return '''import React from 'react';
-import { Text, View } from 'react-native';
+    return '''${imports.join('\n')}
 
 export function $compName() {
   return (
@@ -1404,11 +2134,20 @@ ${emitNode(root, 4)}
     }
     if (node.borderColor != null && node.borderWidth > 0) {
       entries.add(
-        "border: '${node.borderWidth.toStringAsFixed(1)}px solid ${_cssColorExpr(node.borderColor!, node.borderTokenName, options)}'",
+        "border: '${node.borderWidth.toStringAsFixed(1)}px ${node.isDashedBorder ? 'dashed' : 'solid'} ${_cssColorExpr(node.borderColor!, node.borderTokenName, options)}'",
       );
     }
     if (node.cornerRadius > 0) {
       entries.add('borderRadius: ${node.cornerRadius.round()}');
+    }
+    if (node.boxShadowCss != null) {
+      entries.add("boxShadow: '${_escapeDart(node.boxShadowCss!)}'");
+    }
+    if (node.filterCss != null) {
+      entries.add("filter: '${_escapeDart(node.filterCss!)}'");
+    }
+    if (node.backdropFilterCss != null) {
+      entries.add("backdropFilter: '${_escapeDart(node.backdropFilterCss!)}'");
     }
     if (node.typography != null) {
       entries.add(
@@ -1418,16 +2157,32 @@ ${emitNode(root, 4)}
         'fontSize: ${(node.typography!.fontSize * options.scale).round()}',
       );
     }
-    if (node.layoutMode == DevIrLayoutMode.row ||
+    if (node.layoutMode == DevIrLayoutMode.grid) {
+      entries.add("display: '${node.cssDisplay ?? 'grid'}'");
+      if (node.gridColumnTracks.isNotEmpty) {
+        entries.add(
+          "gridTemplateColumns: '${node.gridColumnTracks.join(' ')}'",
+        );
+      }
+      if (node.gridRowTracks.isNotEmpty) {
+        entries.add("gridTemplateRows: '${node.gridRowTracks.join(' ')}'");
+      }
+      if (node.gap > 0) entries.add('gap: ${node.gap.round()}');
+    } else if (node.layoutMode == DevIrLayoutMode.row ||
         node.layoutMode == DevIrLayoutMode.column) {
-      entries.add("display: 'flex'");
+      entries.add("display: '${node.cssDisplay ?? 'flex'}'");
       entries.add(
         "flexDirection: '${node.layoutMode == DevIrLayoutMode.row ? 'row' : 'column'}'",
       );
       if (node.gap > 0) entries.add('gap: ${node.gap.round()}');
+    } else if (node.cssDisplay != null) {
+      entries.add("display: '${node.cssDisplay}'");
     }
     if (!node.padding.isZero) {
       entries.add('padding: ${node.padding.top.round()}');
+    }
+    if (!node.margin.isZero) {
+      entries.add('margin: ${node.margin.top.round()}');
     }
     return entries;
   }
@@ -1444,11 +2199,18 @@ ${emitNode(root, 4)}
         'relative',
       'w-[${(node.width * options.scale).round()}px]',
       'min-h-[${(node.height * options.scale).round()}px]',
+      if (node.layoutMode == DevIrLayoutMode.grid) ...[
+        'grid',
+        if (node.gridColumnTracks.isNotEmpty)
+          'grid-cols-[${node.gridColumnTracks.join('_')}]',
+      ],
       if (node.layoutMode == DevIrLayoutMode.row) 'flex flex-row',
       if (node.layoutMode == DevIrLayoutMode.column) 'flex flex-col',
       if (node.gap > 0) 'gap-[${(node.gap * options.scale).round()}px]',
       if (!node.padding.isZero)
         'p-[${(node.padding.top * options.scale).round()}px]',
+      if (!node.margin.isZero)
+        'm-[${(node.margin.top * options.scale).round()}px]',
       if (node.cornerRadius > 0)
         'rounded-[${(node.cornerRadius * options.scale).round()}px]',
       if (node.backgroundColor != null)
@@ -1457,6 +2219,8 @@ ${emitNode(root, 4)}
             : 'bg-[${DevLayoutIrBuilder.hexColor(node.backgroundColor!)}]',
       if (node.borderColor != null && node.borderWidth > 0)
         'border border-[${DevLayoutIrBuilder.hexColor(node.borderColor!)}]',
+      if (node.filterCss != null)
+        '[filter:${node.filterCss!.replaceAll(' ', '_')}]',
       if (node.typography != null) ...[
         'text-[${DevLayoutIrBuilder.hexColor(node.typography!.color)}]',
         'text-[${(node.typography!.fontSize * options.scale).round()}px]',
@@ -1467,8 +2231,177 @@ ${emitNode(root, 4)}
         else if (node.typography!.fontWeight.value >= 500)
           'font-medium',
       ],
+      ..._tailwindResponsiveClasses(node.responsiveOverrides),
+      if (node.cssClass != null && node.cssClass!.isNotEmpty) node.cssClass!,
     ];
     return cls.join(' ');
+  }
+
+  static List<String> _tailwindResponsiveClasses(
+    Map<String, DevResponsiveOverride> overrides,
+  ) {
+    final out = <String>[];
+    for (final entry in overrides.entries) {
+      final prefix = switch (entry.key) {
+        'tablet' || 'medium' => 'max-lg',
+        'mobile' || 'small' => 'max-md',
+        'tiny' => 'max-sm',
+        'large' => 'xl',
+        'xl' => '2xl',
+        _ => entry.key,
+      };
+      final ov = entry.value;
+      if (ov.layoutMode == DevIrLayoutMode.column) {
+        out.add('$prefix:flex-col');
+      } else if (ov.layoutMode == DevIrLayoutMode.row) {
+        out.add('$prefix:flex-row');
+      } else if (ov.layoutMode == DevIrLayoutMode.grid) {
+        out.add('$prefix:grid');
+        if (ov.gridColumnTracks.isNotEmpty) {
+          out.add('$prefix:grid-cols-[${ov.gridColumnTracks.join('_')}]');
+        }
+      }
+      if (ov.gap != null && ov.gap! > 0) {
+        out.add('$prefix:gap-[${ov.gap!.round()}px]');
+      }
+      if (ov.padding != null && !ov.padding!.isZero) {
+        out.add('$prefix:p-[${ov.padding!.top.round()}px]');
+      }
+      if (ov.backgroundColor != null) {
+        out.add(
+          '$prefix:bg-[${DevLayoutIrBuilder.hexColor(ov.backgroundColor!)}]',
+        );
+      }
+    }
+    return out;
+  }
+
+  static List<String> _formatHtmlAttributes(
+    DevIrNode node, {
+    required bool isJsx,
+  }) {
+    final out = <String>[];
+    if (node.htmlId != null && node.htmlId!.isNotEmpty) {
+      out.add('id="${_escapeAttr(node.htmlId!)}"');
+    }
+    for (final entry in node.htmlAttributes.entries) {
+      final key = entry.key.trim();
+      if (key.isEmpty || key.toLowerCase() == 'id') continue;
+      if (key.toLowerCase() == 'class' && isJsx) continue;
+      out.add('$key="${_escapeAttr(entry.value)}"');
+    }
+    return out;
+  }
+
+  static List<String> _reactInteractionAttrs(DevIrNode node) {
+    if (node.interactions.isEmpty) return const [];
+    final out = <String>[];
+    for (final interaction in node.interactions) {
+      final comment = _interactionComment(interaction);
+      if (interaction.trigger == PrototypeTrigger.hover) {
+        if (!out.any((a) => a.startsWith('onMouseEnter='))) {
+          out.add('onMouseEnter={() => { /* $comment */ }}');
+        }
+      } else {
+        if (!out.any((a) => a.startsWith('onClick='))) {
+          out.add('onClick={() => { /* $comment */ }}');
+        }
+      }
+    }
+    return out;
+  }
+
+  static void _emitJsInteractionHandlers(
+    DevIrNode node,
+    StringBuffer buf, {
+    String indent = '',
+    Set<String>? emitted,
+  }) {
+    final seen = emitted ?? <String>{};
+    if (node.interactions.isNotEmpty) {
+      final fnName =
+          'on${DevLayoutIrBuilder.pascalIdentifier(node.name)}Action';
+      if (seen.add(fnName)) {
+        buf.writeln(
+          '${indent}function $fnName() { /* ${_interactionComment(node.interactions.first)} */ }',
+        );
+      }
+    }
+    for (final c in node.children) {
+      _emitJsInteractionHandlers(c, buf, indent: indent, emitted: seen);
+    }
+  }
+
+  static String _interactionComment(PrototypeInteraction interaction) {
+    final target =
+        interaction.targetFrameId ??
+        interaction.targetNodeId ??
+        interaction.stateId ??
+        interaction.motionStateId ??
+        interaction.url ??
+        'default';
+    return _safeCommentText(
+      '${interaction.trigger.name}:${interaction.action.name} -> $target',
+    );
+  }
+
+  static String _interactionActionSlug(PrototypeInteraction interaction) {
+    final target =
+        interaction.targetFrameId ??
+        interaction.targetNodeId ??
+        interaction.stateId ??
+        interaction.motionStateId ??
+        interaction.url ??
+        'default';
+    return '${interaction.trigger.name}:${interaction.action.name}:$target';
+  }
+
+  static String _safeCommentText(String raw) => raw
+      .replaceAll('*/', '* /')
+      .replaceAll('-->', '-- >')
+      .replaceAll('\n', ' ');
+
+  static void _collectSwiftCodeConnectImports(
+    DevIrNode node,
+    List<String> out, {
+    required bool enabled,
+  }) {
+    if (!enabled) return;
+    if (node.codeConnect != null &&
+        node.codeConnect!.packageImport.isNotEmpty) {
+      final mod = node.codeConnect!.packageImport.replaceAll(
+        RegExp(r'[^A-Za-z0-9_]'),
+        '',
+      );
+      if (mod.isNotEmpty) {
+        final line = 'import $mod // ${node.codeConnect!.packageImport}';
+        if (!out.contains(line)) out.add(line);
+      }
+    }
+    for (final c in node.children) {
+      _collectSwiftCodeConnectImports(c, out, enabled: enabled);
+    }
+  }
+
+  static void _collectComposeCodeConnectImports(
+    DevIrNode node,
+    List<String> out, {
+    required bool enabled,
+  }) {
+    if (!enabled) return;
+    if (node.codeConnect != null &&
+        node.codeConnect!.packageImport.isNotEmpty) {
+      final pkg = node.codeConnect!.packageImport
+          .replaceAll('/', '.')
+          .replaceAll(RegExp(r'[^A-Za-z0-9_.]'), '');
+      final line = pkg.isNotEmpty
+          ? 'import $pkg.${node.codeConnect!.componentName}'
+          : '// Code Connect: ${node.codeConnect!.componentName} (${node.codeConnect!.packageImport})';
+      if (!out.contains(line)) out.add(line);
+    }
+    for (final c in node.children) {
+      _collectComposeCodeConnectImports(c, out, enabled: enabled);
+    }
   }
 
   static String _cssColorExpr(
@@ -1576,7 +2509,16 @@ ${emitNode(root, 4)}
     MotionEasing.spring => 'cubic-bezier(0.175, 0.885, 0.32, 1.1)',
     MotionEasing.bounce => 'cubic-bezier(0.34, 1.56, 0.64, 1)',
     MotionEasing.step => 'steps(1, end)',
+    MotionEasing.cubicBezier => 'cubic-bezier(0.42, 0, 0.58, 1)',
   };
+
+  static String _cssEasingForKeyframe(MotionKeyframe kf) {
+    if (kf.easing == MotionEasing.cubicBezier && kf.cubicBezier != null) {
+      final b = kf.cubicBezier!;
+      return 'cubic-bezier(${b.x1.toStringAsFixed(3)}, ${b.y1.toStringAsFixed(3)}, ${b.x2.toStringAsFixed(3)}, ${b.y2.toStringAsFixed(3)})';
+    }
+    return _cssEasing(kf.easing);
+  }
 
   static String _framerEase(MotionEasing e) => switch (e) {
     MotionEasing.linear => 'linear',
@@ -1586,14 +2528,40 @@ ${emitNode(root, 4)}
     _ => 'easeInOut',
   };
 
+  static String _framerSegmentEase(MotionKeyframe kf) {
+    if (kf.easing == MotionEasing.cubicBezier && kf.cubicBezier != null) {
+      final b = kf.cubicBezier!;
+      return '[${b.x1.toStringAsFixed(3)}, ${b.y1.toStringAsFixed(3)}, ${b.x2.toStringAsFixed(3)}, ${b.y2.toStringAsFixed(3)}]';
+    }
+    return switch (kf.easing) {
+      MotionEasing.linear => "'linear'",
+      MotionEasing.easeIn => "'easeIn'",
+      MotionEasing.easeOut => "'easeOut'",
+      MotionEasing.easeInOut => "'easeInOut'",
+      MotionEasing.spring => '[0.175, 0.885, 0.32, 1.1]',
+      MotionEasing.bounce => '[0.34, 1.56, 0.64, 1.0]',
+      MotionEasing.step => '[0, 0, 0, 1]',
+      MotionEasing.cubicBezier => '[0.42, 0, 0.58, 1]',
+    };
+  }
+
   static String _gsapEase(MotionEasing e) => switch (e) {
     MotionEasing.linear => 'none',
     MotionEasing.easeIn => 'power2.in',
     MotionEasing.easeOut => 'power3.out',
     MotionEasing.spring => 'back.out(1.4)',
     MotionEasing.bounce => 'bounce.out',
+    MotionEasing.step => 'steps(1)',
     _ => 'power2.inOut',
   };
+
+  static String _gsapEaseForKeyframe(MotionKeyframe kf) {
+    if (kf.easing == MotionEasing.cubicBezier && kf.cubicBezier != null) {
+      final b = kf.cubicBezier!;
+      return 'cubic-bezier(${b.x1.toStringAsFixed(3)}, ${b.y1.toStringAsFixed(3)}, ${b.x2.toStringAsFixed(3)}, ${b.y2.toStringAsFixed(3)})';
+    }
+    return _gsapEase(kf.easing);
+  }
 
   static String _flutterCurve(MotionEasing e) => switch (e) {
     MotionEasing.linear => 'Curves.linear',
@@ -1601,8 +2569,39 @@ ${emitNode(root, 4)}
     MotionEasing.easeOut => 'Curves.easeOutCubic',
     MotionEasing.spring => 'Curves.easeOutBack',
     MotionEasing.bounce => 'Curves.bounceOut',
+    MotionEasing.step => 'const Threshold(1.0)',
+    MotionEasing.cubicBezier => 'const Cubic(0.42, 0.0, 0.58, 1.0)',
     _ => 'Curves.easeInOut',
   };
+
+  static String _flutterCurveForKeyframe(MotionKeyframe kf) {
+    if (kf.easing == MotionEasing.cubicBezier && kf.cubicBezier != null) {
+      final b = kf.cubicBezier!;
+      return 'const Cubic(${b.x1.toStringAsFixed(3)}, ${b.y1.toStringAsFixed(3)}, ${b.x2.toStringAsFixed(3)}, ${b.y2.toStringAsFixed(3)})';
+    }
+    return _flutterCurve(kf.easing);
+  }
+
+  static String _swiftKeyframeExpr(
+    MotionKeyframe kf,
+    double value,
+    double durationSec,
+  ) {
+    final v = value.toStringAsFixed(3);
+    final d = durationSec.toStringAsFixed(3);
+    return switch (kf.easing) {
+      MotionEasing.linear => 'LinearKeyframe($v, duration: $d)',
+      MotionEasing.spring => () {
+        final s = kf.springParams;
+        if (s != null) {
+          return 'SpringKeyframe($v, duration: $d, spring: Spring(mass: ${s.mass.toStringAsFixed(2)}, stiffness: ${s.stiffness.toStringAsFixed(1)}, damping: ${s.damping.toStringAsFixed(2)}))';
+        }
+        return 'SpringKeyframe($v, duration: $d, spring: .bouncy)';
+      }(),
+      MotionEasing.step => 'MoveKeyframe($v)',
+      _ => 'CubicKeyframe($v, duration: $d)',
+    };
+  }
 
   static String _swiftAnimation(
     MotionEasing e,

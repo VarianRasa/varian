@@ -12,6 +12,7 @@ import '../../../domain/models/component_payload.dart';
 import '../../../domain/models/design_tokens.dart';
 import '../../../domain/models/node.dart';
 import '../../../domain/models/node_payload.dart';
+import '../../ai/state/varian_mcp_server_provider.dart';
 import '../../canvas/state/design_token_provider.dart';
 import '../../canvas/state/workspace_studio_provider.dart';
 import '../../export/data/export_file_saver.dart';
@@ -1466,6 +1467,8 @@ class DevAuditAndMcpTabView extends ConsumerWidget {
     final boxModelOverlay = ref.watch(devBoxModelOverlayProvider);
     final statusOverlay = ref.watch(devStatusBadgesOverlayProvider);
     final mcpPreset = ref.watch(devMcpClientPresetProvider);
+    final mcpState = ref.watch(varianMcpServerProvider);
+    final mcpNotifier = ref.read(varianMcpServerProvider.notifier);
 
     final report = DevQaA11yAuditor.audit(
       nodes: nodes,
@@ -1473,8 +1476,11 @@ class DevAuditAndMcpTabView extends ConsumerWidget {
       canvasBackground: tokens.canvas,
       rtl: rtl,
     );
-    final mcpConfig = DevAssetsAndSchemas.buildMcpClientConfig(mcpPreset);
-    final mcpTools = DevAssetsAndSchemas.availableMcpTools();
+    final mcpPreviewConfig = mcpNotifier.buildClientConfig(
+      mcpPreset,
+      maskToken: true,
+    );
+    final mcpTools = mcpState.registeredTools;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1648,69 +1654,229 @@ class DevAuditAndMcpTabView extends ConsumerWidget {
         ),
         const SizedBox(height: AppSpacing.sm),
         DevSectionLabel(
-          'Local MCP Config (varian_canvas)',
-          trailing: UiIconButton(
-            key: const ValueKey('dev-copy-mcp-config'),
-            icon: LucideIcons.copy,
-            tooltip: 'Copy ${mcpPreset.label} MCP config',
-            size: UiButtonSize.sm,
-            onPressed: () {
-              Clipboard.setData(ClipboardData(text: mcpConfig));
-              showUiToast(context, '${mcpPreset.label} MCP config copied');
+          'Local MCP Bridge (varian_canvas)',
+          trailing: UiBadge(
+            switch (mcpState.status) {
+              McpServerSessionStatus.running => 'Running',
+              McpServerSessionStatus.stopped => 'Stopped',
+              McpServerSessionStatus.unsupportedOnWeb => 'Desktop only',
+            },
+            key: const ValueKey('dev-mcp-status-badge'),
+            variant: switch (mcpState.status) {
+              McpServerSessionStatus.running => UiBadgeVariant.success,
+              McpServerSessionStatus.stopped => UiBadgeVariant.outline,
+              McpServerSessionStatus.unsupportedOnWeb => UiBadgeVariant.warning,
             },
           ),
         ),
         const SizedBox(height: AppSpacing.xs),
-        Wrap(
-          spacing: AppSpacing.xs,
-          runSpacing: AppSpacing.xs,
-          children: [
-            for (final preset in DevMcpClientPreset.values)
-              DevChoiceChip(
-                key: ValueKey('dev-mcp-preset-${preset.name}'),
-                label: preset.label,
-                selected: mcpPreset == preset,
-                accentColor: tokens.success,
-                onTap: () =>
-                    ref.read(devMcpClientPresetProvider.notifier).state =
-                        preset,
-              ),
+        if (mcpState.isUnsupportedOnWeb)
+          const UiAlert(
+            key: ValueKey('dev-mcp-web-unsupported-banner'),
+            title: 'Local MCP requires Varian Desktop',
+            description:
+                'Local loopback MCP server requires Varian Desktop; in-app AI tools remain active.',
+            icon: LucideIcons.globe,
+            variant: UiAlertVariant.info,
+          )
+        else ...[
+          if (mcpState.errorMessage != null) ...[
+            UiAlert(
+              key: const ValueKey('dev-mcp-error-banner'),
+              title: 'MCP server error',
+              description: mcpState.errorMessage,
+              icon: LucideIcons.triangleAlert,
+              variant: UiAlertVariant.destructive,
+            ),
+            const SizedBox(height: AppSpacing.xs),
           ],
-        ),
-        const SizedBox(height: AppSpacing.xs),
-        DevSyntaxCodeView(
-          code: mcpConfig,
-          language: 'json',
-          maxHeight: 160,
-          showLineNumbers: false,
-        ),
-        const SizedBox(height: AppSpacing.sm),
-        DevSectionLabel('Registered MCP Tools (${mcpTools.length})'),
-        const SizedBox(height: AppSpacing.xs),
-        for (final tool in mcpTools)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 4),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(AppSpacing.sm),
+            decoration: BoxDecoration(
+              color: tokens.panel,
+              borderRadius: BorderRadius.circular(AppRadius.control),
+              border: Border.all(
+                color: mcpState.isRunning ? tokens.success : tokens.panelBorder,
+                width: AppBorder.thin,
+              ),
+            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  tool.name,
-                  style: AppTypography.mono(
-                    context,
-                    fontSize: 10.5,
-                    color: tokens.accent,
-                    fontWeight: FontWeight.w600,
+                if (mcpState.isRunning) ...[
+                  Text(
+                    mcpState.endpointUrl ?? '',
+                    key: const ValueKey('dev-mcp-live-endpoint'),
+                    style: AppTypography.mono(
+                      context,
+                      fontSize: 10.5,
+                      color: tokens.text,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
+                  const SizedBox(height: AppSpacing.xxs),
+                  Wrap(
+                    spacing: AppSpacing.xs,
+                    runSpacing: AppSpacing.xxs,
+                    children: [
+                      UiBadge(
+                        'Token ${mcpState.maskedToken ?? '••••••••'}',
+                        key: const ValueKey('dev-mcp-masked-token'),
+                      ),
+                      UiBadge('${mcpState.requestCount} requests'),
+                      UiBadge('${mcpState.activeModuleIds.length} modules'),
+                    ],
+                  ),
+                ] else
+                  Text(
+                    'Stopped by default. Start to bind an ephemeral 127.0.0.1 loopback endpoint with a fresh bearer token.',
+                    key: const ValueKey('dev-mcp-stopped-hint'),
+                    style: Theme.of(
+                      context,
+                    ).textTheme.bodySmall?.copyWith(color: tokens.textMuted),
+                  ),
+                const SizedBox(height: AppSpacing.sm),
+                Wrap(
+                  spacing: AppSpacing.xs,
+                  runSpacing: AppSpacing.xs,
+                  children: [
+                    if (mcpState.isRunning) ...[
+                      UiButton(
+                        key: const ValueKey('dev-mcp-stop-button'),
+                        variant: UiButtonVariant.destructive,
+                        size: UiButtonSize.sm,
+                        prefix: const Icon(LucideIcons.square, size: 12),
+                        onPressed: () => mcpNotifier.stop(),
+                        child: const Text('Stop'),
+                      ),
+                      UiButton(
+                        key: const ValueKey('dev-mcp-rotate-token-button'),
+                        variant: UiButtonVariant.secondary,
+                        size: UiButtonSize.sm,
+                        prefix: const Icon(LucideIcons.refreshCw, size: 12),
+                        onPressed: () async {
+                          await mcpNotifier.rotateToken();
+                          if (context.mounted) {
+                            showUiToast(
+                              context,
+                              'MCP bearer token rotated; previous token invalidated',
+                            );
+                          }
+                        },
+                        child: const Text('Rotate Token'),
+                      ),
+                    ] else
+                      UiButton(
+                        key: const ValueKey('dev-mcp-start-button'),
+                        variant: UiButtonVariant.primary,
+                        size: UiButtonSize.sm,
+                        prefix: const Icon(LucideIcons.play, size: 12),
+                        onPressed: () => mcpNotifier.start(),
+                        child: const Text('Start Server'),
+                      ),
+                    UiButton(
+                      key: const ValueKey('dev-copy-mcp-config'),
+                      variant: UiButtonVariant.secondary,
+                      size: UiButtonSize.sm,
+                      prefix: const Icon(LucideIcons.copy, size: 12),
+                      onPressed: mcpState.isRunning
+                          ? () {
+                              final liveConfig = mcpNotifier.buildClientConfig(
+                                mcpPreset,
+                              );
+                              Clipboard.setData(
+                                ClipboardData(text: liveConfig),
+                              );
+                              showUiToast(
+                                context,
+                                'Live ${mcpPreset.label} MCP config copied',
+                              );
+                            }
+                          : null,
+                      child: const Text('Copy Config'),
+                    ),
+                  ],
                 ),
-                Text(
-                  tool.description,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.bodySmall?.copyWith(color: tokens.textMuted),
+                const SizedBox(height: AppSpacing.sm),
+                UiSwitch(
+                  key: const ValueKey('dev-mcp-allow-writes-toggle'),
+                  value: mcpState.allowExternalCanvasWrites,
+                  label: Text(
+                    mcpState.allowExternalCanvasWrites
+                        ? 'Allow canvas edits'
+                        : 'Read-only (default)',
+                  ),
+                  description: const Text(
+                    'External IDEs are read-only unless enabled. Project file writes remain disabled.',
+                  ),
+                  onChange: (allow) =>
+                      mcpNotifier.setAllowExternalCanvasWrites(allow),
                 ),
               ],
             ),
           ),
+          const SizedBox(height: AppSpacing.sm),
+          Wrap(
+            spacing: AppSpacing.xs,
+            runSpacing: AppSpacing.xs,
+            children: [
+              for (final preset in DevMcpClientPreset.values)
+                DevChoiceChip(
+                  key: ValueKey('dev-mcp-preset-${preset.name}'),
+                  label: preset.label,
+                  selected: mcpPreset == preset,
+                  accentColor: tokens.success,
+                  onTap: () =>
+                      ref.read(devMcpClientPresetProvider.notifier).state =
+                          preset,
+                ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          DevSyntaxCodeView(
+            code: mcpPreviewConfig,
+            language: 'json',
+            maxHeight: 160,
+            showLineNumbers: false,
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          DevSectionLabel(
+            'Registered MCP Tools (${mcpTools.length})',
+            trailing: UiBadge(
+              mcpState.allowExternalCanvasWrites ? 'Read + Write' : 'Read-Only',
+              key: const ValueKey('dev-mcp-access-mode-badge'),
+              variant: mcpState.allowExternalCanvasWrites
+                  ? UiBadgeVariant.warning
+                  : UiBadgeVariant.outline,
+            ),
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          for (final tool in mcpTools)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    tool.name,
+                    style: AppTypography.mono(
+                      context,
+                      fontSize: 10.5,
+                      color: tokens.accent,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  Text(
+                    tool.description,
+                    style: Theme.of(
+                      context,
+                    ).textTheme.bodySmall?.copyWith(color: tokens.textMuted),
+                  ),
+                ],
+              ),
+            ),
+        ],
       ],
     );
   }

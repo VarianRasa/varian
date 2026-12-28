@@ -177,7 +177,10 @@ enum WorkspaceDeckFormat {
   slide16x9('Presentation (16:9)', '1920 × 1080 px', 1920, 1080),
   bannerWide('Hero Banner', '1440 × 480 px', 1440, 480),
   socialSquare('Social Square (1:1)', '1080 × 1080 px', 1080, 1080),
-  portraitPoster('Print Poster (A4)', '2480 × 3508 px', 2480, 3508);
+  portraitPoster('Print Poster (A4)', '2480 × 3508 px', 2480, 3508),
+  instagramStory('Instagram Story (9:16)', '1080 × 1920 px', 1080, 1920),
+  linkedInCarousel('LinkedIn Carousel (4:5)', '1080 × 1350 px', 1080, 1350),
+  youtubeThumbnail('YouTube Thumbnail (16:9)', '1280 × 720 px', 1280, 720);
 
   final String label;
   final String dimensions;

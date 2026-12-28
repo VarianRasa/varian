@@ -1283,6 +1283,10 @@ class ShapePayload extends NodePayload {
       value.isFinite ? value.clamp(-10000.0, 10000.0).toDouble() : 12.0;
 }
 
+enum ImageShapeMask { none, circle, roundedRect, arch, hexagon, pill, star }
+
+enum ImageMockupFrame { none, phone, laptop, browser, polaroid, printCard }
+
 class ImagePayload extends NodePayload {
   final String? assetId;
 
@@ -1346,6 +1350,11 @@ class ImagePayload extends NodePayload {
   final List<ImageAdjustment> adjustments;
   final ImageMask? backgroundMask;
 
+  // Canva photo masking, non-destructive filter preset, and mockup frame
+  final ImageShapeMask shapeMask;
+  final String? filterPresetId;
+  final ImageMockupFrame mockupFrame;
+
   ImagePayload({
     this.assetId,
     this.imageArtifactReference,
@@ -1390,6 +1399,9 @@ class ImagePayload extends NodePayload {
     this.focalPointY = 0.5,
     this.adjustments = const [],
     this.backgroundMask,
+    this.shapeMask = ImageShapeMask.none,
+    this.filterPresetId,
+    this.mockupFrame = ImageMockupFrame.none,
     super.stackiStyle,
   }) : topLeftRadius = topLeftRadius ?? cornerRadius,
        topRightRadius = topRightRadius ?? cornerRadius,
@@ -1471,6 +1483,18 @@ class ImagePayload extends NodePayload {
               Map<String, dynamic>.from(json['backgroundMask'] as Map),
             )
           : null,
+      shapeMask: ImageShapeMask.values.firstWhere(
+        (m) => m.name == (json['shapeMask'] as String?),
+        orElse: () => ImageShapeMask.none,
+      ),
+      filterPresetId:
+          (json['filterPresetId'] as String?)?.trim().isNotEmpty == true
+          ? (json['filterPresetId'] as String).trim()
+          : null,
+      mockupFrame: ImageMockupFrame.values.firstWhere(
+        (f) => f.name == (json['mockupFrame'] as String?),
+        orElse: () => ImageMockupFrame.none,
+      ),
       stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
   }
@@ -1523,6 +1547,10 @@ class ImagePayload extends NodePayload {
         .map((adjustment) => adjustment.toJson())
         .toList(),
     'backgroundMask': backgroundMask?.toJson(),
+    if (shapeMask != ImageShapeMask.none) 'shapeMask': shapeMask.name,
+    if (filterPresetId != null && filterPresetId!.isNotEmpty)
+      'filterPresetId': filterPresetId,
+    if (mockupFrame != ImageMockupFrame.none) 'mockupFrame': mockupFrame.name,
     if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
@@ -1573,6 +1601,9 @@ class ImagePayload extends NodePayload {
         .map((adjustment) => adjustment.copyWith())
         .toList(growable: false),
     backgroundMask: backgroundMask?.copyWith(),
+    shapeMask: shapeMask,
+    filterPresetId: filterPresetId,
+    mockupFrame: mockupFrame,
 
     stackiStyle: stackiStyle,
   );
@@ -1627,11 +1658,15 @@ class ImagePayload extends NodePayload {
     double? focalPointY,
     List<ImageAdjustment>? adjustments,
     ImageMask? backgroundMask,
+    ImageShapeMask? shapeMask,
+    String? filterPresetId,
+    ImageMockupFrame? mockupFrame,
     bool clearImageArtifactReference = false,
     bool clearStoragePath = false,
     bool clearLocalPath = false,
     bool clearUrl = false,
     bool clearBackgroundMask = false,
+    bool clearFilterPresetId = false,
     StackiStyle? stackiStyle,
   }) {
     final nextCornerRadius = cornerRadius ?? this.cornerRadius;
@@ -1692,6 +1727,11 @@ class ImagePayload extends NodePayload {
       backgroundMask: clearBackgroundMask
           ? null
           : (backgroundMask ?? this.backgroundMask),
+      shapeMask: shapeMask ?? this.shapeMask,
+      filterPresetId: clearFilterPresetId
+          ? null
+          : (filterPresetId ?? this.filterPresetId),
+      mockupFrame: mockupFrame ?? this.mockupFrame,
     );
   }
 
@@ -2213,6 +2253,14 @@ class FramePayload extends NodePayload {
   final String speakerNotes;
   final DeckSlideTransition deckTransition;
 
+  // Slide Master metadata (backward-compatible)
+  final String? masterId;
+  final bool isSlideMaster;
+  final String masterHeader;
+  final String masterFooter;
+  final bool showSlideNumber;
+  final String? placeholderRole;
+
   FramePayload({
     this.name = 'Frame',
     this.background = const Color(0xFF1E293B),
@@ -2259,6 +2307,12 @@ class FramePayload extends NodePayload {
     bool? hasExplicitFlow,
     this.speakerNotes = '',
     this.deckTransition = DeckSlideTransition.slide,
+    this.masterId,
+    this.isSlideMaster = false,
+    this.masterHeader = '',
+    this.masterFooter = '',
+    this.showSlideNumber = false,
+    this.placeholderRole,
     super.stackiStyle,
   }) : flow =
            flow ??
@@ -2436,6 +2490,17 @@ class FramePayload extends NodePayload {
         (t) => t.name == (json['deckTransition'] as String?),
         orElse: () => DeckSlideTransition.slide,
       ),
+      masterId: (json['masterId'] as String?)?.trim().isNotEmpty == true
+          ? (json['masterId'] as String).trim()
+          : null,
+      isSlideMaster: json['isSlideMaster'] as bool? ?? false,
+      masterHeader: json['masterHeader'] as String? ?? '',
+      masterFooter: json['masterFooter'] as String? ?? '',
+      showSlideNumber: json['showSlideNumber'] as bool? ?? false,
+      placeholderRole:
+          (json['placeholderRole'] as String?)?.trim().isNotEmpty == true
+          ? (json['placeholderRole'] as String).trim()
+          : null,
       stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
   }
@@ -2492,6 +2557,13 @@ class FramePayload extends NodePayload {
     if (speakerNotes.isNotEmpty) 'speakerNotes': speakerNotes,
     if (deckTransition != DeckSlideTransition.slide)
       'deckTransition': deckTransition.name,
+    if (masterId != null && masterId!.isNotEmpty) 'masterId': masterId,
+    if (isSlideMaster) 'isSlideMaster': true,
+    if (masterHeader.isNotEmpty) 'masterHeader': masterHeader,
+    if (masterFooter.isNotEmpty) 'masterFooter': masterFooter,
+    if (showSlideNumber) 'showSlideNumber': true,
+    if (placeholderRole != null && placeholderRole!.isNotEmpty)
+      'placeholderRole': placeholderRole,
     if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
@@ -2542,6 +2614,12 @@ class FramePayload extends NodePayload {
     hasExplicitFlow: hasExplicitFlow,
     speakerNotes: speakerNotes,
     deckTransition: deckTransition,
+    masterId: masterId,
+    isSlideMaster: isSlideMaster,
+    masterHeader: masterHeader,
+    masterFooter: masterFooter,
+    showSlideNumber: showSlideNumber,
+    placeholderRole: placeholderRole,
 
     stackiStyle: stackiStyle,
   );
@@ -2602,6 +2680,14 @@ class FramePayload extends NodePayload {
     bool? hasExplicitFlow,
     String? speakerNotes,
     DeckSlideTransition? deckTransition,
+    String? masterId,
+    bool clearMasterId = false,
+    bool? isSlideMaster,
+    String? masterHeader,
+    String? masterFooter,
+    bool? showSlideNumber,
+    String? placeholderRole,
+    bool clearPlaceholderRole = false,
     StackiStyle? stackiStyle,
   }) {
     final nextFills = clearFills ? const <FrameFill>[] : (fills ?? this.fills);
@@ -2720,6 +2806,14 @@ class FramePayload extends NodePayload {
           : _copyFramePaintList(exportSettings ?? this.exportSettings),
       speakerNotes: speakerNotes ?? this.speakerNotes,
       deckTransition: deckTransition ?? this.deckTransition,
+      masterId: clearMasterId ? null : (masterId ?? this.masterId),
+      isSlideMaster: isSlideMaster ?? this.isSlideMaster,
+      masterHeader: masterHeader ?? this.masterHeader,
+      masterFooter: masterFooter ?? this.masterFooter,
+      showSlideNumber: showSlideNumber ?? this.showSlideNumber,
+      placeholderRole: clearPlaceholderRole
+          ? null
+          : (placeholderRole ?? this.placeholderRole),
     );
   }
 }

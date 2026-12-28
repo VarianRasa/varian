@@ -260,6 +260,69 @@ class ComponentSlot {
   );
 }
 
+class ComponentLibrarySourceRef {
+  final String designSystemId;
+  final String componentId;
+  final int syncedVersion;
+
+  const ComponentLibrarySourceRef({
+    required this.designSystemId,
+    required this.componentId,
+    required this.syncedVersion,
+  });
+
+  factory ComponentLibrarySourceRef.fromJson(Map<String, dynamic> json) {
+    final designSystemId = (json['designSystemId'] as String? ?? '').trim();
+    final componentId = (json['componentId'] as String? ?? '').trim();
+    final syncedVersion = (json['syncedVersion'] as num?)?.toInt() ?? 0;
+    if (designSystemId.isEmpty || componentId.isEmpty || syncedVersion < 1) {
+      throw const FormatException(
+        'ComponentLibrarySourceRef requires designSystemId, componentId, and syncedVersion >= 1.',
+      );
+    }
+    return ComponentLibrarySourceRef(
+      designSystemId: designSystemId,
+      componentId: componentId,
+      syncedVersion: syncedVersion,
+    );
+  }
+
+  static ComponentLibrarySourceRef? tryFromJson(Object? raw) {
+    if (raw is! Map) return null;
+    try {
+      return ComponentLibrarySourceRef.fromJson(Map<String, dynamic>.from(raw));
+    } on FormatException {
+      return null;
+    }
+  }
+
+  Map<String, dynamic> toJson() => {
+    'designSystemId': designSystemId,
+    'componentId': componentId,
+    'syncedVersion': syncedVersion,
+  };
+
+  ComponentLibrarySourceRef copyWith({
+    String? designSystemId,
+    String? componentId,
+    int? syncedVersion,
+  }) => ComponentLibrarySourceRef(
+    designSystemId: designSystemId ?? this.designSystemId,
+    componentId: componentId ?? this.componentId,
+    syncedVersion: syncedVersion ?? this.syncedVersion,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is ComponentLibrarySourceRef &&
+      other.designSystemId == designSystemId &&
+      other.componentId == componentId &&
+      other.syncedVersion == syncedVersion;
+
+  @override
+  int get hashCode => Object.hash(designSystemId, componentId, syncedVersion);
+}
+
 class ComponentPayload extends NodePayload {
   final String masterComponentId;
   final String componentName;
@@ -269,6 +332,7 @@ class ComponentPayload extends NodePayload {
   final bool exposeNestedInstances;
   final bool clipContent;
   final bool isMaster;
+  final ComponentLibrarySourceRef? librarySourceRef;
   final Map<String, dynamic> overrides;
   final List<ComponentProperty> properties;
   final Map<String, dynamic> propertyValues;
@@ -294,6 +358,7 @@ class ComponentPayload extends NodePayload {
     this.exposeNestedInstances = false,
     this.clipContent = true,
     this.isMaster = false,
+    this.librarySourceRef,
     this.overrides = const {},
     this.properties = const [],
     this.propertyValues = const {},
@@ -379,6 +444,9 @@ class ComponentPayload extends NodePayload {
       exposeNestedInstances: json['exposeNestedInstances'] as bool? ?? false,
       clipContent: json['clipContent'] as bool? ?? true,
       isMaster: json['isMaster'] as bool? ?? false,
+      librarySourceRef: ComponentLibrarySourceRef.tryFromJson(
+        json['librarySourceRef'],
+      ),
       overrides: rawOverrides is Map
           ? Map<String, dynamic>.from(rawOverrides)
           : const {},
@@ -422,6 +490,8 @@ class ComponentPayload extends NodePayload {
     if (exposeNestedInstances) 'exposeNestedInstances': exposeNestedInstances,
     if (!clipContent) 'clipContent': clipContent,
     'isMaster': isMaster,
+    if (librarySourceRef != null)
+      'librarySourceRef': librarySourceRef!.toJson(),
     'overrides': overrides,
     'properties': properties.map((property) => property.toJson()).toList(),
     'propertyValues': propertyValues,
@@ -455,6 +525,8 @@ class ComponentPayload extends NodePayload {
     if (exposeNestedInstances) 'exposeNestedInstances': exposeNestedInstances,
     if (!clipContent) 'clipContent': clipContent,
     'isMaster': isMaster,
+    if (librarySourceRef != null)
+      'librarySourceRef': librarySourceRef!.toJson(),
     'overrides': overrides,
     'properties': properties.map((property) => property.toJson()).toList(),
     'propertyValues': propertyValues,
@@ -543,6 +615,7 @@ class ComponentPayload extends NodePayload {
     bool? exposeNestedInstances,
     bool? clipContent,
     bool? isMaster,
+    Object? librarySourceRef = _sentinel,
     Map<String, dynamic>? overrides,
     List<ComponentProperty>? properties,
     Map<String, dynamic>? propertyValues,
@@ -568,6 +641,9 @@ class ComponentPayload extends NodePayload {
     exposeNestedInstances: exposeNestedInstances ?? this.exposeNestedInstances,
     clipContent: clipContent ?? this.clipContent,
     isMaster: isMaster ?? this.isMaster,
+    librarySourceRef: librarySourceRef == _sentinel
+        ? this.librarySourceRef
+        : librarySourceRef as ComponentLibrarySourceRef?,
     overrides: overrides ?? this.overrides,
     properties: properties ?? this.properties,
     propertyValues: propertyValues ?? this.propertyValues,

@@ -7,11 +7,12 @@ import '../../../domain/models/design_tokens.dart';
 import '../../../domain/models/node.dart';
 import '../../../domain/models/node_payload.dart';
 import '../../../domain/models/prototype_interaction.dart';
+import '../../../domain/models/stacki_style.dart';
 import '../../canvas/domain/motion_timeline_engine.dart';
 import 'dev_studio_models.dart';
 
 /// Semantic layout mode derived for a node container.
-enum DevIrLayoutMode { column, row, stack, leaf }
+enum DevIrLayoutMode { column, row, grid, stack, leaf }
 
 /// Resolved padding box in logical pixels.
 @immutable
@@ -85,6 +86,91 @@ class DevTypographySpec {
   });
 }
 
+/// Resolved responsive breakpoint style override derived from
+/// [StackiStyle.contextOverrides] and [StackiBreakpointContext].
+@immutable
+class DevResponsiveOverride {
+  final String breakpointKey;
+  final StackiBreakpointContext breakpoint;
+  final String mediaQuery;
+  final DevIrLayoutMode? layoutMode;
+  final String? cssDisplay;
+  final List<String> gridColumnTracks;
+  final List<String> gridRowTracks;
+  final DevBoxInsets? padding;
+  final DevBoxInsets? margin;
+  final double? gap;
+  final Color? backgroundColor;
+  final Color? borderColor;
+  final double? borderWidth;
+  final double? cornerRadius;
+  final double? fontSize;
+  final double? opacity;
+  final String? filterCss;
+  final String? backdropFilterCss;
+  final String? boxShadowCss;
+  final Map<String, String> cssDeclarations;
+
+  const DevResponsiveOverride({
+    required this.breakpointKey,
+    required this.breakpoint,
+    required this.mediaQuery,
+    this.layoutMode,
+    this.cssDisplay,
+    this.gridColumnTracks = const [],
+    this.gridRowTracks = const [],
+    this.padding,
+    this.margin,
+    this.gap,
+    this.backgroundColor,
+    this.borderColor,
+    this.borderWidth,
+    this.cornerRadius,
+    this.fontSize,
+    this.opacity,
+    this.filterCss,
+    this.backdropFilterCss,
+    this.boxShadowCss,
+    this.cssDeclarations = const {},
+  });
+
+  bool get isEmpty =>
+      layoutMode == null &&
+      cssDisplay == null &&
+      gridColumnTracks.isEmpty &&
+      gridRowTracks.isEmpty &&
+      padding == null &&
+      margin == null &&
+      gap == null &&
+      backgroundColor == null &&
+      borderColor == null &&
+      borderWidth == null &&
+      cornerRadius == null &&
+      fontSize == null &&
+      opacity == null &&
+      filterCss == null &&
+      backdropFilterCss == null &&
+      boxShadowCss == null &&
+      cssDeclarations.isEmpty;
+
+  Map<String, dynamic> toJson() => {
+    'breakpointKey': breakpointKey,
+    'breakpoint': breakpoint.name,
+    'mediaQuery': mediaQuery,
+    if (layoutMode != null) 'layoutMode': layoutMode!.name,
+    if (cssDisplay != null) 'cssDisplay': cssDisplay,
+    if (gridColumnTracks.isNotEmpty) 'gridColumnTracks': gridColumnTracks,
+    if (gridRowTracks.isNotEmpty) 'gridRowTracks': gridRowTracks,
+    if (gap != null) 'gap': gap,
+    if (cornerRadius != null) 'cornerRadius': cornerRadius,
+    if (fontSize != null) 'fontSize': fontSize,
+    if (opacity != null) 'opacity': opacity,
+    if (filterCss != null) 'filterCss': filterCss,
+    if (boxShadowCss != null) 'boxShadowCss': boxShadowCss,
+    if (cssDeclarations.isNotEmpty) 'cssDeclarations': cssDeclarations,
+  };
+}
+
 /// Platform-neutral Intermediate Representation (IR) of a canvas node subtree.
 @immutable
 class DevIrNode {
@@ -94,6 +180,9 @@ class DevIrNode {
   final NodeType nodeType;
   final String semanticTag;
   final DevIrLayoutMode layoutMode;
+  final String? cssDisplay;
+  final List<String> gridColumnTracks;
+  final List<String> gridRowTracks;
   final double x;
   final double y;
   final double localX;
@@ -111,19 +200,33 @@ class DevIrNode {
   final bool isDashedBorder;
   final double cornerRadius;
   final DevBoxInsets padding;
+  final DevBoxInsets margin;
   final double gap;
   final AutoLayoutAlign alignment;
   final DevShadowSpec? shadow;
+  final String? boxShadowCss;
+  final String? filterCss;
+  final String? backdropFilterCss;
   final String? text;
   final DevTypographySpec? typography;
   final String? textTokenName;
   final String? imageSource;
   final String? imageAlt;
+  final String? htmlId;
+  final String? cssClass;
+  final Map<String, String> htmlAttributes;
+  final String? linkDestination;
+  final bool linkOpenInNewTab;
+  final Map<String, DevResponsiveOverride> responsiveOverrides;
   final DevCodeConnectMapping? codeConnect;
   final Map<String, dynamic> componentProps;
+  final List<ComponentVariant> componentVariants;
+  final String? activeVariantId;
+  final String? activeVariantName;
   final List<PrototypeInteraction> interactions;
   final List<MotionKeyframe> motionKeyframes;
   final String? dataBindingKey;
+  final StackiStyle? stackiStyle;
   final List<DevIrNode> children;
 
   const DevIrNode({
@@ -133,6 +236,9 @@ class DevIrNode {
     required this.nodeType,
     required this.semanticTag,
     required this.layoutMode,
+    this.cssDisplay,
+    this.gridColumnTracks = const [],
+    this.gridRowTracks = const [],
     required this.x,
     required this.y,
     required this.localX,
@@ -150,24 +256,39 @@ class DevIrNode {
     this.isDashedBorder = false,
     this.cornerRadius = 0.0,
     this.padding = const DevBoxInsets(),
+    this.margin = const DevBoxInsets(),
     this.gap = 0.0,
     this.alignment = AutoLayoutAlign.start,
     this.shadow,
+    this.boxShadowCss,
+    this.filterCss,
+    this.backdropFilterCss,
     this.text,
     this.typography,
     this.textTokenName,
     this.imageSource,
     this.imageAlt,
+    this.htmlId,
+    this.cssClass,
+    this.htmlAttributes = const {},
+    this.linkDestination,
+    this.linkOpenInNewTab = false,
+    this.responsiveOverrides = const {},
     this.codeConnect,
     this.componentProps = const {},
+    this.componentVariants = const [],
+    this.activeVariantId,
+    this.activeVariantName,
     this.interactions = const [],
     this.motionKeyframes = const [],
     this.dataBindingKey,
+    this.stackiStyle,
     this.children = const [],
   });
 
   bool get isInteractive =>
       interactions.isNotEmpty ||
+      linkDestination != null ||
       semanticTag == 'button' ||
       semanticTag == 'a' ||
       semanticTag == 'input';
@@ -183,6 +304,93 @@ class DevIrNode {
   /// Whether any descendant uses motion keyframes.
   bool get hasAnyMotion =>
       motionKeyframes.isNotEmpty || children.any((c) => c.hasAnyMotion);
+
+  /// Whether any node in this subtree defines responsive breakpoint overrides.
+  bool get hasAnyResponsive =>
+      responsiveOverrides.isNotEmpty || children.any((c) => c.hasAnyResponsive);
+
+  /// Serializes this IR subtree into a deterministic JSON map for handoff/MCP.
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'identifier': identifier,
+    'nodeType': nodeType.name,
+    'semanticTag': semanticTag,
+    'layoutMode': layoutMode.name,
+    if (cssDisplay != null) 'cssDisplay': cssDisplay,
+    if (gridColumnTracks.isNotEmpty) 'gridColumnTracks': gridColumnTracks,
+    if (gridRowTracks.isNotEmpty) 'gridRowTracks': gridRowTracks,
+    'bounds': {
+      'x': x,
+      'y': y,
+      'localX': localX,
+      'localY': localY,
+      'width': width,
+      'height': height,
+    },
+    'opacity': opacity,
+    if (rotationDeg != 0) 'rotationDeg': rotationDeg,
+    if (backgroundColor != null)
+      'backgroundColor': DevLayoutIrBuilder.hexColor(backgroundColor!),
+    if (borderColor != null && borderWidth > 0) ...{
+      'borderColor': DevLayoutIrBuilder.hexColor(borderColor!),
+      'borderWidth': borderWidth,
+    },
+    if (cornerRadius > 0) 'cornerRadius': cornerRadius,
+    if (!padding.isZero)
+      'padding': {
+        'top': padding.top,
+        'right': padding.right,
+        'bottom': padding.bottom,
+        'left': padding.left,
+      },
+    if (!margin.isZero)
+      'margin': {
+        'top': margin.top,
+        'right': margin.right,
+        'bottom': margin.bottom,
+        'left': margin.left,
+      },
+    if (gap > 0) 'gap': gap,
+    if (boxShadowCss != null) 'boxShadowCss': boxShadowCss,
+    if (filterCss != null) 'filterCss': filterCss,
+    if (backdropFilterCss != null) 'backdropFilterCss': backdropFilterCss,
+    if (text != null) 'text': text,
+    if (typography != null)
+      'typography': {
+        'fontFamily': typography!.fontFamily,
+        'fontSize': typography!.fontSize,
+        'fontWeight': typography!.fontWeight.value,
+        'lineHeight': typography!.lineHeight,
+        'letterSpacing': typography!.letterSpacing,
+        'color': DevLayoutIrBuilder.hexColor(typography!.color),
+      },
+    if (htmlId != null) 'htmlId': htmlId,
+    if (cssClass != null) 'cssClass': cssClass,
+    if (htmlAttributes.isNotEmpty) 'htmlAttributes': htmlAttributes,
+    if (linkDestination != null) 'linkDestination': linkDestination,
+    if (responsiveOverrides.isNotEmpty)
+      'responsiveOverrides': {
+        for (final entry in responsiveOverrides.entries)
+          entry.key: entry.value.toJson(),
+      },
+    if (componentVariants.isNotEmpty)
+      'componentVariants': [
+        for (final v in componentVariants)
+          {
+            'id': v.id,
+            'name': v.name,
+            'isDefault': v.isDefault,
+            if (v.propertyValues.isNotEmpty) 'propertyValues': v.propertyValues,
+          },
+      ],
+    if (activeVariantId != null) 'activeVariantId': activeVariantId,
+    if (activeVariantName != null) 'activeVariantName': activeVariantName,
+    if (codeConnect != null) 'codeConnect': codeConnect!.toJson(),
+    if (interactions.isNotEmpty)
+      'interactions': [for (final i in interactions) i.toJson()],
+    if (children.isNotEmpty) 'children': [for (final c in children) c.toJson()],
+  };
 }
 
 /// Builds a rich recursive [DevIrNode] tree from live [CanvasNode]s,
@@ -254,6 +462,7 @@ abstract final class DevLayoutIrBuilder {
       ];
 
       final payload = node.payload;
+      final stackiStyle = payload.stackiStyle;
       Color? bg;
       Color? gradEnd;
       Color? border;
@@ -261,18 +470,29 @@ abstract final class DevLayoutIrBuilder {
       bool dashed = false;
       double radius = 0;
       var padding = const DevBoxInsets();
+      var margin = const DevBoxInsets();
       double gap = 0;
       var align = AutoLayoutAlign.start;
       DevShadowSpec? shadow;
+      String? boxShadowCss;
+      String? filterCss;
+      String? backdropFilterCss;
       String? text;
       DevTypographySpec? typo;
       String? imageSource;
       String? imageAlt;
       var componentProps = const <String, dynamic>{};
+      var componentVariants = const <ComponentVariant>[];
+      String? activeVariantId;
+      String? activeVariantName;
+      String? cssDisplay;
+      var gridColumnTracks = const <String>[];
+      var gridRowTracks = const <String>[];
       var layoutMode = irChildren.isEmpty
           ? DevIrLayoutMode.leaf
           : DevIrLayoutMode.stack;
       String? bindingKey;
+      double effectiveOpacity = node.opacity;
 
       if (payload is FramePayload) {
         bg = payload.background;
@@ -348,6 +568,9 @@ abstract final class DevLayoutIrBuilder {
         }
         text = payload.text.trim();
         typo = DevTypographySpec(
+          fontFamily: payload.fontFamily.trim().isNotEmpty
+              ? payload.fontFamily.trim()
+              : 'Inter',
           fontSize: payload.fontSize,
           fontWeight: payload.fontWeight,
           lineHeight: payload.lineHeight,
@@ -382,7 +605,27 @@ abstract final class DevLayoutIrBuilder {
         border = payload.borderColor;
         borderWidth = payload.borderWidth;
         radius = payload.cornerRadius;
-        componentProps = payload.propertyValues;
+        componentVariants = List<ComponentVariant>.unmodifiable(
+          payload.variants,
+        );
+        ComponentVariant? activeVariant;
+        if (payload.variantId != null) {
+          for (final v in payload.variants) {
+            if (v.id == payload.variantId) {
+              activeVariant = v;
+              break;
+            }
+          }
+        }
+        activeVariant ??= payload.variants
+            .where((v) => v.isDefault)
+            .firstOrNull;
+        activeVariantId = activeVariant?.id ?? payload.variantId;
+        activeVariantName = activeVariant?.name;
+        componentProps = Map<String, dynamic>.unmodifiable({
+          if (activeVariant != null) ...activeVariant.propertyValues,
+          ...payload.propertyValues,
+        });
         if (irChildren.isEmpty && payload.templateChildren.isNotEmpty) {
           for (final tpl in payload.templateChildren.take(16)) {
             irChildren.add(
@@ -433,6 +676,157 @@ abstract final class DevLayoutIrBuilder {
         }
       }
 
+      // Merge Atelier/Stacki CSS style, responsive overrides, and settings attributes.
+      String? htmlId;
+      String? cssClass;
+      var htmlAttributes = const <String, String>{};
+      String? linkDestination;
+      var linkOpenInNewTab = false;
+      var responsiveOverrides = const <String, DevResponsiveOverride>{};
+      String? settingsTagOverride;
+
+      if (stackiStyle != null) {
+        cssDisplay = _stackiDisplayCss(stackiStyle.display);
+        if (stackiStyle.display == StackiDisplay.grid ||
+            stackiStyle.display == StackiDisplay.inlineGrid) {
+          layoutMode = DevIrLayoutMode.grid;
+          gridColumnTracks = _resolveGridTracks(
+            stackiStyle.gridColumnTracks,
+            stackiStyle.gridColumns,
+          );
+          gridRowTracks = _resolveGridTracks(
+            stackiStyle.gridRowTracks,
+            stackiStyle.gridRows,
+          );
+        } else if (stackiStyle.display == StackiDisplay.flex ||
+            stackiStyle.display == StackiDisplay.inlineFlex) {
+          layoutMode =
+              stackiStyle.flexDirection == StackiFlexDirectionMode.column ||
+                  stackiStyle.flexDirection ==
+                      StackiFlexDirectionMode.columnReverse
+              ? DevIrLayoutMode.column
+              : DevIrLayoutMode.row;
+        }
+        final stackiGap =
+            stackiStyle.gridGap ?? stackiStyle.gridGapX ?? stackiStyle.gridGapY;
+        if (stackiGap != null && stackiGap > 0) {
+          gap = stackiGap;
+        }
+        if (stackiStyle.marginTop != 0 ||
+            stackiStyle.marginRight != 0 ||
+            stackiStyle.marginBottom != 0 ||
+            stackiStyle.marginLeft != 0) {
+          margin = DevBoxInsets(
+            top: stackiStyle.marginTop,
+            right: stackiStyle.marginRight,
+            bottom: stackiStyle.marginBottom,
+            left: stackiStyle.marginLeft,
+          );
+        }
+        if (stackiStyle.paddingTop != 0 ||
+            stackiStyle.paddingRight != 0 ||
+            stackiStyle.paddingBottom != 0 ||
+            stackiStyle.paddingLeft != 0) {
+          padding = DevBoxInsets(
+            top: stackiStyle.paddingTop,
+            right: stackiStyle.paddingRight,
+            bottom: stackiStyle.paddingBottom,
+            left: stackiStyle.paddingLeft,
+          );
+        }
+        if (stackiStyle.backgroundColor != null) {
+          bg = stackiStyle.backgroundColor;
+        }
+        if (stackiStyle.borderColor != null) {
+          border = stackiStyle.borderColor;
+        }
+        if (stackiStyle.borderWidthAll > 0) {
+          borderWidth = stackiStyle.borderWidthAll;
+        }
+        if (stackiStyle.borderStyle == StackiBorderStyleMode.dashed) {
+          dashed = true;
+        }
+        if (stackiStyle.borderRadius > 0) {
+          radius = stackiStyle.borderRadius;
+        }
+        if (stackiStyle.opacity < 0.999) {
+          effectiveOpacity = (effectiveOpacity * stackiStyle.opacity).clamp(
+            0.0,
+            1.0,
+          );
+        }
+        if (stackiStyle.boxShadowCss != null &&
+            stackiStyle.boxShadowCss!.trim().isNotEmpty) {
+          boxShadowCss = stackiStyle.boxShadowCss!.trim();
+        }
+        filterCss = _composeFilterCss(
+          stackiStyle.filterCss,
+          stackiStyle.filterFunctions,
+        );
+        backdropFilterCss = _composeFilterCss(
+          stackiStyle.backdropFilterCss,
+          stackiStyle.backdropFilterFunctions,
+        );
+        if (stackiStyle.fontFamilyCss != null ||
+            stackiStyle.fontSizeCss != null ||
+            stackiStyle.fontWeight != null ||
+            stackiStyle.lineHeightCss != null ||
+            stackiStyle.letterSpacingCss != null ||
+            stackiStyle.textColor != null) {
+          final baseTypo = typo ?? const DevTypographySpec();
+          typo = DevTypographySpec(
+            fontFamily: stackiStyle.fontFamilyCss?.trim().isNotEmpty == true
+                ? stackiStyle.fontFamilyCss!.trim()
+                : baseTypo.fontFamily,
+            fontSize: stackiStyle.fontSizeCss ?? baseTypo.fontSize,
+            fontWeight: stackiStyle.fontWeight != null
+                ? _fontWeightFromValue(stackiStyle.fontWeight!)
+                : baseTypo.fontWeight,
+            lineHeight: stackiStyle.lineHeightCss ?? baseTypo.lineHeight,
+            letterSpacing:
+                stackiStyle.letterSpacingCss ?? baseTypo.letterSpacing,
+            textAlign: baseTypo.textAlign,
+            color: stackiStyle.textColor ?? baseTypo.color,
+            italic:
+                stackiStyle.fontStyle == StackiFontStyleMode.italic ||
+                baseTypo.italic,
+            underline:
+                stackiStyle.textDecoration ==
+                    StackiTextDecorationMode.underline ||
+                baseTypo.underline,
+            strikethrough:
+                stackiStyle.textDecoration ==
+                    StackiTextDecorationMode.strikethrough ||
+                baseTypo.strikethrough,
+          );
+        }
+
+        final settings = stackiStyle.settingsAttributes;
+        if (settings.tag.trim().isNotEmpty) {
+          settingsTagOverride = settings.tag.trim().toLowerCase();
+        }
+        if (settings.htmlId.trim().isNotEmpty) {
+          htmlId = settings.htmlId.trim();
+        }
+        if (settings.cssClass.trim().isNotEmpty) {
+          cssClass = settings.cssClass.trim();
+        }
+        if (settings.attributes.isNotEmpty) {
+          htmlAttributes = Map<String, String>.unmodifiable({
+            for (final entry in settings.attributes) entry.key: entry.value,
+          });
+        }
+        if (settings.linkDestination.trim().isNotEmpty) {
+          linkDestination = settings.linkDestination.trim();
+          linkOpenInNewTab = settings.linkOpenInNewTab;
+          settingsTagOverride ??= 'a';
+        }
+
+        if (stackiStyle.contextOverrides.isNotEmpty) {
+          responsiveOverrides = _extractResponsiveOverrides(stackiStyle);
+        }
+      }
+
       final codeConnect =
           meta.codeConnectFor(node.id) ??
           (payload is ComponentPayload
@@ -443,24 +837,31 @@ abstract final class DevLayoutIrBuilder {
 
       final keyframes = motionTimeline?.tracks[node.id]?.keyframes ?? const [];
 
+      final resolvedTag =
+          settingsTagOverride ??
+          _inferSemanticTag(
+            node,
+            text: text,
+            hasChildren: irChildren.isNotEmpty,
+          );
+
       return DevIrNode(
         id: node.id,
         name: rawName,
         identifier: identifier,
         nodeType: node.type,
-        semanticTag: _inferSemanticTag(
-          node,
-          text: text,
-          hasChildren: irChildren.isNotEmpty,
-        ),
+        semanticTag: resolvedTag,
         layoutMode: layoutMode,
+        cssDisplay: cssDisplay,
+        gridColumnTracks: gridColumnTracks,
+        gridRowTracks: gridRowTracks,
         x: node.x,
         y: node.y,
         localX: localX,
         localY: localY,
         width: node.width,
         height: node.height,
-        opacity: node.opacity,
+        opacity: effectiveOpacity,
         rotationDeg: node.rotation * 180 / math.pi,
         backgroundColor: bg,
         gradientEndColor: gradEnd,
@@ -473,9 +874,13 @@ abstract final class DevLayoutIrBuilder {
         isDashedBorder: dashed,
         cornerRadius: radius,
         padding: padding,
+        margin: margin,
         gap: gap,
         alignment: align,
         shadow: shadow,
+        boxShadowCss: boxShadowCss,
+        filterCss: filterCss,
+        backdropFilterCss: backdropFilterCss,
         text: text,
         typography: typo,
         textTokenName: typo != null
@@ -483,11 +888,21 @@ abstract final class DevLayoutIrBuilder {
             : null,
         imageSource: imageSource,
         imageAlt: imageAlt,
+        htmlId: htmlId,
+        cssClass: cssClass,
+        htmlAttributes: htmlAttributes,
+        linkDestination: linkDestination,
+        linkOpenInNewTab: linkOpenInNewTab,
+        responsiveOverrides: responsiveOverrides,
         codeConnect: codeConnect,
         componentProps: componentProps,
+        componentVariants: componentVariants,
+        activeVariantId: activeVariantId,
+        activeVariantName: activeVariantName,
         interactions: node.prototypeInteractions,
         motionKeyframes: keyframes,
         dataBindingKey: bindingKey,
+        stackiStyle: stackiStyle,
         children: List.unmodifiable(irChildren),
       );
     }
@@ -967,5 +1382,240 @@ abstract final class DevLayoutIrBuilder {
     final pascal = pascalIdentifier(raw, fallback: 'TokenValue');
     if (pascal.isEmpty) return fallback;
     return pascal[0].toLowerCase() + pascal.substring(1);
+  }
+
+  static String? _stackiDisplayCss(StackiDisplay display) => switch (display) {
+    StackiDisplay.block => null,
+    StackiDisplay.flex => 'flex',
+    StackiDisplay.grid => 'grid',
+    StackiDisplay.inlineBlock => 'inline-block',
+    StackiDisplay.inlineFlex => 'inline-flex',
+    StackiDisplay.inlineGrid => 'inline-grid',
+    StackiDisplay.inline => 'inline',
+    StackiDisplay.none => 'none',
+    StackiDisplay.contents => 'contents',
+  };
+
+  static List<String> _resolveGridTracks(List<String> tracks, int? count) {
+    if (tracks.isNotEmpty) return List<String>.unmodifiable(tracks);
+    if (count != null && count > 0) {
+      return List<String>.unmodifiable(
+        List<String>.filled(count.clamp(1, 24), '1fr'),
+      );
+    }
+    return const [];
+  }
+
+  static String? _composeFilterCss(
+    String? rawCss,
+    List<StackiFilterFunction> functions,
+  ) {
+    final parts = <String>[];
+    if (rawCss != null && rawCss.trim().isNotEmpty) {
+      parts.add(rawCss.trim());
+    }
+    for (final fn in functions) {
+      final token = fn.toCss();
+      if (!parts.contains(token)) parts.add(token);
+    }
+    return parts.isEmpty ? null : parts.join(' ');
+  }
+
+  static FontWeight _fontWeightFromValue(int weight) {
+    if (weight >= 900) return FontWeight.w900;
+    if (weight >= 800) return FontWeight.w800;
+    if (weight >= 700) return FontWeight.w700;
+    if (weight >= 600) return FontWeight.w600;
+    if (weight >= 500) return FontWeight.w500;
+    if (weight >= 400) return FontWeight.w400;
+    if (weight >= 300) return FontWeight.w300;
+    if (weight >= 200) return FontWeight.w200;
+    return FontWeight.w100;
+  }
+
+  static String _breakpointSemanticKey(StackiBreakpointContext bp) =>
+      switch (bp) {
+        StackiBreakpointContext.medium => 'tablet',
+        StackiBreakpointContext.small => 'mobile',
+        _ => bp.name,
+      };
+
+  static String _mediaQueryForBreakpoint(StackiBreakpointContext bp) {
+    final max = bp.maxWidthPx;
+    if (max != null) return '@media (max-width: ${max.round()}px)';
+    final min = bp.minWidthPx;
+    if (min != null) return '@media (min-width: ${min.round()}px)';
+    return '@media all';
+  }
+
+  static Map<String, DevResponsiveOverride> _extractResponsiveOverrides(
+    StackiStyle baseStyle,
+  ) {
+    final out = <String, DevResponsiveOverride>{};
+    for (final bp in StackiBreakpointContext.cascade) {
+      final override = baseStyle.contextOverrides[bp.name];
+      if (override == null) continue;
+
+      final decls = <String, String>{};
+      DevIrLayoutMode? layoutMode;
+      String? cssDisplay = _stackiDisplayCss(override.display);
+      var colTracks = const <String>[];
+      var rowTracks = const <String>[];
+      if (override.display == StackiDisplay.grid ||
+          override.display == StackiDisplay.inlineGrid) {
+        layoutMode = DevIrLayoutMode.grid;
+        decls['display'] = cssDisplay!;
+        colTracks = _resolveGridTracks(
+          override.gridColumnTracks,
+          override.gridColumns,
+        );
+        rowTracks = _resolveGridTracks(
+          override.gridRowTracks,
+          override.gridRows,
+        );
+      } else if (override.display == StackiDisplay.flex ||
+          override.display == StackiDisplay.inlineFlex) {
+        layoutMode =
+            override.flexDirection == StackiFlexDirectionMode.column ||
+                override.flexDirection == StackiFlexDirectionMode.columnReverse
+            ? DevIrLayoutMode.column
+            : DevIrLayoutMode.row;
+        decls['display'] = cssDisplay!;
+        decls['flex-direction'] = layoutMode == DevIrLayoutMode.column
+            ? 'column'
+            : 'row';
+      } else if (cssDisplay != null) {
+        decls['display'] = cssDisplay;
+      } else if (override.flexDirection != StackiFlexDirectionMode.row) {
+        layoutMode =
+            override.flexDirection == StackiFlexDirectionMode.column ||
+                override.flexDirection == StackiFlexDirectionMode.columnReverse
+            ? DevIrLayoutMode.column
+            : DevIrLayoutMode.row;
+        decls['flex-direction'] = layoutMode == DevIrLayoutMode.column
+            ? 'column'
+            : 'row';
+      }
+
+      if (colTracks.isEmpty &&
+          (override.gridColumnTracks.isNotEmpty ||
+              override.gridColumns != null)) {
+        colTracks = _resolveGridTracks(
+          override.gridColumnTracks,
+          override.gridColumns,
+        );
+      }
+      if (rowTracks.isEmpty &&
+          (override.gridRowTracks.isNotEmpty || override.gridRows != null)) {
+        rowTracks = _resolveGridTracks(
+          override.gridRowTracks,
+          override.gridRows,
+        );
+      }
+      if (colTracks.isNotEmpty) {
+        decls['grid-template-columns'] = colTracks.join(' ');
+      }
+      if (rowTracks.isNotEmpty) {
+        decls['grid-template-rows'] = rowTracks.join(' ');
+      }
+
+      DevBoxInsets? pad;
+      if (override.paddingTop != 0 ||
+          override.paddingRight != 0 ||
+          override.paddingBottom != 0 ||
+          override.paddingLeft != 0) {
+        pad = DevBoxInsets(
+          top: override.paddingTop,
+          right: override.paddingRight,
+          bottom: override.paddingBottom,
+          left: override.paddingLeft,
+        );
+        decls['padding'] =
+            '${pad.top.round()}px ${pad.right.round()}px ${pad.bottom.round()}px ${pad.left.round()}px';
+      }
+      DevBoxInsets? mar;
+      if (override.marginTop != 0 ||
+          override.marginRight != 0 ||
+          override.marginBottom != 0 ||
+          override.marginLeft != 0) {
+        mar = DevBoxInsets(
+          top: override.marginTop,
+          right: override.marginRight,
+          bottom: override.marginBottom,
+          left: override.marginLeft,
+        );
+        decls['margin'] =
+            '${mar.top.round()}px ${mar.right.round()}px ${mar.bottom.round()}px ${mar.left.round()}px';
+      }
+      final gap = override.gridGap ?? override.gridGapX ?? override.gridGapY;
+      if (gap != null && gap > 0) {
+        decls['gap'] = '${gap.round()}px';
+      }
+      if (override.backgroundColor != null) {
+        decls['background-color'] = hexColor(override.backgroundColor!);
+      }
+      if (override.borderColor != null && override.borderWidthAll > 0) {
+        decls['border'] =
+            '${override.borderWidthAll.toStringAsFixed(1)}px ${override.borderStyle == StackiBorderStyleMode.dashed ? 'dashed' : 'solid'} ${hexColor(override.borderColor!)}';
+      }
+      if (override.borderRadius > 0) {
+        decls['border-radius'] = '${override.borderRadius.round()}px';
+      }
+      if (override.fontSizeCss != null) {
+        decls['font-size'] = '${override.fontSizeCss!.round()}px';
+      }
+      if (override.opacity < 0.999) {
+        decls['opacity'] = override.opacity.toStringAsFixed(2);
+      }
+      final filterCss = _composeFilterCss(
+        override.filterCss,
+        override.filterFunctions,
+      );
+      if (filterCss != null) {
+        decls['filter'] = filterCss;
+      }
+      final backdropFilterCss = _composeFilterCss(
+        override.backdropFilterCss,
+        override.backdropFilterFunctions,
+      );
+      if (backdropFilterCss != null) {
+        decls['backdrop-filter'] = backdropFilterCss;
+      }
+      final boxShadow = override.boxShadowCss?.trim();
+      if (boxShadow != null && boxShadow.isNotEmpty) {
+        decls['box-shadow'] = boxShadow;
+      }
+
+      final item = DevResponsiveOverride(
+        breakpointKey: _breakpointSemanticKey(bp),
+        breakpoint: bp,
+        mediaQuery: _mediaQueryForBreakpoint(bp),
+        layoutMode: layoutMode,
+        cssDisplay: cssDisplay,
+        gridColumnTracks: colTracks,
+        gridRowTracks: rowTracks,
+        padding: pad,
+        margin: mar,
+        gap: gap,
+        backgroundColor: override.backgroundColor,
+        borderColor: override.borderColor,
+        borderWidth: override.borderWidthAll > 0
+            ? override.borderWidthAll
+            : null,
+        cornerRadius: override.borderRadius > 0 ? override.borderRadius : null,
+        fontSize: override.fontSizeCss,
+        opacity: override.opacity < 0.999 ? override.opacity : null,
+        filterCss: filterCss,
+        backdropFilterCss: backdropFilterCss,
+        boxShadowCss: boxShadow != null && boxShadow.isNotEmpty
+            ? boxShadow
+            : null,
+        cssDeclarations: Map<String, String>.unmodifiable(decls),
+      );
+      if (!item.isEmpty) {
+        out[item.breakpointKey] = item;
+      }
+    }
+    return Map<String, DevResponsiveOverride>.unmodifiable(out);
   }
 }

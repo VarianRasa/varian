@@ -13,16 +13,32 @@ import 'supabase_service.dart';
 /// credentials and must only exist inside the resolver while an asset is being
 /// fetched or rendered.
 class StorageAssetReference {
+  static final RegExp _uuidPattern = RegExp(
+    r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+  );
+
   final String bucket;
   final String path;
 
   const StorageAssetReference({required this.bucket, required this.path});
+
+  bool get isDesignSystemAsset => path.startsWith('design-systems/');
+
+  String? get designSystemId {
+    if (!isDesignSystemAsset) return null;
+    final segments = path.split('/');
+    if (segments.length < 3) return null;
+    return segments[1];
+  }
+
+  static bool isValidUuid(String value) => _uuidPattern.hasMatch(value);
 
   factory StorageAssetReference.parse({
     required String bucket,
     required String path,
     required String projectId,
     Set<String> allowedBuckets = const {'assets'},
+    Set<String>? allowedDesignSystemIds,
   }) {
     final normalizedBucket = bucket.trim();
     final normalizedPath = path.trim();
@@ -74,6 +90,24 @@ class StorageAssetReference {
       throw const FormatException('Project scope is invalid.');
     }
 
+    if (segments.first == 'design-systems') {
+      if (segments.length < 3 || !isValidUuid(segments[1])) {
+        throw const FormatException(
+          'Design system storage path must match design-systems/<uuid>/<asset>.',
+        );
+      }
+      if (allowedDesignSystemIds != null &&
+          !allowedDesignSystemIds.contains(segments[1])) {
+        throw const FormatException(
+          'Design system asset is outside the allowed design systems.',
+        );
+      }
+      return StorageAssetReference(
+        bucket: normalizedBucket,
+        path: normalizedPath,
+      );
+    }
+
     final scopedProjectId = segments.first == 'drawing-paper'
         ? (segments.length > 1 ? segments[1] : null)
         : segments.first;
@@ -94,6 +128,7 @@ class StorageAssetReference {
     required String path,
     required String projectId,
     Set<String> allowedBuckets = const {'assets'},
+    Set<String>? allowedDesignSystemIds,
   }) {
     try {
       return StorageAssetReference.parse(
@@ -101,6 +136,7 @@ class StorageAssetReference {
         path: path,
         projectId: projectId,
         allowedBuckets: allowedBuckets,
+        allowedDesignSystemIds: allowedDesignSystemIds,
       );
     } on FormatException {
       return null;
@@ -178,6 +214,7 @@ class SupabaseStoragePathResolver {
     required String? source,
     required String? storagePath,
     required String bucket,
+    Set<String>? allowedDesignSystemIds,
   }) {
     for (final candidate in [storagePath, source]) {
       final value = candidate?.trim();
@@ -186,6 +223,7 @@ class SupabaseStoragePathResolver {
         path: value,
         projectId: projectId,
         bucket: bucket,
+        allowedDesignSystemIds: allowedDesignSystemIds,
       );
       if (parsed != null) return parsed;
     }
@@ -252,6 +290,7 @@ class SupabaseStoragePathResolver {
     String? source, {
     required String projectId,
     String bucket = 'assets',
+    Set<String>? allowedDesignSystemIds,
   }) {
     final value = source;
     if (value == null || value.isEmpty || value != value.trim()) return false;
@@ -260,6 +299,7 @@ class SupabaseStoragePathResolver {
           path: value,
           projectId: projectId,
           allowedBuckets: allowedBuckets,
+          allowedDesignSystemIds: allowedDesignSystemIds,
         ) !=
         null;
   }
@@ -268,18 +308,21 @@ class SupabaseStoragePathResolver {
     required String path,
     required String projectId,
     String bucket = 'assets',
+    Set<String>? allowedDesignSystemIds,
   }) => StorageAssetReference.tryParse(
     bucket: bucket,
     path: path,
     projectId: projectId,
     allowedBuckets: allowedBuckets,
+    allowedDesignSystemIds: allowedDesignSystemIds,
   );
 
   /// Resolves either a durable Storage path or an already-runtime source.
   ///
   /// Direct data/blob/http/local/internal/raster references pass through and
   /// are never sent to Storage. Private Storage paths require an authenticated
-  /// account and an active project scope.
+  /// account and an active project scope (or a valid `design-systems/<uuid>/...`
+  /// namespace path).
   Future<RuntimeAssetResolution?> resolve({
     required String projectId,
     String? source,
@@ -287,6 +330,7 @@ class SupabaseStoragePathResolver {
     String bucket = 'assets',
     String? expectedUserId,
     bool forceRefresh = false,
+    Set<String>? allowedDesignSystemIds,
   }) async {
     if (_disposed) return null;
     final reference = _parseStorageCandidate(
@@ -294,6 +338,7 @@ class SupabaseStoragePathResolver {
       source: source,
       storagePath: storagePath,
       bucket: bucket,
+      allowedDesignSystemIds: allowedDesignSystemIds,
     );
     final candidate = reference == null
         ? _firstNonEmpty(source, storagePath)
@@ -338,6 +383,7 @@ class SupabaseStoragePathResolver {
     String bucket = 'assets',
     String? expectedUserId,
     int maxBytes = 50 * 1024 * 1024,
+    Set<String>? allowedDesignSystemIds,
   }) async {
     if (_disposed) return null;
     final generation = _generation;
@@ -348,6 +394,7 @@ class SupabaseStoragePathResolver {
       source: source,
       storagePath: storagePath,
       bucket: bucket,
+      allowedDesignSystemIds: allowedDesignSystemIds,
     );
     final candidate = reference == null
         ? _firstNonEmpty(source, storagePath)

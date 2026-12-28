@@ -9,9 +9,51 @@ import '../../../domain/models/node.dart';
 import '../../../domain/models/node_payload.dart';
 import '../../canvas/domain/dev_framework_codegen.dart';
 import '../../canvas/state/workspace_studio_provider.dart';
+import '../../mutation_review/domain/mutation_plan.dart';
+import '../../mutation_review/domain/mutation_plan_fingerprint.dart';
 import 'dev_layout_ir.dart';
 import 'dev_recursive_codegen.dart';
 import 'dev_token_exporter.dart';
+
+/// Incremental result of reconciling edited source code against existing
+/// canvas nodes via `data-varian-id` or `@varian-node:<id>` anchors.
+@immutable
+class DevTwoWaySyncResult {
+  /// Existing canvas nodes matched by anchor ID whose properties changed.
+  final List<CanvasNode> updatedNodes;
+
+  /// Newly discovered elements that had no matching existing node ID.
+  final List<CanvasNode> newNodes;
+
+  /// Every existing node ID matched in the source (changed or unchanged).
+  final List<String> matchedNodeIds;
+
+  /// Complete reconciled node list: existing nodes with [updatedNodes] applied
+  /// in place (preserving order and avoiding duplicate frames), plus [newNodes].
+  final List<CanvasNode> reconciledNodes;
+
+  /// Canonical fingerprint of the `existingNodes` basis captured when planning.
+  final String basisFingerprint;
+
+  DevTwoWaySyncResult({
+    required List<CanvasNode> updatedNodes,
+    required List<CanvasNode> newNodes,
+    required List<String> matchedNodeIds,
+    required List<CanvasNode> reconciledNodes,
+    required this.basisFingerprint,
+  }) : updatedNodes = List<CanvasNode>.unmodifiable(updatedNodes),
+       newNodes = List<CanvasNode>.unmodifiable(newNodes),
+       matchedNodeIds = List<String>.unmodifiable(matchedNodeIds),
+       reconciledNodes = List<CanvasNode>.unmodifiable(reconciledNodes);
+
+  bool get hasChanges => updatedNodes.isNotEmpty || newNodes.isNotEmpty;
+}
+
+/// Convenience accessor for the [DevTwoWaySyncResult] carried inside a
+/// two-way sync [MutationPlan].
+extension DevTwoWaySyncMutationPlanX on MutationPlan<DevTwoWaySyncResult> {
+  DevTwoWaySyncResult get syncResult => bindings.single;
+}
 
 /// Structured AST-inspired Code-to-Canvas importer supporting HTML, Tailwind,
 /// React/Next.js JSX, Vue/Svelte SFC, Flutter Dart, SwiftUI, and Compose.
@@ -70,6 +112,649 @@ abstract final class DevAstCodeImporter {
       centerWorld: centerWorld,
       pageId: pageId,
       nextId: nextId,
+    );
+  }
+
+  static final RegExp _commentAnchorPattern = RegExp(
+    r'(?:\{\s*/\*|/\*|<!--|//)\s*@varian-node:([A-Za-z0-9_\-:.]+)\s*(?:\*/\s*\}|\*/|-->)?',
+  );
+
+  /// Reconciles edited [code] against [existingNodes] using `data-varian-id`
+  /// attributes and `/* @varian-node:<id> */` / `// @varian-node:<id>`
+  /// anchors, returning a [MutationPlan] guarded by the canonical basis
+  /// fingerprint of [existingNodes].
+  ///
+  /// Matched nodes are updated incrementally in-place (text/label, width,
+  /// height, fill/background, border/stroke, typography, corner radius)
+  /// without spawning duplicate frames. Unmatched elements are returned in
+  /// [DevTwoWaySyncResult.newNodes].
+  static MutationPlan<DevTwoWaySyncResult> reconcileWithExistingNodes({
+    required String code,
+    required WorkspaceDevFramework framework,
+    required List<CanvasNode> existingNodes,
+    Offset centerWorld = Offset.zero,
+    String? pageId,
+    String Function()? generateId,
+  }) {
+    final nextId = generateId ?? const Uuid().v4;
+    final basisFingerprint = MutationPlanFingerprints.canvasNodes(
+      existingNodes,
+    );
+    final existingById = <String, CanvasNode>{
+      for (final node in existingNodes) node.id: node,
+    };
+    final updatedById = <String, CanvasNode>{};
+    final matchedIds = <String>[];
+    final seenMatched = <String>{};
+    final newNodes = <CanvasNode>[];
+
+    final trimmed = code.trim();
+    if (trimmed.isNotEmpty) {
+      if (_isMarkupFramework(framework) && trimmed.contains('<')) {
+        _reconcileMarkupAnchors(
+          code: trimmed,
+          framework: framework,
+          existingById: existingById,
+          updatedById: updatedById,
+          matchedIds: matchedIds,
+          seenMatched: seenMatched,
+          newNodes: newNodes,
+          pageId: pageId,
+          nextId: nextId,
+        );
+      }
+
+      // Also reconcile comment-anchored blocks (`/* @varian-node:<id> */` or
+      // `// @varian-node:<id>`) for Flutter/SwiftUI/Compose and mixed code.
+      if (_commentAnchorPattern.hasMatch(trimmed)) {
+        _reconcileCommentAnchorBlocks(
+          code: trimmed,
+          existingById: existingById,
+          updatedById: updatedById,
+          matchedIds: matchedIds,
+          seenMatched: seenMatched,
+          newNodes: newNodes,
+          pageId: pageId,
+          nextId: nextId,
+        );
+      }
+
+      // If nothing matched any existing node and no unmatched elements were
+      // extracted yet, fall back to a fresh AST import into newNodes.
+      if (matchedIds.isEmpty && newNodes.isEmpty) {
+        newNodes.addAll(
+          parse(
+            framework: framework,
+            sourceCode: trimmed,
+            centerWorld: centerWorld,
+            pageId: pageId,
+            generateId: nextId,
+          ),
+        );
+      }
+    }
+
+    final updatedNodes = <CanvasNode>[];
+    final diffEntries = <MutationDiffEntry>[];
+    final reconciledNodes = <CanvasNode>[];
+
+    for (final existing in existingNodes) {
+      final candidate = updatedById[existing.id];
+      if (candidate != null &&
+          MutationPlanFingerprints.canvasNode(candidate) !=
+              MutationPlanFingerprints.canvasNode(existing)) {
+        updatedNodes.add(candidate);
+        reconciledNodes.add(candidate);
+        diffEntries.addAll(
+          MutationDiff.derive(
+            existing.toJson(),
+            candidate.toJson(),
+            nodeId: existing.id,
+          ),
+        );
+      } else {
+        reconciledNodes.add(existing);
+      }
+    }
+
+    for (final created in newNodes) {
+      reconciledNodes.add(created);
+      diffEntries.add(
+        MutationDiffEntry(
+          nodeId: created.id,
+          path: 'node',
+          before: null,
+          after: created.toJson(),
+        ),
+      );
+    }
+
+    final syncResult = DevTwoWaySyncResult(
+      updatedNodes: updatedNodes,
+      newNodes: newNodes,
+      matchedNodeIds: matchedIds,
+      reconciledNodes: reconciledNodes,
+      basisFingerprint: basisFingerprint,
+    );
+
+    final subjectIds = <String>[
+      for (final u in updatedNodes) u.id,
+      for (final n in newNodes) n.id,
+    ];
+
+    return MutationPlan<DevTwoWaySyncResult>(
+      id: 'dev-twoway-${framework.name}-${subjectIds.length}-${diffEntries.length}',
+      label:
+          'Two-way ${framework.label} sync '
+          '(${updatedNodes.length} updated, ${newNodes.length} new)',
+      createdAt: DateTime.now().toUtc(),
+      entries: diffEntries,
+      subjectIds: subjectIds,
+      basisGuard: MutationPlanBasis.canvasFingerprint(basisFingerprint),
+      bindings: [syncResult],
+    );
+  }
+
+  /// Returns true when [plan]'s captured basis fingerprint still matches
+  /// [currentNodes].
+  static bool isSyncPlanFresh(
+    MutationPlan<DevTwoWaySyncResult> plan,
+    List<CanvasNode> currentNodes,
+  ) {
+    final currentBasis = MutationPlanFingerprints.canvasNodes(currentNodes);
+    return plan.basisGuard == MutationPlanBasis.canvasFingerprint(currentBasis);
+  }
+
+  static void _reconcileMarkupAnchors({
+    required String code,
+    required WorkspaceDevFramework framework,
+    required Map<String, CanvasNode> existingById,
+    required Map<String, CanvasNode> updatedById,
+    required List<String> matchedIds,
+    required Set<String> seenMatched,
+    required List<CanvasNode> newNodes,
+    required String? pageId,
+    required String Function() nextId,
+  }) {
+    final markup = _extractMarkupFragment(code, framework);
+    // Convert JSX `{/* @varian-node:id */}` and `/* @varian-node:id */` into
+    // HTML comments so `html_parser` preserves them right before their element.
+    final withHtmlComments = markup
+        .replaceAllMapped(
+          RegExp(r'\{\s*/\*\s*@varian-node:([A-Za-z0-9_\-:.]+)\s*\*/\s*\}'),
+          (m) => '<!-- @varian-node:${m.group(1)!} -->',
+        )
+        .replaceAllMapped(
+          RegExp(r'/\*\s*@varian-node:([A-Za-z0-9_\-:.]+)\s*\*/'),
+          (m) => '<!-- @varian-node:${m.group(1)!} -->',
+        )
+        .replaceAll('className=', 'class=')
+        .replaceAllMapped(
+          RegExp(r'style=\{\{([\s\S]*?)\}\}'),
+          (m) => 'data-jsx-style="${m.group(1)!.replaceAll('"', "'")}"',
+        );
+
+    final fragment = html_parser.parseFragment(withHtmlComments);
+    final hasAnyExistingAnchor = _fragmentHasAnyKnownAnchor(
+      fragment,
+      existingById,
+    );
+    if (!hasAnyExistingAnchor) return;
+
+    var newCursorY = 0.0;
+
+    void walkNodes(
+      List<dom.Node> domNodes,
+      String? currentParentId,
+      int depth,
+    ) {
+      if (depth > 8) return;
+      String? pendingCommentAnchor;
+      for (final node in domNodes) {
+        if (node is dom.Comment) {
+          final m = RegExp(
+            r'@varian-node:([A-Za-z0-9_\-:.]+)',
+          ).firstMatch(node.data ?? '');
+          if (m != null) {
+            pendingCommentAnchor = m.group(1)!.trim();
+          }
+          continue;
+        }
+        if (node is! dom.Element) continue;
+        final tag = (node.localName ?? 'div').toLowerCase();
+        if (tag == 'script' || tag == 'style') {
+          pendingCommentAnchor = null;
+          continue;
+        }
+
+        final attrId = node.attributes['data-varian-id']?.trim();
+        final anchorId = (attrId != null && attrId.isNotEmpty)
+            ? attrId
+            : pendingCommentAnchor;
+        pendingCommentAnchor = null;
+
+        final style = _extractElementStyle(node);
+        final ownText = _directOrLeafText(node);
+
+        if (anchorId != null && existingById.containsKey(anchorId)) {
+          final existing = updatedById[anchorId] ?? existingById[anchorId]!;
+          if (seenMatched.add(anchorId)) {
+            matchedIds.add(anchorId);
+          }
+          updatedById[anchorId] = _applyStyleAndTextToNode(
+            existing: existing,
+            style: style,
+            text: ownText,
+          );
+          if (node.children.isNotEmpty) {
+            walkNodes(node.nodes, anchorId, depth + 1);
+          }
+          continue;
+        }
+
+        // Unmatched element inside an anchored tree.
+        final hasOwnVisualContent =
+            ownText.isNotEmpty ||
+            tag == 'button' ||
+            tag == 'a' ||
+            tag == 'input' ||
+            tag == 'textarea' ||
+            (anchorId != null && anchorId.isNotEmpty);
+        if (hasOwnVisualContent &&
+            (node.children.isEmpty || tag == 'button' || tag == 'a')) {
+          final parentNode = currentParentId == null
+              ? null
+              : (updatedById[currentParentId] ?? existingById[currentParentId]);
+          final baseX = (parentNode?.x ?? 0.0) + 20.0;
+          final baseY = (parentNode?.y ?? 0.0) + 20.0 + newCursorY;
+          final created = _createNodeFromUnmatchedElement(
+            id: (anchorId != null && anchorId.isNotEmpty) ? anchorId : nextId(),
+            tag: tag,
+            element: node,
+            style: style,
+            ownText: ownText,
+            x: baseX,
+            y: baseY,
+            parentId: currentParentId,
+            pageId: pageId ?? parentNode?.pageId,
+          );
+          newNodes.add(created);
+          newCursorY += created.height + 12.0;
+        } else if (node.children.isNotEmpty) {
+          walkNodes(node.nodes, currentParentId, depth + 1);
+        }
+      }
+    }
+
+    walkNodes(fragment.nodes, null, 0);
+  }
+
+  static bool _fragmentHasAnyKnownAnchor(
+    dom.DocumentFragment fragment,
+    Map<String, CanvasNode> existingById,
+  ) {
+    bool scan(List<dom.Node> nodes) {
+      for (final node in nodes) {
+        if (node is dom.Comment) {
+          final m = RegExp(
+            r'@varian-node:([A-Za-z0-9_\-:.]+)',
+          ).firstMatch(node.data ?? '');
+          if (m != null && existingById.containsKey(m.group(1)!.trim())) {
+            return true;
+          }
+        } else if (node is dom.Element) {
+          final id = node.attributes['data-varian-id']?.trim();
+          if (id != null && existingById.containsKey(id)) return true;
+          if (scan(node.nodes)) return true;
+        }
+      }
+      return false;
+    }
+
+    return scan(fragment.nodes);
+  }
+
+  static void _reconcileCommentAnchorBlocks({
+    required String code,
+    required Map<String, CanvasNode> existingById,
+    required Map<String, CanvasNode> updatedById,
+    required List<String> matchedIds,
+    required Set<String> seenMatched,
+    required List<CanvasNode> newNodes,
+    required String? pageId,
+    required String Function() nextId,
+  }) {
+    final matches = _commentAnchorPattern.allMatches(code).toList();
+    if (matches.isEmpty) return;
+
+    var newCursorY = 0.0;
+    final firstMatchedFrameId = existingById.values
+        .where((n) => n.type == NodeType.frame)
+        .map((n) => n.id)
+        .firstOrNull;
+
+    for (var i = 0; i < matches.length; i++) {
+      final anchorId = matches[i].group(1)!.trim();
+      final sliceStart = matches[i].end;
+      final sliceEnd = i + 1 < matches.length
+          ? matches[i + 1].start
+          : code.length;
+      final slice = code.substring(sliceStart, sliceEnd);
+
+      // Skip if markup pass already matched this exact node and produced an update
+      // unless this slice has code-style attributes (Flutter/SwiftUI/Compose).
+      final parsed = _extractCodeSliceStyleAndText(slice);
+
+      if (existingById.containsKey(anchorId)) {
+        final existing = updatedById[anchorId] ?? existingById[anchorId]!;
+        if (seenMatched.add(anchorId)) {
+          matchedIds.add(anchorId);
+        }
+        updatedById[anchorId] = _applyStyleAndTextToNode(
+          existing: existing,
+          style: parsed.style,
+          text: parsed.text ?? '',
+        );
+      } else if (!newNodes.any((n) => n.id == anchorId)) {
+        final text = parsed.text ?? anchorId;
+        final isButton = RegExp(
+          r'\b(ElevatedButton|FilledButton|OutlinedButton|Button|button)\b',
+        ).hasMatch(slice);
+        final w = parsed.style.width ?? (isButton ? 160.0 : 240.0);
+        final h = parsed.style.height ?? (isButton ? 40.0 : 32.0);
+        newNodes.add(
+          CanvasNode(
+            id: anchorId.isNotEmpty ? anchorId : nextId(),
+            type: isButton ? NodeType.rectangle : NodeType.text,
+            x: 20.0,
+            y: 20.0 + newCursorY,
+            width: w,
+            height: h,
+            parentId: firstMatchedFrameId,
+            pageId: pageId,
+            name: text,
+            payload: isButton
+                ? ShapePayload(
+                    label: text,
+                    fill: parsed.style.bg ?? const Color(0xFF38BDF8),
+                    stroke:
+                        parsed.style.border ??
+                        parsed.style.bg ??
+                        const Color(0xFF38BDF8),
+                    strokeWidth: parsed.style.borderWidth ?? 1.0,
+                    cornerRadius: parsed.style.radius ?? 8.0,
+                    labelColor: parsed.style.color ?? const Color(0xFF0F172A),
+                    labelFontSize: parsed.style.fontSize ?? 13.0,
+                  )
+                : TextPayload(
+                    text: text,
+                    fontSize: parsed.style.fontSize ?? 14.0,
+                    fontWeight: parsed.style.fontWeight ?? FontWeight.w400,
+                    color: parsed.style.color ?? const Color(0xFFF8FAFC),
+                    backgroundColor: parsed.style.bg,
+                  ),
+          ),
+        );
+        newCursorY += h + 12.0;
+      }
+    }
+  }
+
+  static ({_ParsedElStyle style, String? text}) _extractCodeSliceStyleAndText(
+    String slice,
+  ) {
+    double? readNum(RegExp pattern) {
+      final m = pattern.firstMatch(slice);
+      if (m == null) return null;
+      return double.tryParse(m.group(1)!);
+    }
+
+    Color? parseColorToken(String raw) {
+      final t = raw.trim();
+      if (t.startsWith('#')) return DevTokenExporter.parseColorHex(t);
+      final dartHex = RegExp(r'0x([0-9A-Fa-f]{8})').firstMatch(t);
+      if (dartHex != null) {
+        return Color(int.parse(dartHex.group(1)!, radix: 16));
+      }
+      return null;
+    }
+
+    Color? readLabeledColor(RegExp pattern) {
+      final m = pattern.firstMatch(slice);
+      if (m == null) return null;
+      return parseColorToken(m.group(1)!);
+    }
+
+    final width = readNum(
+      RegExp(
+        r'(?:width\s*[:=]\s*|\.width\(\s*)(\d+(?:\.\d+)?)',
+        caseSensitive: false,
+      ),
+    );
+    final height = readNum(
+      RegExp(
+        r'(?:height\s*[:=]\s*|\.height\(\s*)(\d+(?:\.\d+)?)',
+        caseSensitive: false,
+      ),
+    );
+    final radius = readNum(
+      RegExp(
+        r'(?:BorderRadius\.circular|RoundedCornerShape|cornerRadius|borderRadius)\s*[:=(]\s*(\d+(?:\.\d+)?)',
+        caseSensitive: false,
+      ),
+    );
+    final fontSize = readNum(
+      RegExp(r'fontSize\s*[:=]\s*(\d+(?:\.\d+)?)', caseSensitive: false),
+    );
+    final borderWidth = readNum(
+      RegExp(
+        r'(?:Border\.all\([^)]*width\s*:\s*|strokeWidth\s*[:=]\s*|borderWidth\s*[:=]\s*)(\d+(?:\.\d+)?)',
+        caseSensitive: false,
+      ),
+    );
+
+    final bg = readLabeledColor(
+      RegExp(
+        r'(?:backgroundColor|background|fill|BoxDecoration\([^)]*?color)\s*[:=]\s*(?:const\s+)?(?:Color\(\s*)?(0x[0-9A-Fa-f]{8}|#[0-9A-Fa-f]{3,8})',
+        caseSensitive: false,
+      ),
+    );
+    final border = readLabeledColor(
+      RegExp(
+        r'(?:borderColor|stroke|Border\.all\([^)]*?color)\s*[:=]\s*(?:const\s+)?(?:Color\(\s*)?(0x[0-9A-Fa-f]{8}|#[0-9A-Fa-f]{3,8})',
+        caseSensitive: false,
+      ),
+    );
+    final textColor = readLabeledColor(
+      RegExp(
+        r'(?:TextStyle\([^)]*?color|labelColor)\s*[:=]\s*(?:const\s+)?(?:Color\(\s*)?(0x[0-9A-Fa-f]{8}|#[0-9A-Fa-f]{3,8})',
+        caseSensitive: false,
+      ),
+    );
+
+    // Fallback: standalone `color: Color(0x...)` inside a non-Border/non-TextStyle
+    // container block maps to fill/background when bg is unset.
+    final genericColor = bg == null && textColor == null
+        ? readLabeledColor(
+            RegExp(
+              r'(?<![A-Za-z])color\s*[:=]\s*(?:const\s+)?(?:Color\(\s*)?(0x[0-9A-Fa-f]{8}|#[0-9A-Fa-f]{3,8})',
+            ),
+          )
+        : null;
+
+    String? text;
+    final textMatch = RegExp(
+      r'''(?:Text|Button|ElevatedButton|FilledButton)\s*\(\s*(?:[^)'"]*?text\s*=\s*)?['"]([^'"]{1,200})['"]''',
+    ).firstMatch(slice);
+    if (textMatch != null) {
+      text = textMatch.group(1)!.trim();
+    } else {
+      final labelMatch = RegExp(
+        r'''label\s*[:=]\s*['"]([^'"]{1,200})['"]''',
+      ).firstMatch(slice);
+      if (labelMatch != null) {
+        text = labelMatch.group(1)!.trim();
+      }
+    }
+
+    return (
+      style: _ParsedElStyle(
+        width: width,
+        height: height,
+        radius: radius,
+        fontSize: fontSize,
+        bg: bg ?? genericColor,
+        border: border,
+        borderWidth: borderWidth,
+        color: textColor,
+      ),
+      text: text,
+    );
+  }
+
+  static CanvasNode _applyStyleAndTextToNode({
+    required CanvasNode existing,
+    required _ParsedElStyle style,
+    required String text,
+  }) {
+    final nextWidth = style.width != null && style.width! > 0
+        ? style.width!.clamp(16.0, 4096.0).toDouble()
+        : existing.width;
+    final nextHeight = style.height != null && style.height! > 0
+        ? style.height!.clamp(12.0, 4096.0).toDouble()
+        : existing.height;
+
+    final payload = existing.payload;
+    NodePayload nextPayload = payload;
+    if (payload is TextPayload) {
+      nextPayload = payload.copyWith(
+        text: text.isNotEmpty ? text : payload.text,
+        fontSize: style.fontSize ?? payload.fontSize,
+        fontWeight: style.fontWeight ?? payload.fontWeight,
+        color: style.color ?? payload.color,
+        backgroundColor: style.bg ?? payload.backgroundColor,
+      );
+    } else if (payload is ShapePayload) {
+      nextPayload = payload.copyWith(
+        label: text.isNotEmpty ? text : payload.label,
+        fill: style.bg ?? payload.fill,
+        stroke: style.border ?? payload.stroke,
+        strokeWidth: style.borderWidth ?? payload.strokeWidth,
+        cornerRadius: style.radius ?? payload.cornerRadius,
+        labelColor: style.color ?? payload.labelColor,
+        labelFontSize: style.fontSize ?? payload.labelFontSize,
+      );
+    } else if (payload is FramePayload) {
+      nextPayload = payload.copyWith(
+        background: style.bg ?? payload.background,
+        borderColor: style.border ?? payload.borderColor,
+        borderWidth: style.borderWidth ?? payload.borderWidth,
+        cornerRadius: style.radius ?? payload.cornerRadius,
+        paddingLeft: style.padding ?? payload.paddingLeft,
+        paddingTop: style.padding ?? payload.paddingTop,
+        paddingRight: style.padding ?? payload.paddingRight,
+        paddingBottom: style.padding ?? payload.paddingBottom,
+        itemSpacing: style.gap ?? payload.itemSpacing,
+      );
+    }
+
+    return existing.copyWith(
+      width: nextWidth,
+      height: nextHeight,
+      payload: nextPayload,
+    );
+  }
+
+  static CanvasNode _createNodeFromUnmatchedElement({
+    required String id,
+    required String tag,
+    required dom.Element element,
+    required _ParsedElStyle style,
+    required String ownText,
+    required double x,
+    required double y,
+    required String? parentId,
+    required String? pageId,
+  }) {
+    if (tag == 'button' || tag == 'a') {
+      final label = ownText.isNotEmpty ? ownText : 'Action';
+      return CanvasNode(
+        id: id,
+        type: NodeType.rectangle,
+        x: x,
+        y: y,
+        width: style.width ?? 160.0,
+        height: style.height ?? 38.0,
+        parentId: parentId,
+        pageId: pageId,
+        name: label,
+        payload: ShapePayload(
+          label: label,
+          fill: style.bg ?? const Color(0xFF38BDF8),
+          stroke: style.border ?? style.bg ?? const Color(0xFF38BDF8),
+          strokeWidth: style.borderWidth ?? 1.0,
+          cornerRadius: style.radius ?? 8.0,
+          labelColor: style.color ?? const Color(0xFF0F172A),
+          labelFontSize: style.fontSize ?? 13.0,
+        ),
+      );
+    }
+    if (tag == 'input' || tag == 'textarea') {
+      final placeholder = element.attributes['placeholder'] ?? 'Input field';
+      return CanvasNode(
+        id: id,
+        type: NodeType.rectangle,
+        x: x,
+        y: y,
+        width: style.width ?? 240.0,
+        height: style.height ?? (tag == 'textarea' ? 72.0 : 38.0),
+        parentId: parentId,
+        pageId: pageId,
+        name: placeholder,
+        payload: ShapePayload(
+          label: placeholder,
+          fill: style.bg ?? const Color(0xFF0F172A),
+          stroke: style.border ?? const Color(0xFF334155),
+          strokeWidth: style.borderWidth ?? 1.0,
+          cornerRadius: style.radius ?? 8.0,
+          labelColor: const Color(0xFF94A3B8),
+          labelFontSize: 12.5,
+          labelTextAlign: TextAlign.left,
+        ),
+      );
+    }
+    final fontSize =
+        style.fontSize ??
+        switch (tag) {
+          'h1' => 24.0,
+          'h2' => 20.0,
+          'h3' => 17.0,
+          'small' => 12.0,
+          _ => 14.0,
+        };
+    return CanvasNode(
+      id: id,
+      type: NodeType.text,
+      x: x,
+      y: y,
+      width: style.width ?? 240.0,
+      height: style.height ?? math.max(26.0, fontSize * 1.65),
+      parentId: parentId,
+      pageId: pageId,
+      name: tag.toUpperCase(),
+      payload: TextPayload(
+        text: ownText.isNotEmpty ? ownText : tag,
+        fontSize: fontSize,
+        fontWeight:
+            style.fontWeight ??
+            (tag.startsWith('h') ? FontWeight.w700 : FontWeight.w400),
+        color:
+            style.color ??
+            (tag.startsWith('h')
+                ? const Color(0xFFF8FAFC)
+                : const Color(0xFFCBD5E1)),
+        backgroundColor: style.bg,
+      ),
     );
   }
 
@@ -742,6 +1427,19 @@ abstract final class DevAstCodeImporter {
           _tailwindColorMap.containsKey(cls.substring(5))) {
         color = Color(_tailwindColorMap[cls.substring(5)]!);
       }
+      final borderArb = RegExp(
+        r'^border-\[(#[0-9A-Fa-f]{3,8})\]$',
+      ).firstMatch(cls);
+      if (borderArb != null) {
+        border = DevTokenExporter.parseColorHex(borderArb.group(1)!);
+      }
+      if (cls.startsWith('border-') &&
+          _tailwindColorMap.containsKey(cls.substring(7))) {
+        border = Color(_tailwindColorMap[cls.substring(7)]!);
+      }
+      if (cls == 'border') borderWidth ??= 1.0;
+      if (cls == 'border-2') borderWidth = 2.0;
+      if (cls == 'border-4') borderWidth = 4.0;
       if (cls == 'text-2xl') fontSize = 24;
       if (cls == 'text-xl') fontSize = 20;
       if (cls == 'text-lg') fontSize = 18;
@@ -778,7 +1476,20 @@ abstract final class DevAstCodeImporter {
         readInlineColor('background-color') ??
         readInlineColor('background');
     border ??=
-        readInlineColor('borderColor') ?? readInlineColor('border-color');
+        readInlineColor('borderColor') ??
+        readInlineColor('border-color') ??
+        readInlineColor('stroke');
+    if (border == null) {
+      final borderShorthand = RegExp(
+        r'(?:^|[;,{]\s*)border\s*:\s*[^;},]*?(#[0-9A-Fa-f]{3,8})',
+        caseSensitive: false,
+      ).firstMatch(inline);
+      if (borderShorthand != null) {
+        border = DevTokenExporter.parseColorHex(borderShorthand.group(1)!);
+      }
+    }
+    borderWidth ??=
+        readInlineNum('borderWidth') ?? readInlineNum('border-width');
     color ??= readInlineColor('color');
     if (inline.contains('row')) isRow = true;
 

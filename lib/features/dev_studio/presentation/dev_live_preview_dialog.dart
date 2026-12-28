@@ -1,6 +1,8 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 
@@ -12,6 +14,7 @@ import '../../../domain/models/node_payload.dart';
 import '../../browser/presentation/widgets/browser_live_view.dart';
 import '../../canvas/state/workspace_studio_provider.dart';
 import '../../export/data/export_file_saver.dart';
+import '../domain/dev_bitmap_pixel_diff.dart';
 import '../domain/dev_layout_ir.dart';
 import '../domain/dev_recursive_codegen.dart';
 import '../domain/dev_studio_models.dart';
@@ -42,6 +45,10 @@ class DevLivePreviewDialog extends StatefulWidget {
   final List<DevSpecAnnotation> annotations;
   final Map<String, dynamic>? mockData;
 
+  /// Optional live-screenshot provider seam for tests or custom preview hosts.
+  /// Defaults to [BrowserLiveController.captureScreenshot] when omitted.
+  final Future<Uint8List?> Function()? onCaptureLiveScreenshot;
+
   const DevLivePreviewDialog({
     super.key,
     required this.ir,
@@ -50,6 +57,7 @@ class DevLivePreviewDialog extends StatefulWidget {
     required this.codegenOptions,
     this.annotations = const [],
     this.mockData,
+    this.onCaptureLiveScreenshot,
   });
 
   static Future<void> show(
@@ -60,6 +68,7 @@ class DevLivePreviewDialog extends StatefulWidget {
     required DevCodegenOptions codegenOptions,
     List<DevSpecAnnotation> annotations = const [],
     Map<String, dynamic>? mockData,
+    Future<Uint8List?> Function()? onCaptureLiveScreenshot,
   }) => showUiDialog<void>(
     context: context,
     builder: (_) => DevLivePreviewDialog(
@@ -69,6 +78,7 @@ class DevLivePreviewDialog extends StatefulWidget {
       codegenOptions: codegenOptions,
       annotations: annotations,
       mockData: mockData,
+      onCaptureLiveScreenshot: onCaptureLiveScreenshot,
     ),
   );
 
@@ -91,12 +101,17 @@ class _DevLivePreviewDialogState extends State<DevLivePreviewDialog> {
     text: 'http://localhost:3000',
   );
   final BrowserLiveController _browserController = BrowserLiveController();
+  final GlobalKey _designBoundaryKey = GlobalKey();
   String? _activeLiveUrl;
   String? _urlError;
   double _onionOpacity = 0.45;
   bool _differenceBlend = false;
   double _overlayOffsetX = 0.0;
   double _overlayOffsetY = 0.0;
+  bool _computingPixelDiff = false;
+  DevBitmapPixelDiffResult? _pixelDiffResult;
+  bool _showHeatmapOverlay = false;
+  String? _pixelDiffError;
 
   @override
   void initState() {
@@ -127,8 +142,74 @@ class _DevLivePreviewDialogState extends State<DevLivePreviewDialog> {
     setState(() {
       _urlError = null;
       _activeLiveUrl = uri.toString();
+      _pixelDiffResult = null;
+      _showHeatmapOverlay = false;
+      _pixelDiffError = null;
     });
     _browserController.loadUrl(uri.toString());
+  }
+
+  Future<Uint8List?> _captureDesignPngBytes() async {
+    final renderObj = _designBoundaryKey.currentContext?.findRenderObject();
+    if (renderObj is! RenderRepaintBoundary) return null;
+    final ui.Image image = await renderObj.toImage(pixelRatio: 1.0);
+    try {
+      final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+      return byteData?.buffer.asUint8List();
+    } finally {
+      image.dispose();
+    }
+  }
+
+  Future<void> _computeBitmapPixelDiff() async {
+    if (_computingPixelDiff) return;
+    setState(() {
+      _computingPixelDiff = true;
+      _pixelDiffError = null;
+    });
+    try {
+      final designBytes = await _captureDesignPngBytes();
+      if (designBytes == null || designBytes.isEmpty) {
+        if (!mounted) return;
+        setState(() {
+          _pixelDiffError =
+              'Design preview surface is not ready to capture yet.';
+        });
+        return;
+      }
+      final liveBytes = widget.onCaptureLiveScreenshot != null
+          ? await widget.onCaptureLiveScreenshot!()
+          : await _browserController.captureScreenshot();
+      if (liveBytes == null || liveBytes.isEmpty) {
+        if (!mounted) return;
+        setState(() {
+          _pixelDiffError =
+              'Live screenshot unavailable. Load a local URL on Desktop (or attach a screenshot-capable preview) to compute bitmap pixel diff.';
+        });
+        return;
+      }
+      final result = DevBitmapPixelDiff.comparePngBytes(
+        designBytes,
+        liveBytes,
+        offsetX: _overlayOffsetX.round(),
+        offsetY: _overlayOffsetY.round(),
+      );
+      if (!mounted) return;
+      setState(() {
+        _pixelDiffResult = result;
+        _showHeatmapOverlay = true;
+        _pixelDiffError = null;
+      });
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _pixelDiffError = 'Pixel diff failed: $error';
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _computingPixelDiff = false);
+      }
+    }
   }
 
   DevCodeBundle _buildBundle(AppTokens tokens) {
@@ -423,9 +504,16 @@ class _DevLivePreviewDialogState extends State<DevLivePreviewDialog> {
   }
 
   Widget _buildLiveUrlOnionSkinView(BuildContext context, AppTokens tokens) {
+    final designBoundary = RepaintBoundary(
+      key: _designBoundaryKey,
+      child: _renderIrNode(widget.ir, isRoot: true),
+    );
+    final effectiveOpacity = _onionOpacity <= 0.005
+        ? 0.004
+        : _onionOpacity.clamp(0.0, 1.0);
     final overlayWidget = IgnorePointer(
       child: Opacity(
-        opacity: _onionOpacity.clamp(0.0, 1.0),
+        opacity: effectiveOpacity,
         child: Transform.translate(
           offset: Offset(_overlayOffsetX, _overlayOffsetY),
           child: _differenceBlend
@@ -434,12 +522,21 @@ class _DevLivePreviewDialogState extends State<DevLivePreviewDialog> {
                     Colors.white,
                     BlendMode.difference,
                   ),
-                  child: _renderIrNode(widget.ir, isRoot: true),
+                  child: designBoundary,
                 )
-              : _renderIrNode(widget.ir, isRoot: true),
+              : designBoundary,
         ),
       ),
     );
+
+    final diffResult = _pixelDiffResult;
+    final matchColor = diffResult == null
+        ? tokens.textMuted
+        : (diffResult.matchPercent >= 95.0
+              ? tokens.success
+              : (diffResult.matchPercent >= 80.0
+                    ? tokens.warning
+                    : tokens.danger));
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -496,7 +593,8 @@ class _DevLivePreviewDialogState extends State<DevLivePreviewDialog> {
           ),
         ],
         const SizedBox(height: AppSpacing.xs),
-        // Onion-Skin controls: Opacity slider, Difference blend, X/Y alignment, Quick ports
+        // Onion-Skin controls: Opacity slider, Difference blend, X/Y alignment,
+        // True Bitmap Pixel Diff & Heatmap toggle, Quick ports
         Wrap(
           spacing: AppSpacing.sm,
           runSpacing: AppSpacing.xs,
@@ -588,18 +686,35 @@ class _DevLivePreviewDialogState extends State<DevLivePreviewDialog> {
               ),
             ),
             UiIconButton(
+              key: const ValueKey('dev-onion-nudge-left'),
               icon: LucideIcons.chevronLeft,
               tooltip: 'Nudge design overlay left (-4px)',
               size: UiButtonSize.sm,
               onPressed: () => setState(() => _overlayOffsetX -= 4),
             ),
             UiIconButton(
+              key: const ValueKey('dev-onion-nudge-right'),
               icon: LucideIcons.chevronRight,
               tooltip: 'Nudge design overlay right (+4px)',
               size: UiButtonSize.sm,
               onPressed: () => setState(() => _overlayOffsetX += 4),
             ),
             UiIconButton(
+              key: const ValueKey('dev-onion-nudge-up'),
+              icon: LucideIcons.chevronUp,
+              tooltip: 'Nudge design overlay up (-4px)',
+              size: UiButtonSize.sm,
+              onPressed: () => setState(() => _overlayOffsetY -= 4),
+            ),
+            UiIconButton(
+              key: const ValueKey('dev-onion-nudge-down'),
+              icon: LucideIcons.chevronDown,
+              tooltip: 'Nudge design overlay down (+4px)',
+              size: UiButtonSize.sm,
+              onPressed: () => setState(() => _overlayOffsetY += 4),
+            ),
+            UiIconButton(
+              key: const ValueKey('dev-onion-reset'),
               icon: LucideIcons.rotateCcw,
               tooltip: 'Reset overlay alignment',
               size: UiButtonSize.sm,
@@ -607,10 +722,108 @@ class _DevLivePreviewDialogState extends State<DevLivePreviewDialog> {
                 _overlayOffsetX = 0;
                 _overlayOffsetY = 0;
                 _onionOpacity = 0.45;
+                _showHeatmapOverlay = false;
               }),
             ),
+            if (_overlayOffsetX != 0 || _overlayOffsetY != 0)
+              Text(
+                key: const ValueKey('dev-onion-offset-label'),
+                '(${_overlayOffsetX.round()}, ${_overlayOffsetY.round()})px',
+                style: AppTypography.mono(
+                  context,
+                  fontSize: 10.5,
+                  color: tokens.textMuted,
+                ).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+              ),
+            UiButton(
+              key: const ValueKey('dev-compute-pixel-diff-btn'),
+              size: UiButtonSize.sm,
+              variant: UiButtonVariant.outline,
+              onPressed: _computingPixelDiff ? null : _computeBitmapPixelDiff,
+              prefix: _computingPixelDiff
+                  ? const UiProgressIndicator(
+                      semanticsLabel: 'Computing bitmap pixel diff',
+                    )
+                  : const Icon(LucideIcons.scan, size: 13),
+              child: Text(
+                _computingPixelDiff ? 'Diffing...' : 'Compute Pixel Diff %',
+              ),
+            ),
+            if (diffResult != null) ...[
+              Container(
+                key: const ValueKey('dev-pixel-diff-badge'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.sm,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: matchColor.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(tokens.controlRadius),
+                  border: Border.all(
+                    color: matchColor.withValues(alpha: 0.65),
+                    width: AppBorder.thin,
+                  ),
+                ),
+                child: Text(
+                  '${diffResult.matchPercent.toStringAsFixed(1)}% match · '
+                  '${diffResult.diffPixelCount}px diff',
+                  style:
+                      AppTypography.mono(
+                        context,
+                        fontSize: 10.5,
+                        color: matchColor,
+                        fontWeight: FontWeight.w600,
+                      ).copyWith(
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                ),
+              ),
+              UiPressable(
+                key: const ValueKey('dev-toggle-heatmap-btn'),
+                borderRadius: BorderRadius.circular(tokens.controlRadius),
+                onTap: () =>
+                    setState(() => _showHeatmapOverlay = !_showHeatmapOverlay),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.sm,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: _showHeatmapOverlay
+                        ? tokens.accent.withValues(alpha: 0.16)
+                        : tokens.panel,
+                    borderRadius: BorderRadius.circular(tokens.controlRadius),
+                    border: Border.all(
+                      color: _showHeatmapOverlay
+                          ? tokens.accent
+                          : tokens.panelBorder,
+                      width: AppBorder.thin,
+                    ),
+                  ),
+                  child: Text(
+                    _showHeatmapOverlay ? 'Heatmap: On' : 'Heatmap: Off',
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: _showHeatmapOverlay ? tokens.accent : tokens.text,
+                      fontWeight: _showHeatmapOverlay
+                          ? FontWeight.w600
+                          : FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
+        if (_pixelDiffError != null) ...[
+          const SizedBox(height: 4),
+          Text(
+            key: const ValueKey('dev-pixel-diff-error'),
+            _pixelDiffError!,
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: tokens.warning),
+          ),
+        ],
         const SizedBox(height: AppSpacing.xs),
         Expanded(
           child: Container(
@@ -645,7 +858,17 @@ class _DevLivePreviewDialogState extends State<DevLivePreviewDialog> {
                     url: _activeLiveUrl!,
                     controller: _browserController,
                   ),
-                if (_onionOpacity > 0.01) Center(child: overlayWidget),
+                Center(child: overlayWidget),
+                if (_showHeatmapOverlay && diffResult != null)
+                  IgnorePointer(
+                    child: Center(
+                      child: Image.memory(
+                        diffResult.heatmapPng,
+                        key: const ValueKey('dev-pixel-diff-heatmap-image'),
+                        fit: BoxFit.contain,
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),

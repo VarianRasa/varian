@@ -29,6 +29,7 @@ import 'bounded_zip.dart';
 import 'import_loss_report.dart';
 import 'pdf_editable_importer.dart';
 import 'pptx_editable_importer.dart';
+import 'svg_vector_importer.dart';
 
 /// Compressed-size ceiling applied at every import entry point before any
 /// decoder runs. ZIP-container formats additionally enforce
@@ -1049,18 +1050,30 @@ class ImportService {
 
   static ImportResult importFromSvg(String svg) {
     final source = svg.trim();
-    if (!source.startsWith('<svg') || !source.contains('</svg>')) {
+    if (source.isEmpty ||
+        !RegExp(r'<\s*svg\b', caseSensitive: false).hasMatch(source)) {
       return ImportResult(
         error: 'SVG source must contain a complete <svg> root.',
       );
     }
-    final unsafe = RegExp(
-      r'<\s*script\b|\bon[a-z]+\s*=|javascript\s*:',
-      caseSensitive: false,
-    ).hasMatch(source);
-    if (unsafe) {
+    if (SvgVectorImporter.isUnsafeSvg(source)) {
       return ImportResult(error: 'SVG contains active or unsafe content.');
     }
+
+    final vectorImport = SvgVectorImporter.importSvg(
+      source,
+      origin: const Offset(80, 80),
+    );
+    if (!vectorImport.isSuccess) {
+      return ImportResult(error: vectorImport.error);
+    }
+    if (vectorImport.nodes.isNotEmpty) {
+      return ImportResult(
+        nodes: vectorImport.nodes,
+        lossReport: vectorImport.lossReport,
+      );
+    }
+
     final bytes = Uint8List.fromList(utf8.encode(source));
     final nodeId = const Uuid().v4();
     return ImportResult(
@@ -1082,12 +1095,14 @@ class ImportService {
         ),
       ],
       transientPayloadBytes: {nodeId: bytes},
-      lossReport: const ImportLossReport(
+      lossReport: ImportLossReport(
         format: ImportSourceFormat.svg,
-        preserved: ['Original SVG bytes'],
+        preserved: const ['Original SVG bytes'],
         lossy: [
-          'SVG is preserved as a file card, not decomposed into editable vectors.',
+          ...vectorImport.lossReport.lossy,
+          'No editable vector geometry could be extracted; preserved as a file card.',
         ],
+        unsupported: vectorImport.lossReport.unsupported,
       ),
     );
   }
