@@ -86,6 +86,7 @@ import 'package:varian/features/canvas/domain/canva_template_catalog.dart';
 import 'package:varian/features/canvas/domain/deck_template_composer.dart';
 import 'package:varian/features/canvas/domain/atelier_html_importer.dart';
 import 'package:varian/features/canvas/domain/dev_framework_codegen.dart';
+import 'package:varian/features/dev_studio/presentation/dev_workspace_terminal_drawer.dart';
 import 'package:varian/features/dev_studio/state/dev_studio_provider.dart';
 import 'package:varian/features/canvas/domain/motion_clip_exporter.dart';
 import 'package:varian/features/canvas/domain/motion_timeline_engine.dart';
@@ -507,6 +508,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   bool _isMotionExporting = false;
   bool _isDeckExporting = false;
   bool _isImportingPowerPoint = false;
+  WorkspaceStudioMode _previousStudioBeforeDev = WorkspaceStudioMode.canvas;
   double? _leftStudioWidth;
   double? _leftStudioDragWidth;
   bool _isResizingLeftStudio = false;
@@ -6553,8 +6555,76 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       return true;
     }
     if (!primaryModifier && shift && !alt && key == LogicalKeyboardKey.keyD) {
-      ref.read(activeToolProvider.notifier).setTool(CanvasTool.highlight);
+      final currentStudio = ref.read(workspaceStudioModeProvider);
+      if (currentStudio == WorkspaceStudioMode.dev) {
+        ref.read(workspaceStudioModeProvider.notifier).state =
+            _previousStudioBeforeDev;
+      } else {
+        _previousStudioBeforeDev = currentStudio;
+        ref.read(workspaceStudioModeProvider.notifier).state =
+            WorkspaceStudioMode.dev;
+      }
       return true;
+    }
+    if (ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.dev) {
+      if (!primaryModifier &&
+          !shift &&
+          !alt &&
+          (key == LogicalKeyboardKey.bracketLeft ||
+              key == LogicalKeyboardKey.bracketRight)) {
+        final values = WorkspaceDevFramework.values;
+        final current = ref.read(workspaceDevFrameworkProvider);
+        final idx = values.indexOf(current);
+        final delta = key == LogicalKeyboardKey.bracketRight ? 1 : -1;
+        final next = values[(idx + delta + values.length) % values.length];
+        ref.read(workspaceDevFrameworkProvider.notifier).state = next;
+        return true;
+      }
+      if (!primaryModifier && !shift && !alt) {
+        const devTabKeys = [
+          LogicalKeyboardKey.digit1,
+          LogicalKeyboardKey.digit2,
+          LogicalKeyboardKey.digit3,
+          LogicalKeyboardKey.digit4,
+          LogicalKeyboardKey.digit5,
+        ];
+        final tabIdx = devTabKeys.indexOf(key);
+        if (tabIdx >= 0 && tabIdx < DevStudioRailTab.values.length) {
+          ref.read(devStudioActiveTabProvider.notifier).state =
+              DevStudioRailTab.values[tabIdx];
+          return true;
+        }
+      }
+      if (!primaryModifier && shift && !alt && key == LogicalKeyboardKey.keyL) {
+        final locked = ref.read(devReadSafeLockProvider);
+        ref.read(devReadSafeLockProvider.notifier).state = !locked;
+        return true;
+      }
+      if (primaryModifier && shift && !alt && key == LogicalKeyboardKey.keyP) {
+        final open = ref.read(devTerminalDrawerOpenProvider);
+        ref.read(devTerminalDrawerOpenProvider.notifier).state = !open;
+        return true;
+      }
+      if (primaryModifier && shift && !alt && key == LogicalKeyboardKey.keyC) {
+        final allNodes = ref.read(documentNodesProvider);
+        final selectedIds = ref.read(selectionProvider);
+        final target = selectedIds.isEmpty
+            ? null
+            : allNodes.where((n) => n.id == selectedIds.first).firstOrNull;
+        final fw = ref.read(workspaceDevFrameworkProvider);
+        final generated = DevFrameworkCodegen.generateCode(
+          fw,
+          target,
+          allNodes: allNodes,
+          designTokens: ref.read(designTokenSetProvider),
+          meta: ref.read(devStudioMetaProvider),
+          options: ref.read(devCodegenOptionsProvider),
+          motionTimeline: ref.read(motionTimelineProvider),
+        );
+        Clipboard.setData(ClipboardData(text: generated));
+        showUiToast(context, '${fw.label} code copied');
+        return true;
+      }
     }
     if (!primaryModifier && shift && !alt && key == LogicalKeyboardKey.keyK) {
       ref.read(activeToolProvider.notifier).setTool(CanvasTool.laser);
@@ -18153,6 +18223,62 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                   selectedIds,
                                                 ),
                                               ),
+                                            )
+                                          : studioMode ==
+                                                    WorkspaceStudioMode.dev &&
+                                                !focusMode &&
+                                                ref.watch(
+                                                  devTerminalDrawerOpenProvider,
+                                                )
+                                          ? Builder(
+                                              builder: (drawerContext) {
+                                                final devFw = ref.watch(
+                                                  workspaceDevFrameworkProvider,
+                                                );
+                                                final devTarget =
+                                                    selectedIds.isEmpty
+                                                    ? null
+                                                    : nodes
+                                                          .where(
+                                                            (n) =>
+                                                                n.id ==
+                                                                selectedIds
+                                                                    .first,
+                                                          )
+                                                          .firstOrNull;
+                                                final devCode =
+                                                    DevFrameworkCodegen.generateCode(
+                                                      devFw,
+                                                      devTarget,
+                                                      allNodes: nodes,
+                                                      designTokens:
+                                                          designTokens,
+                                                      meta: ref.watch(
+                                                        devStudioMetaProvider,
+                                                      ),
+                                                      options: ref.watch(
+                                                        devCodegenOptionsProvider,
+                                                      ),
+                                                      motionTimeline: ref.watch(
+                                                        motionTimelineProvider,
+                                                      ),
+                                                    );
+                                                return Theme(
+                                                  data: blueprintChromeTheme,
+                                                  child: DevWorkspaceTerminalDrawer(
+                                                    framework: devFw,
+                                                    generatedCode: devCode,
+                                                    onClose: () =>
+                                                        ref
+                                                                .read(
+                                                                  devTerminalDrawerOpenProvider
+                                                                      .notifier,
+                                                                )
+                                                                .state =
+                                                            false,
+                                                  ),
+                                                );
+                                              },
                                             )
                                           : const SizedBox(
                                               width: double.infinity,

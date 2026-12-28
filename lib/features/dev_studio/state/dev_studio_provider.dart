@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../data/dev_local_workspace_bridge.dart';
 import '../domain/dev_assets_and_schemas.dart';
 import '../domain/dev_recursive_codegen.dart';
 import '../domain/dev_studio_models.dart';
@@ -80,6 +81,13 @@ final devSchemaTargetProvider = StateProvider<DevSchemaTarget>(
 final devMcpClientPresetProvider = StateProvider<DevMcpClientPreset>(
   (ref) => DevMcpClientPreset.cursor,
 );
+
+/// Whether the embedded bottom Dev Workspace & Terminal drawer is open.
+final devTerminalDrawerOpenProvider = StateProvider<bool>((ref) => false);
+
+/// Linked local repository profile detected on Desktop.
+final devLocalWorkspaceProfileProvider =
+    StateProvider<DevLocalWorkspaceProfile?>((ref) => null);
 
 /// Document-scoped Dev Studio metadata (statuses, annotations, Code Connect,
 /// snapshots, mock payloads, checklists) synchronized with `CanvasDocument.metadata['devStudio']`.

@@ -1,5 +1,8 @@
+import 'dart:io';
+
 import 'package:archive/archive.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -16,6 +19,7 @@ import 'package:varian/features/canvas/presentation/widgets/canvas_editor_surfac
 import 'package:varian/features/canvas/presentation/widgets/upcoming_studio_views.dart';
 import 'package:varian/features/canvas/state/design_token_provider.dart';
 import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
+import 'package:varian/features/dev_studio/data/dev_local_workspace_bridge.dart';
 import 'package:varian/features/dev_studio/domain/dev_assets_and_schemas.dart';
 import 'package:varian/features/dev_studio/domain/dev_ast_code_importer.dart';
 import 'package:varian/features/dev_studio/domain/dev_layout_ir.dart';
@@ -844,4 +848,220 @@ void main() {
       },
     );
   });
+
+  group(
+    'Power-user additions: Local Repo Bridge, Live URL Onion-Skin & Global Shortcuts',
+    () {
+      test(
+        'DevCommandPolicy blocks unsafe commands and path traversal, allows safe CLI tools',
+        () {
+          expect(DevCommandPolicy.parseCommand('git status -sb').error, isNull);
+          expect(
+            DevCommandPolicy.parseCommand('flutter analyze').error,
+            isNull,
+          );
+          expect(
+            DevCommandPolicy.parseCommand('git status && rm -rf /').error,
+            isNotNull,
+          );
+          expect(
+            DevCommandPolicy.parseCommand('powershell -c whoami').error,
+            isNotNull,
+          );
+          expect(
+            DevCommandPolicy.validateRelativePath('lib/widgets/card.dart'),
+            isNull,
+          );
+          expect(
+            DevCommandPolicy.validateRelativePath('../escape.dart'),
+            isNotNull,
+          );
+          expect(
+            DevCommandPolicy.validateRelativePath('.git/config'),
+            isNotNull,
+          );
+          expect(
+            DevCommandPolicy.validateRelativePath('/etc/passwd'),
+            isNotNull,
+          );
+        },
+      );
+
+      test(
+        'DevLocalWorkspaceBridge detects stack, plans diff, and writes atomically in temp repo',
+        () async {
+          expect(DevLocalWorkspaceBridge.isSupported, isTrue);
+          final tempDir = await Directory.systemTemp.createTemp(
+            'varian_dev_repo_',
+          );
+          addTearDown(() async {
+            if (await tempDir.exists()) {
+              await tempDir.delete(recursive: true);
+            }
+          });
+
+          await File(
+            '${tempDir.path}/pubspec.yaml',
+          ).writeAsString('name: demo\n');
+          final profile = await DevLocalWorkspaceBridge.inspectWorkspace(
+            tempDir.path,
+          );
+          expect(profile.detectedFramework, WorkspaceDevFramework.flutter);
+
+          final plan = await DevLocalWorkspaceBridge.planWrite(
+            rootPath: tempDir.path,
+            relativePath: 'lib/widgets/demo_card.dart',
+            content: 'class DemoCard {}\n',
+          );
+          expect(plan.existedBefore, isFalse);
+          expect(plan.addedLines, greaterThan(0));
+
+          await DevLocalWorkspaceBridge.applyWrite(plan);
+          final written = await File(
+            '${tempDir.path}/lib/widgets/demo_card.dart',
+          ).readAsString();
+          expect(written, 'class DemoCard {}\n');
+        },
+      );
+
+      testWidgets(
+        'DevLivePreviewDialog validates external URLs and toggles Pixel Onion-Skin Diff controls',
+        (tester) async {
+          tester.view.physicalSize = const Size(1280, 860);
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(tester.view.reset);
+
+          final ir = DevLayoutIrBuilder.build(root: null, allNodes: const []);
+
+          await tester.pumpWidget(
+            ProviderScope(
+              child: testApp(
+                Scaffold(
+                  body: DevLivePreviewDialog(
+                    ir: ir,
+                    framework: WorkspaceDevFramework.react,
+                    tokenSet: const DesignTokenSet(),
+                    codegenOptions: const DevCodegenOptions(),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          await tester.tap(
+            find.byKey(const ValueKey('dev-preview-mode-liveUrl')),
+          );
+          await tester.pumpAndSettle();
+
+          // Reject unsafe javascript: URL
+          await tester.enterText(
+            find.byKey(const ValueKey('dev-live-url-input')),
+            'javascript:alert(1)',
+          );
+          await tester.tap(find.byKey(const ValueKey('dev-live-url-load-btn')));
+          await tester.pumpAndSettle();
+          expect(
+            find.textContaining('valid http:// or https://'),
+            findsOneWidget,
+          );
+
+          // Toggle Pixel Diff Mode
+          await tester.tap(find.byKey(const ValueKey('dev-onion-diff-blend')));
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+        },
+      );
+
+      testWidgets(
+        'CanvasEditorSurface supports Shift+D toggle, [/] framework cycle, 1-5 tabs, Shift+L lock, and Dev Terminal Drawer',
+        (tester) async {
+          tester.view.physicalSize = const Size(1440, 900);
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(tester.view.reset);
+
+          final container = ProviderContainer();
+          addTearDown(container.dispose);
+
+          await tester.pumpWidget(
+            UncontrolledProviderScope(
+              container: container,
+              child: testApp(
+                const CanvasEditorSurface(
+                  projectId: 'dev-shortcuts-surface-test',
+                  services: CanvasEditorServices.embedded,
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(
+            container.read(workspaceStudioModeProvider),
+            WorkspaceStudioMode.canvas,
+          );
+
+          // Shift+D enters Dev Studio
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+          await tester.pumpAndSettle();
+          expect(
+            container.read(workspaceStudioModeProvider),
+            WorkspaceStudioMode.dev,
+          );
+
+          // ] cycles framework forward
+          final initialFw = container.read(workspaceDevFrameworkProvider);
+          await tester.sendKeyEvent(LogicalKeyboardKey.bracketRight);
+          await tester.pumpAndSettle();
+          expect(
+            container.read(workspaceDevFrameworkProvider),
+            isNot(initialFw),
+          );
+
+          // [ cycles framework back
+          await tester.sendKeyEvent(LogicalKeyboardKey.bracketLeft);
+          await tester.pumpAndSettle();
+          expect(container.read(workspaceDevFrameworkProvider), initialFw);
+
+          // Digit 3 switches directly to Tokens tab
+          await tester.sendKeyEvent(LogicalKeyboardKey.digit3);
+          await tester.pumpAndSettle();
+          expect(
+            container.read(devStudioActiveTabProvider),
+            DevStudioRailTab.tokens,
+          );
+
+          // Shift+L toggles Read-Safe Lock
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.keyL);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+          await tester.pumpAndSettle();
+          expect(container.read(devReadSafeLockProvider), isTrue);
+
+          // Toggle embedded Dev Workspace / Terminal Drawer
+          await tester.tap(
+            find.byKey(const ValueKey('dev-toggle-terminal-drawer')),
+          );
+          await tester.pumpAndSettle();
+          expect(
+            find.byKey(const ValueKey('dev-workspace-terminal-drawer')),
+            findsOneWidget,
+          );
+
+          // Shift+D exits Dev Studio back to Canvas
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+          await tester.pumpAndSettle();
+          expect(
+            container.read(workspaceStudioModeProvider),
+            WorkspaceStudioMode.canvas,
+          );
+          expect(tester.takeException(), isNull);
+        },
+      );
+    },
+  );
 }

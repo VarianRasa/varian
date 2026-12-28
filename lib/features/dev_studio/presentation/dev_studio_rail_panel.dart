@@ -360,6 +360,21 @@ class _DevStudioRailPanelState extends ConsumerState<DevStudioRailPanel> {
                       ),
                       const Spacer(),
                       UiIconButton(
+                        key: const ValueKey('dev-toggle-terminal-drawer'),
+                        icon: LucideIcons.terminal,
+                        tooltip:
+                            'Toggle Local Repo Writer & Dev Terminal drawer (Ctrl+Shift+P)',
+                        selected: ref.watch(devTerminalDrawerOpenProvider),
+                        size: UiButtonSize.sm,
+                        onPressed: () {
+                          final open = ref.read(devTerminalDrawerOpenProvider);
+                          ref
+                                  .read(devTerminalDrawerOpenProvider.notifier)
+                                  .state =
+                              !open;
+                        },
+                      ),
+                      UiIconButton(
                         key: const ValueKey('dev-open-live-preview'),
                         icon: LucideIcons.play,
                         tooltip: 'Open Live Preview & Multi-File Bundle',

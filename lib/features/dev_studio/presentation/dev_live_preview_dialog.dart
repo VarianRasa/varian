@@ -9,6 +9,7 @@ import '../../../app/theme.dart';
 import '../../../app/widgets/ui_primitives.dart';
 import '../../../domain/models/design_tokens.dart';
 import '../../../domain/models/node_payload.dart';
+import '../../browser/presentation/widgets/browser_live_view.dart';
 import '../../canvas/state/workspace_studio_provider.dart';
 import '../../export/data/export_file_saver.dart';
 import '../domain/dev_layout_ir.dart';
@@ -29,7 +30,7 @@ enum _PreviewViewportPreset {
   const _PreviewViewportPreset(this.label, this.width);
 }
 
-enum _PreviewMode { visual, files, html }
+enum _PreviewMode { visual, liveUrl, files, html }
 
 /// Interactive Live Preview, Multi-File Bundle Explorer, and ZIP Exporter
 /// dialog opened from Dev Studio.
@@ -85,10 +86,49 @@ class _DevLivePreviewDialogState extends State<DevLivePreviewDialog> {
   late String _selectedFile;
   bool _exportingZip = false;
 
+  // Live URL + Pixel Onion-Skin Diff state
+  final TextEditingController _urlCtrl = TextEditingController(
+    text: 'http://localhost:3000',
+  );
+  final BrowserLiveController _browserController = BrowserLiveController();
+  String? _activeLiveUrl;
+  String? _urlError;
+  double _onionOpacity = 0.45;
+  bool _differenceBlend = false;
+  double _overlayOffsetX = 0.0;
+  double _overlayOffsetY = 0.0;
+
   @override
   void initState() {
     super.initState();
     _selectedFile = '';
+  }
+
+  @override
+  void dispose() {
+    _urlCtrl.dispose();
+    _browserController.detach();
+    super.dispose();
+  }
+
+  void _loadExternalUrl([String? overrideUrl]) {
+    final raw = (overrideUrl ?? _urlCtrl.text).trim();
+    final uri = Uri.tryParse(raw);
+    if (uri == null ||
+        (uri.scheme != 'http' && uri.scheme != 'https') ||
+        uri.host.isEmpty) {
+      setState(() {
+        _urlError =
+            'Enter a valid http:// or https:// URL (e.g. http://localhost:3000).';
+      });
+      return;
+    }
+    if (overrideUrl != null) _urlCtrl.text = raw;
+    setState(() {
+      _urlError = null;
+      _activeLiveUrl = uri.toString();
+    });
+    _browserController.loadUrl(uri.toString());
   }
 
   DevCodeBundle _buildBundle(AppTokens tokens) {
@@ -207,6 +247,7 @@ class _DevLivePreviewDialogState extends State<DevLivePreviewDialog> {
                       child: Text(
                         switch (mode) {
                           _PreviewMode.visual => 'Visual Sandbox',
+                          _PreviewMode.liveUrl => 'Live URL Diff',
                           _PreviewMode.files =>
                             'Multi-File (${fileNames.length})',
                           _PreviewMode.html => 'Standalone HTML',
@@ -324,6 +365,10 @@ class _DevLivePreviewDialogState extends State<DevLivePreviewDialog> {
             Expanded(
               child: switch (_mode) {
                 _PreviewMode.visual => _buildVisualSandbox(context, tokens),
+                _PreviewMode.liveUrl => _buildLiveUrlOnionSkinView(
+                  context,
+                  tokens,
+                ),
                 _PreviewMode.files => _buildMultiFileView(
                   context,
                   tokens,
@@ -374,6 +419,238 @@ class _DevLivePreviewDialogState extends State<DevLivePreviewDialog> {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildLiveUrlOnionSkinView(BuildContext context, AppTokens tokens) {
+    final overlayWidget = IgnorePointer(
+      child: Opacity(
+        opacity: _onionOpacity.clamp(0.0, 1.0),
+        child: Transform.translate(
+          offset: Offset(_overlayOffsetX, _overlayOffsetY),
+          child: _differenceBlend
+              ? ColorFiltered(
+                  colorFilter: const ColorFilter.mode(
+                    Colors.white,
+                    BlendMode.difference,
+                  ),
+                  child: _renderIrNode(widget.ir, isRoot: true),
+                )
+              : _renderIrNode(widget.ir, isRoot: true),
+        ),
+      ),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // URL input + Load + Quick Localhost Ports
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                key: const ValueKey('dev-live-url-input'),
+                controller: _urlCtrl,
+                onSubmitted: (_) => _loadExternalUrl(),
+                style: AppTypography.mono(
+                  context,
+                  fontSize: 11.5,
+                  color: tokens.text,
+                ),
+                decoration: const InputDecoration(
+                  isDense: true,
+                  hintText: 'http://localhost:3000 or https://staging.app',
+                  border: OutlineInputBorder(),
+                  contentPadding: EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 8,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: AppSpacing.xs),
+            UiButton(
+              key: const ValueKey('dev-live-url-load-btn'),
+              size: UiButtonSize.sm,
+              onPressed: () => _loadExternalUrl(),
+              child: const Text('Load URL'),
+            ),
+            if (_activeLiveUrl != null) ...[
+              const SizedBox(width: AppSpacing.xs),
+              UiIconButton(
+                icon: LucideIcons.refreshCw,
+                tooltip: 'Reload live URL',
+                size: UiButtonSize.sm,
+                onPressed: () => _browserController.reload(),
+              ),
+            ],
+          ],
+        ),
+        if (_urlError != null) ...[
+          const SizedBox(height: 4),
+          Text(
+            _urlError!,
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: tokens.danger),
+          ),
+        ],
+        const SizedBox(height: AppSpacing.xs),
+        // Onion-Skin controls: Opacity slider, Difference blend, X/Y alignment, Quick ports
+        Wrap(
+          spacing: AppSpacing.sm,
+          runSpacing: AppSpacing.xs,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            for (final port in const ['3000', '5173', '20131'])
+              UiPressable(
+                borderRadius: BorderRadius.circular(tokens.controlRadius),
+                onTap: () => _loadExternalUrl('http://127.0.0.1:$port'),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.sm,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.panel,
+                    borderRadius: BorderRadius.circular(tokens.controlRadius),
+                    border: Border.all(
+                      color: tokens.panelBorder,
+                      width: AppBorder.thin,
+                    ),
+                  ),
+                  child: Text(
+                    ':$port',
+                    style: AppTypography.mono(
+                      context,
+                      fontSize: 10.5,
+                      color: tokens.textMuted,
+                    ),
+                  ),
+                ),
+              ),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Onion ${(100 * _onionOpacity).round()}%',
+                  style:
+                      AppTypography.mono(
+                        context,
+                        fontSize: 10.5,
+                        color: tokens.text,
+                      ).copyWith(
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                ),
+                SizedBox(
+                  width: 110,
+                  child: Slider(
+                    key: const ValueKey('dev-onion-opacity-slider'),
+                    value: _onionOpacity,
+                    min: 0.0,
+                    max: 1.0,
+                    onChanged: (v) => setState(() => _onionOpacity = v),
+                  ),
+                ),
+              ],
+            ),
+            UiPressable(
+              key: const ValueKey('dev-onion-diff-blend'),
+              borderRadius: BorderRadius.circular(tokens.controlRadius),
+              onTap: () => setState(() => _differenceBlend = !_differenceBlend),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.sm,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: _differenceBlend
+                      ? tokens.accent.withValues(alpha: 0.16)
+                      : tokens.panel,
+                  borderRadius: BorderRadius.circular(tokens.controlRadius),
+                  border: Border.all(
+                    color: _differenceBlend
+                        ? tokens.accent
+                        : tokens.panelBorder,
+                    width: AppBorder.thin,
+                  ),
+                ),
+                child: Text(
+                  'Pixel Diff Mode',
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: _differenceBlend ? tokens.accent : tokens.text,
+                    fontWeight: _differenceBlend
+                        ? FontWeight.w600
+                        : FontWeight.w500,
+                  ),
+                ),
+              ),
+            ),
+            UiIconButton(
+              icon: LucideIcons.chevronLeft,
+              tooltip: 'Nudge design overlay left (-4px)',
+              size: UiButtonSize.sm,
+              onPressed: () => setState(() => _overlayOffsetX -= 4),
+            ),
+            UiIconButton(
+              icon: LucideIcons.chevronRight,
+              tooltip: 'Nudge design overlay right (+4px)',
+              size: UiButtonSize.sm,
+              onPressed: () => setState(() => _overlayOffsetX += 4),
+            ),
+            UiIconButton(
+              icon: LucideIcons.rotateCcw,
+              tooltip: 'Reset overlay alignment',
+              size: UiButtonSize.sm,
+              onPressed: () => setState(() {
+                _overlayOffsetX = 0;
+                _overlayOffsetY = 0;
+                _onionOpacity = 0.45;
+              }),
+            ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        Expanded(
+          child: Container(
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(
+              color: const Color(0xFF0B1120),
+              borderRadius: BorderRadius.circular(AppRadius.panel),
+              border: Border.all(
+                color: tokens.panelBorder,
+                width: AppBorder.thin,
+              ),
+            ),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (_activeLiveUrl == null)
+                  Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(AppSpacing.lg),
+                      child: Text(
+                        'Enter a local dev server URL (e.g. http://localhost:3000) and click Load URL to compare your live implementation underneath the canvas design with onion-skin opacity and pixel difference overlay.',
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: tokens.textMuted,
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  BrowserLiveView(
+                    key: ValueKey('dev-live-browser-$_activeLiveUrl'),
+                    url: _activeLiveUrl!,
+                    controller: _browserController,
+                  ),
+                if (_onionOpacity > 0.01) Center(child: overlayWidget),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 
