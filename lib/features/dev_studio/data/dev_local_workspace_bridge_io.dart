@@ -1,16 +1,41 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 
 import '../../canvas/state/workspace_studio_provider.dart';
+import '../../mutation_review/domain/mutation_plan.dart';
+import '../../terminal/data/terminal_session_io.dart';
 import '../../terminal/data/terminal_spawn.dart';
 import '../../terminal/domain/terminal_session.dart';
 import '../domain/dev_layout_ir.dart';
 import 'dev_local_workspace_bridge.dart';
 
-bool get isLocalWorkspaceSupported => true;
+bool _ioHooksRegistered = false;
+
+void _ensureIoHooksRegistered() {
+  if (_ioHooksRegistered) return;
+  _ioHooksRegistered = true;
+  DevLocalWorkspaceBridge.registerIoHooks(
+    applyMutationPlan: applyLocalWriteMutationPlan,
+    undoLastWrite: undoLocalLastWrite,
+    watchTerminalExit: _watchIoTerminalExit,
+  );
+}
+
+Future<int>? _watchIoTerminalExit(TerminalSession session) {
+  if (session is IoTerminalSession) {
+    return session.exitCode;
+  }
+  return null;
+}
+
+bool get isLocalWorkspaceSupported {
+  _ensureIoHooksRegistered();
+  return true;
+}
 
 Future<DevLocalWorkspaceProfile> inspectLocalWorkspace(String rootPath) async {
   final dir = Directory(rootPath);
@@ -140,24 +165,212 @@ Future<DevFileWritePlan> planLocalFileWrite({
 }
 
 Future<void> applyLocalFileWrite(DevFileWritePlan plan) async {
+  _ensureIoHooksRegistered();
+  final mutationPlan = DevLocalWorkspaceBridge.buildWriteMutationPlan(plan);
+  final result = await applyLocalWriteMutationPlan(
+    mutationPlan,
+    rootPath: plan.rootPath,
+    journal: DevLocalWorkspaceBridge.undoJournal,
+  );
+  switch (result) {
+    case MutationApplyApplied<DevWritePlan, DevWriteUndoEntry>():
+      return;
+    case MutationApplyRejected<DevWritePlan, DevWriteUndoEntry>(
+      reason: final reason,
+      detail: final detail,
+    ):
+      if (reason == MutationPlanRejectionReason.invalidPlanInput) {
+        throw ArgumentError(detail ?? reason.userMessage);
+      }
+      throw StateError(detail ?? reason.userMessage);
+  }
+}
+
+/// Applies a basis-guarded [MutationPlan<DevWritePlan>] on the local
+/// filesystem. Aborts with [MutationPlanRejectionReason.staleBasis] if the
+/// target file changed on disk since planning, and records a reversible
+/// [DevWriteUndoEntry] in [journal].
+Future<MutationApplyResult<DevWritePlan, DevWriteUndoEntry>>
+applyLocalWriteMutationPlan(
+  MutationPlan<DevWritePlan> plan, {
+  required String rootPath,
+  required DevWriteUndoJournal journal,
+}) async {
+  if (plan.bindings.isEmpty) {
+    return const MutationApplyRejected<DevWritePlan, DevWriteUndoEntry>(
+      MutationPlanRejectionReason.invalidPlanInput,
+      detail: 'Write mutation plan has no file write binding.',
+    );
+  }
+  final basisGuard = plan.basisGuard;
+  if (basisGuard is! CanvasFingerprintBasis) {
+    return const MutationApplyRejected<DevWritePlan, DevWriteUndoEntry>(
+      MutationPlanRejectionReason.invalidPlanInput,
+      detail: 'Write mutation plan requires a canonical basis fingerprint.',
+    );
+  }
+
+  final writePlan = plan.bindings.single;
   final validationError = DevCommandPolicy.validateRelativePath(
-    plan.relativePath,
+    writePlan.relativePath,
+  );
+  if (validationError != null) {
+    return MutationApplyRejected<DevWritePlan, DevWriteUndoEntry>(
+      MutationPlanRejectionReason.invalidPlanInput,
+      detail: validationError,
+    );
+  }
+
+  final rootDir = Directory(rootPath);
+  if (!await rootDir.exists()) {
+    return MutationApplyRejected<DevWritePlan, DevWriteUndoEntry>(
+      MutationPlanRejectionReason.invalidPlanInput,
+      detail: 'Workspace directory does not exist: $rootPath',
+    );
+  }
+
+  final canonicalRoot = await rootDir.resolveSymbolicLinks();
+  final normRel = writePlan.relativePath.trim().replaceAll('\\', '/');
+  final candidate = p.normalize(p.join(canonicalRoot, normRel));
+  if (!p.isWithin(canonicalRoot, candidate)) {
+    return const MutationApplyRejected<DevWritePlan, DevWriteUndoEntry>(
+      MutationPlanRejectionReason.invalidPlanInput,
+      detail: 'Target path escapes workspace root.',
+    );
+  }
+
+  // Reject symlink targets to prevent escaping the canonical root.
+  final existingType = FileSystemEntity.typeSync(candidate, followLinks: false);
+  if (existingType == FileSystemEntityType.link) {
+    return const MutationApplyRejected<DevWritePlan, DevWriteUndoEntry>(
+      MutationPlanRejectionReason.invalidPlanInput,
+      detail: 'Refusing to write through a symbolic link.',
+    );
+  }
+
+  final file = File(candidate);
+  // Check existing nearest ancestor directory does not escape canonicalRoot.
+  var probeDir = file.parent;
+  while (!await probeDir.exists()) {
+    final parent = probeDir.parent;
+    if (parent.path == probeDir.path) break;
+    probeDir = parent;
+  }
+  if (await probeDir.exists()) {
+    final resolvedAncestor = await probeDir.resolveSymbolicLinks();
+    if (resolvedAncestor != canonicalRoot &&
+        !p.isWithin(canonicalRoot, resolvedAncestor)) {
+      return const MutationApplyRejected<DevWritePlan, DevWriteUndoEntry>(
+        MutationPlanRejectionReason.invalidPlanInput,
+        detail: 'Target directory resolves outside workspace root.',
+      );
+    }
+  }
+
+  // Enforce pre-write basis fingerprint verification against live disk state.
+  final existedNow = existingType == FileSystemEntityType.file;
+  Uint8List? previousBytes;
+  String currentContent = '';
+  if (existedNow) {
+    previousBytes = await file.readAsBytes();
+    currentContent = utf8.decode(previousBytes, allowMalformed: true);
+  } else if (existingType != FileSystemEntityType.notFound) {
+    return MutationApplyRejected<DevWritePlan, DevWriteUndoEntry>(
+      MutationPlanRejectionReason.invalidPlanInput,
+      detail: 'Target path is not a regular file: $normRel',
+    );
+  }
+
+  final liveBasis = DevLocalWorkspaceBridge.computeWriteBasisFingerprint(
+    relativePath: normRel,
+    existedBefore: existedNow,
+    previousContent: currentContent,
+  );
+  if (liveBasis != basisGuard.fingerprint) {
+    return MutationApplyRejected<DevWritePlan, DevWriteUndoEntry>(
+      MutationPlanRejectionReason.staleBasis,
+      detail:
+          'Target file changed on disk since planning ($normRel). '
+          'Refresh diff preview before writing.',
+    );
+  }
+
+  try {
+    await file.parent.create(recursive: true);
+    // Atomic temp-file write + rename inside the same directory.
+    final tmp = File(
+      '$candidate.varian.${DateTime.now().microsecondsSinceEpoch}.tmp',
+    );
+    await tmp.writeAsString(writePlan.nextContent, flush: true);
+    await tmp.rename(candidate);
+
+    final undoEntry = DevWriteUndoEntry(
+      planId: plan.id,
+      rootPath: canonicalRoot,
+      relativePath: normRel,
+      resolvedPath: candidate,
+      existedBefore: existedNow,
+      previousBytes: previousBytes,
+      appliedAt: DateTime.now().toUtc(),
+    );
+    journal.record(undoEntry);
+    return MutationApplyApplied<DevWritePlan, DevWriteUndoEntry>(undoEntry);
+  } on Object catch (error) {
+    return MutationApplyRejected<DevWritePlan, DevWriteUndoEntry>(
+      MutationPlanRejectionReason.applyFailed,
+      detail: 'Failed to write $normRel: $error',
+    );
+  }
+}
+
+/// Restores the most recent [DevWriteUndoEntry] recorded in [journal]:
+/// writes back the exact [DevWriteUndoEntry.previousBytes] if the file existed
+/// before, or deletes the newly created file otherwise.
+Future<DevWriteUndoEntry?> undoLocalLastWrite({
+  required DevWriteUndoJournal journal,
+}) async {
+  final entry = journal.popLatest();
+  if (entry == null) return null;
+
+  final validationError = DevCommandPolicy.validateRelativePath(
+    entry.relativePath,
   );
   if (validationError != null) {
     throw ArgumentError(validationError);
   }
-  final rootDir = Directory(plan.rootPath);
-  final canonicalRoot = await rootDir.resolveSymbolicLinks();
-  final candidate = p.normalize(p.join(canonicalRoot, plan.relativePath));
-  if (!p.isWithin(canonicalRoot, candidate)) {
-    throw ArgumentError('Target path escapes workspace root.');
+
+  final rootDir = Directory(entry.rootPath);
+  if (!await rootDir.exists()) {
+    throw FileSystemException(
+      'Workspace directory does not exist.',
+      entry.rootPath,
+    );
   }
+  final canonicalRoot = await rootDir.resolveSymbolicLinks();
+  final candidate = p.normalize(p.join(canonicalRoot, entry.relativePath));
+  if (!p.isWithin(canonicalRoot, candidate)) {
+    throw ArgumentError('Undo target path escapes workspace root.');
+  }
+
+  final entityType = FileSystemEntity.typeSync(candidate, followLinks: false);
+  if (entityType == FileSystemEntityType.link) {
+    throw StateError('Refusing to undo through a symbolic link.');
+  }
+
   final file = File(candidate);
-  await file.parent.create(recursive: true);
-  // Atomic temp-file write + rename inside the same directory.
-  final tmp = File('$candidate.varian.tmp');
-  await tmp.writeAsString(plan.nextContent, flush: true);
-  await tmp.rename(candidate);
+  if (entry.existedBefore) {
+    await file.parent.create(recursive: true);
+    final tmp = File(
+      '$candidate.varian.undo.${DateTime.now().microsecondsSinceEpoch}.tmp',
+    );
+    await tmp.writeAsBytes(entry.previousBytes ?? Uint8List(0), flush: true);
+    await tmp.rename(candidate);
+  } else {
+    if (await file.exists()) {
+      await file.delete();
+    }
+  }
+  return entry;
 }
 
 Future<DevCommandRunResult> runLocalDevCommand({
