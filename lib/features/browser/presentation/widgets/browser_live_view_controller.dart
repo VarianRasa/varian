@@ -24,6 +24,7 @@ class BrowserLiveController {
   Future<void> Function()? _reload;
   Future<void> Function()? _stop;
   Future<void> Function(String url)? _loadUrl;
+  Future<void> Function(String html, {String? baseUrl})? _loadHtml;
   Future<List<String>> Function()? _extractImages;
   Future<Uint8List?> Function({Rect? clip})? _captureScreenshot;
   Future<BrowserSnapshotResult?> Function()? _captureFullPage;
@@ -56,6 +57,7 @@ class BrowserLiveController {
     Future<void> Function()? reload,
     Future<void> Function()? stop,
     Future<void> Function(String url)? loadUrl,
+    Future<void> Function(String html, {String? baseUrl})? loadHtml,
     Future<List<String>> Function()? extractImages,
     Future<Uint8List?> Function({Rect? clip})? captureScreenshot,
     Future<BrowserSnapshotResult?> Function()? captureFullPage,
@@ -65,6 +67,7 @@ class BrowserLiveController {
     _reload = reload;
     _stop = stop;
     _loadUrl = loadUrl;
+    _loadHtml = loadHtml;
     _extractImages = extractImages;
     _captureScreenshot = captureScreenshot;
     _captureFullPage = captureFullPage;
@@ -80,6 +83,7 @@ class BrowserLiveController {
     _reload = null;
     _stop = null;
     _loadUrl = null;
+    _loadHtml = null;
     _extractImages = null;
     _captureScreenshot = null;
     _captureFullPage = null;
@@ -97,6 +101,19 @@ class BrowserLiveController {
   Future<void> reload() async => _reload?.call();
   Future<void> stop() async => _stop?.call();
   Future<void> loadUrl(String url) async => _loadUrl?.call(url);
+
+  /// Loads raw [html] into the attached browser surface. Uses the dedicated
+  /// HTML loader when attached, otherwise encodes a UTF-8 `data:text/html`
+  /// payload and forwards it to [loadUrl].
+  Future<void> loadHtml(String html, {String? baseUrl}) async {
+    final customLoader = _loadHtml;
+    if (customLoader != null) {
+      await customLoader(html, baseUrl: baseUrl);
+      return;
+    }
+    final dataUri = 'data:text/html;charset=utf-8,${Uri.encodeComponent(html)}';
+    await loadUrl(dataUri);
+  }
 
   Future<List<String>> extractPageImages() async {
     final fn = _extractImages;
