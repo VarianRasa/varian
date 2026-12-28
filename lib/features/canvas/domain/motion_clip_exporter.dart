@@ -14,6 +14,7 @@ import '../../../domain/models/node.dart';
 import '../../../domain/models/node_payload.dart';
 import '../../../domain/models/viewport.dart';
 import '../../export/data/export_file_saver.dart';
+import '../../export/video_export_worker.dart';
 import '../presentation/painters/canvas_painter.dart';
 import '../presentation/painters/grid_painter.dart';
 import '../utils/canvas_image_cache.dart';
@@ -21,6 +22,8 @@ import 'motion_timeline_engine.dart';
 
 /// Export format supported by Motion Studio.
 enum MotionExportFormat {
+  mp4('MP4 Video', 'mp4', 'video/mp4'),
+  webm('WebM Video', 'webm', 'video/webm'),
   gif('Animated GIF', 'gif', 'image/gif'),
   pngSequenceZip('PNG Sequence (ZIP)', 'zip', 'application/zip'),
   jsonSpec('Motion Spec (JSON)', 'json', 'application/json');
@@ -30,6 +33,16 @@ enum MotionExportFormat {
   final String mimeType;
 
   const MotionExportFormat(this.label, this.extension, this.mimeType);
+
+  /// Returns the underlying [VideoExportFormat] when this format is encoded by
+  /// [VideoExportWorker], or `null` for GIF, PNG ZIP, and JSON exports.
+  VideoExportFormat? get videoFormat => switch (this) {
+    MotionExportFormat.mp4 => VideoExportFormat.mp4,
+    MotionExportFormat.webm => VideoExportFormat.webm,
+    _ => null,
+  };
+
+  bool get isVideo => videoFormat != null;
 }
 
 /// Resolution preset for rendered motion exports.
@@ -52,19 +65,166 @@ class MotionExportResult {
   final MotionExportFormat format;
   final int frameCount;
   final int byteLength;
+  final bool unavailable;
+  final String? errorMessage;
+  final String? recommendedFallback;
 
   const MotionExportResult({
     required this.outcome,
     this.format = MotionExportFormat.gif,
     required this.frameCount,
     required this.byteLength,
+    this.unavailable = false,
+    this.errorMessage,
+    this.recommendedFallback,
   });
 }
 
-/// Renders animated Canvas Motion frames offscreen into looping GIFs,
-/// PNG frame sequence ZIP archives, or JSON motion specs.
+/// Renders animated Canvas Motion frames offscreen into MP4/WebM video clips,
+/// looping GIFs, PNG frame sequence ZIP archives, or JSON motion specs.
 class MotionClipExporter {
   const MotionClipExporter._();
+
+  /// Renders animated PNG frames with even-clamped dimensions and delegates
+  /// video encoding to [VideoExportWorker], then saves via [ExportFileSaver].
+  static Future<MotionExportResult> exportVideo({
+    required List<CanvasNode> baseNodes,
+    required List<CanvasEdge> edges,
+    required MotionTimelineState timeline,
+    required VideoExportFormat format,
+    VideoExportWorker? worker,
+    String? configuredFfmpegPath,
+    CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
+    DesignTokenSet? designTokens,
+    CanvasImageCache? imageCache,
+    int exportFps = 24,
+    int maxWidth = 1280,
+    int maxHeight = 720,
+    int maxFrames = 360,
+    Uint8List? audioBytes,
+    String? audioMimeType,
+    ExportFileSaver? fileSaver,
+    void Function(double progress, String stage)? onProgress,
+    bool Function()? isCancelled,
+  }) async {
+    final motionFormat = switch (format) {
+      VideoExportFormat.mp4 => MotionExportFormat.mp4,
+      VideoExportFormat.webm => MotionExportFormat.webm,
+    };
+    if (isCancelled?.call() == true) {
+      return MotionExportResult(
+        outcome: ExportSaveOutcome.canceled,
+        format: motionFormat,
+        frameCount: 0,
+        byteLength: 0,
+      );
+    }
+
+    final safeFps = exportFps < 1 ? 1 : exportFps;
+    final timestamps = computeSampleTimestamps(
+      durationSeconds: timeline.durationSeconds,
+      fps: safeFps,
+      maxFrames: maxFrames,
+    );
+    final layout = _computeFrameLayout(
+      baseNodes: baseNodes,
+      timeline: timeline,
+      maxWidth: maxWidth,
+      maxHeight: maxHeight,
+      requireEvenDimensions: true,
+    );
+    final activeWorker =
+        worker ??
+        createPlatformVideoExportWorker(
+          configuredFfmpegPath: configuredFfmpegPath,
+        );
+
+    final videoResult = await activeWorker.exportVideo(
+      VideoExportRequest(
+        width: layout.width,
+        height: layout.height,
+        fps: safeFps,
+        frameCount: timestamps.length,
+        format: format,
+        configuredFfmpegPath: configuredFfmpegPath,
+        audioBytes: audioBytes,
+        audioMimeType: audioMimeType,
+        onProgress: onProgress,
+        isCancelled: isCancelled,
+        renderFramePng: (frameIndex) async {
+          final clampedIndex = frameIndex.clamp(0, timestamps.length - 1);
+          final frameNodes = MotionTimelineEngine.evaluateNodes(
+            baseNodes,
+            timeline,
+            overrideTimeSeconds: timestamps[clampedIndex],
+          );
+          final uiImage = await _renderFrameImage(
+            frameNodes: frameNodes,
+            edges: edges,
+            viewport: layout.viewport,
+            width: layout.width,
+            height: layout.height,
+            renderTokens: renderTokens,
+            designTokens: designTokens,
+            imageCache: imageCache,
+            transparentBackground: false,
+          );
+          try {
+            final byteData = await uiImage.toByteData(
+              format: ui.ImageByteFormat.png,
+            );
+            if (byteData == null) {
+              return Uint8List(0);
+            }
+            return byteData.buffer.asUint8List(
+              byteData.offsetInBytes,
+              byteData.lengthInBytes,
+            );
+          } finally {
+            uiImage.dispose();
+            await Future<void>.delayed(Duration.zero);
+          }
+        },
+      ),
+    );
+
+    if (videoResult.cancelled || isCancelled?.call() == true) {
+      return MotionExportResult(
+        outcome: ExportSaveOutcome.canceled,
+        format: motionFormat,
+        frameCount: videoResult.frameCount,
+        byteLength: 0,
+        errorMessage: videoResult.errorMessage,
+      );
+    }
+    if (!videoResult.isSuccess) {
+      return MotionExportResult(
+        outcome: ExportSaveOutcome.failed,
+        format: motionFormat,
+        frameCount: videoResult.frameCount,
+        byteLength: 0,
+        unavailable: videoResult.unavailable,
+        errorMessage:
+            videoResult.errorMessage ?? 'Video export failed unexpectedly.',
+        recommendedFallback: videoResult.recommendedFallback,
+      );
+    }
+
+    final bytes = videoResult.bytes!;
+    final saver = fileSaver ?? ExportFileSaver();
+    final outcome = await saver.save(
+      fileName: 'varian-motion.${format.extension}',
+      bytes: bytes,
+      mimeType: format.mimeType,
+      dialogTitle: 'Export Motion ${format.label}',
+    );
+    return MotionExportResult(
+      outcome: outcome,
+      format: motionFormat,
+      frameCount: videoResult.frameCount,
+      byteLength: bytes.length,
+    );
+  }
 
   /// Encodes an animated GIF across `[0, timeline.durationSeconds]` and saves it.
   static Future<MotionExportResult> exportAnimatedGif({
@@ -266,18 +426,25 @@ class MotionClipExporter {
     required MotionTimelineState timeline,
     required int maxWidth,
     required int maxHeight,
+    bool requireEvenDimensions = false,
   }) {
     final sceneBounds = computeAnimatedSceneBounds(baseNodes, timeline);
     final aspect = sceneBounds.width / math.max(1.0, sceneBounds.height);
 
-    var outW = maxWidth;
+    final safeMaxW = math.max(2, maxWidth);
+    final safeMaxH = math.max(2, maxHeight);
+    var outW = safeMaxW;
     var outH = (outW / math.max(0.25, aspect)).round();
-    if (outH > maxHeight) {
-      outH = maxHeight;
+    if (outH > safeMaxH) {
+      outH = safeMaxH;
       outW = (outH * aspect).round();
     }
-    outW = outW.clamp(120, maxWidth);
-    outH = outH.clamp(90, maxHeight);
+    outW = outW.clamp(math.min(120, safeMaxW), safeMaxW);
+    outH = outH.clamp(math.min(90, safeMaxH), safeMaxH);
+    if (requireEvenDimensions) {
+      outW = clampEvenDimension(outW);
+      outH = clampEvenDimension(outH);
+    }
 
     final zoom = math
         .min(

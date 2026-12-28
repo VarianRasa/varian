@@ -36,7 +36,9 @@ import 'package:varian/app/localization/app_localizations.dart';
 import 'package:varian/app/theme_mode_provider.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/prototype_interaction.dart';
+import 'package:varian/features/export/video_export_worker.dart';
 import 'package:varian/features/settings/presentation/settings_screen.dart';
+import 'package:varian/features/settings/state/settings_controller.dart';
 import 'package:varian/data/local/local_storage_service.dart';
 import 'package:varian/data/remote/backend_config.dart';
 import 'package:varian/data/remote/supabase_service.dart';
@@ -11162,20 +11164,50 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (timeline.isPlaying) {
       motionNotifier.pause();
     }
+    final videoWorker = ref.read(videoExportWorkerProvider);
+    final configuredFfmpegPath = ref.read(
+      configuredFfmpegExecutablePathProvider,
+    );
+    VideoExportCapability? videoCapability;
+    if (config == null) {
+      try {
+        videoCapability = await videoWorker.probeCapability(
+          configuredFfmpegPath: configuredFfmpegPath,
+        );
+      } catch (error) {
+        videoCapability = VideoExportCapability(
+          supportedFormats: const <VideoExportFormat>{},
+          reason:
+              'Could not probe video encoder ($error). Export GIF or PNG ZIP instead.',
+          recommendedFallback: 'gif',
+        );
+      }
+      if (!mounted) return;
+    }
     final chosen =
-        config ?? await MotionExportDialog.show(context, timeline: timeline);
+        config ??
+        await MotionExportDialog.show(
+          context,
+          timeline: timeline,
+          videoCapability: videoCapability,
+        );
     if (chosen == null || !mounted) return;
 
     setState(() => _isMotionExporting = true);
     var isCancelled = false;
-    final progressNotifier = ValueNotifier<({int current, int total})>((
-      current: 0,
-      total: 0,
+    final progressNotifier = ValueNotifier<({double? ratio, String status})>((
+      ratio: null,
+      status: 'Preparing frames…',
     ));
     var dialogOpen = false;
     Future<void>? dialogClosedFuture;
-    if (chosen.format == MotionExportFormat.gif && mounted) {
+    final showProgressDialog =
+        chosen.format == MotionExportFormat.gif || chosen.format.isVideo;
+    if (showProgressDialog && mounted) {
       dialogOpen = true;
+      final dialogTitle = chosen.format == MotionExportFormat.gif
+          ? 'Exporting Motion GIF'
+          : 'Exporting ${chosen.format.label}';
       dialogClosedFuture =
           showDialog<void>(
             context: context,
@@ -11183,28 +11215,22 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             builder: (dialogContext) => PopScope(
               canPop: false,
               child: AlertDialog(
-                title: const Text('Exporting Motion GIF'),
-                content: ValueListenableBuilder<({int current, int total})>(
-                  valueListenable: progressNotifier,
-                  builder: (context, progress, _) {
-                    final total = progress.total;
-                    final current = progress.current;
-                    final ratio = total > 0 ? current / total : null;
-                    return Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        LinearProgressIndicator(value: ratio),
-                        const SizedBox(height: AppSpacing.sm),
-                        Text(
-                          total > 0
-                              ? 'Rendering frame $current of $total…'
-                              : 'Preparing frames…',
-                        ),
-                      ],
-                    );
-                  },
-                ),
+                title: Text(dialogTitle),
+                content:
+                    ValueListenableBuilder<({double? ratio, String status})>(
+                      valueListenable: progressNotifier,
+                      builder: (context, progress, _) {
+                        return Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            LinearProgressIndicator(value: progress.ratio),
+                            const SizedBox(height: AppSpacing.sm),
+                            Text(progress.status),
+                          ],
+                        );
+                      },
+                    ),
                 actions: [
                   UiButton(
                     variant: UiButtonVariant.ghost,
@@ -11228,6 +11254,30 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
     try {
       final result = switch (chosen.format) {
+        MotionExportFormat.mp4 ||
+        MotionExportFormat.webm => await MotionClipExporter.exportVideo(
+          baseNodes: pageNodes,
+          edges: edges,
+          timeline: timeline,
+          format: chosen.format.videoFormat!,
+          worker: videoWorker,
+          configuredFfmpegPath: configuredFfmpegPath,
+          renderTokens: renderTokens,
+          designTokens: designTokens,
+          imageCache: _imageCache,
+          exportFps: chosen.fps,
+          maxWidth: chosen.resolution.maxWidth,
+          maxHeight: chosen.resolution.maxHeight,
+          onProgress: (progress, stage) {
+            if (!isCancelled) {
+              progressNotifier.value = (
+                ratio: progress.clamp(0.0, 1.0),
+                status: stage.isNotEmpty ? stage : 'Encoding video…',
+              );
+            }
+          },
+          isCancelled: () => isCancelled,
+        ),
         MotionExportFormat.gif => await MotionClipExporter.exportAnimatedGif(
           baseNodes: pageNodes,
           edges: edges,
@@ -11240,7 +11290,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           maxHeight: chosen.resolution.maxHeight,
           onProgress: (current, total) {
             if (!isCancelled) {
-              progressNotifier.value = (current: current, total: total);
+              progressNotifier.value = (
+                ratio: total > 0 ? current / total : null,
+                status: total > 0
+                    ? 'Rendering frame $current of $total…'
+                    : 'Preparing frames…',
+              );
             }
           },
           isCancelled: () => isCancelled,
@@ -11280,6 +11335,19 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           context,
           'Motion export canceled.',
           variant: UiToastVariant.info,
+        );
+      } else if (result.unavailable) {
+        showUiToast(
+          context,
+          result.errorMessage ??
+              'Video export is unavailable on this device. Export GIF or PNG ZIP instead.',
+          variant: UiToastVariant.warning,
+        );
+      } else {
+        showUiToast(
+          context,
+          'Motion export failed: ${result.errorMessage ?? 'Unknown error'}',
+          variant: UiToastVariant.error,
         );
       }
     } catch (error) {
