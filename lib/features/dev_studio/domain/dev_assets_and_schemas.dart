@@ -7,8 +7,8 @@ import '../../../domain/models/design_tokens.dart';
 import '../../../domain/models/node.dart';
 import '../../../domain/models/node_payload.dart';
 import '../../../domain/models/vector_path_payload.dart';
+import '../../ai/domain/mcp_tool_registry.dart';
 import '../../canvas/state/workspace_studio_provider.dart';
-import '../../project_files/data/project_file_mcp_tools.dart';
 import 'dev_layout_ir.dart';
 import 'dev_studio_models.dart';
 
@@ -445,17 +445,31 @@ struct ${pascal}AssetView: View {
   }
 
   /// Generates ready-to-copy MCP client configuration JSON for Varian's
-  /// built-in `varian_canvas` MCP server.
-  static String buildMcpClientConfig(DevMcpClientPreset client) {
+  /// live `varian_canvas` loopback MCP server.
+  ///
+  /// When [endpointUrl] and [bearerToken] are omitted (server stopped), emits
+  /// explicit stopped-state placeholders rather than a hardcoded port.
+  static String buildMcpClientConfig(
+    DevMcpClientPreset client, {
+    String? endpointUrl,
+    String? bearerToken,
+  }) {
+    final resolvedUrl = endpointUrl != null && endpointUrl.trim().isNotEmpty
+        ? endpointUrl.trim()
+        : 'http://127.0.0.1:<EPHEMERAL_PORT>/mcp/<START_SERVER_IN_DEV_STUDIO>';
+    final resolvedToken = bearerToken != null && bearerToken.trim().isNotEmpty
+        ? bearerToken.trim()
+        : '<START_SERVER_TO_MINT_TOKEN>';
+
     final config = switch (client) {
       DevMcpClientPreset.cursor ||
       DevMcpClientPreset.claudeCode ||
       DevMcpClientPreset.antigravity => {
         'mcpServers': {
           'varian_canvas': {
-            'url': 'http://127.0.0.1:48271/mcp',
+            'url': resolvedUrl,
             'transport': 'streamable-http',
-            'headers': {'Authorization': 'Bearer <EPHEMERAL_SESSION_TOKEN>'},
+            'headers': {'Authorization': 'Bearer $resolvedToken'},
           },
         },
       },
@@ -463,8 +477,8 @@ struct ${pascal}AssetView: View {
         'servers': {
           'varian_canvas': {
             'type': 'http',
-            'url': 'http://127.0.0.1:48271/mcp',
-            'headers': {'Authorization': 'Bearer <EPHEMERAL_SESSION_TOKEN>'},
+            'url': resolvedUrl,
+            'headers': {'Authorization': 'Bearer $resolvedToken'},
           },
         },
       },
@@ -472,24 +486,31 @@ struct ${pascal}AssetView: View {
     return const JsonEncoder.withIndent('  ').convert(config);
   }
 
-  /// Lists the built-in MCP tools exposed by Varian's project-file & canvas bridge.
-  static List<({String name, String description})> availableMcpTools() => [
-    for (final tool in projectFileMcpTools)
-      (
-        name: tool['name']?.toString() ?? '',
-        description: tool['description']?.toString() ?? '',
-      ),
-    (
-      name: 'varian_canvas_inspect',
-      description:
-          'Read selected canvas node IR, bounds, styles, and design tokens.',
-    ),
-    (
-      name: 'varian_canvas_export_code',
-      description:
-          'Generate multi-framework code and SPEC.md for the active selection.',
-    ),
-  ];
+  /// Lists the real MCP tools exposed by Varian's modular [McpToolRegistry]
+  /// for external IDE sessions (read-only by default, omitting project-file
+  /// tools in Wave 0).
+  static List<({String name, String description})> availableMcpTools({
+    McpToolRegistry? registry,
+    bool externalIde = true,
+    bool allowWrites = false,
+  }) {
+    final effectiveRegistry =
+        registry ??
+        McpToolRegistry([
+          McpToolRegistry.devStudioModule(
+            readContext: () => const DevStudioMcpContextSnapshot(),
+          ),
+          McpToolRegistry.canvasModule(),
+          McpToolRegistry.projectFilesModule(),
+        ]);
+    return [
+      for (final tool in effectiveRegistry.listTools(
+        externalIde: externalIde,
+        allowWrites: allowWrites,
+      ))
+        (name: tool.name, description: tool.description),
+    ];
+  }
 
   static String _bezierPathData(
     List<BezierPoint> points, {

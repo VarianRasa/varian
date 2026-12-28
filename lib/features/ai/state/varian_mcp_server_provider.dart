@@ -1,0 +1,428 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../domain/models/node.dart';
+import '../../../domain/models/node_payload.dart';
+import '../../canvas/state/design_token_provider.dart';
+import '../../canvas/state/document_nodes_provider.dart';
+import '../../canvas/state/motion_timeline_provider.dart';
+import '../../canvas/state/selection_provider.dart';
+import '../../canvas/state/workspace_studio_provider.dart';
+import '../../dev_studio/domain/dev_assets_and_schemas.dart';
+import '../../dev_studio/state/dev_studio_provider.dart';
+import '../data/varian_mcp_server.dart';
+import '../domain/ai_canvas_agent_tools.dart';
+import '../domain/mcp_tool_registry.dart';
+
+/// Lifecycle status of the external IDE loopback MCP bridge.
+enum McpServerSessionStatus { stopped, running, unsupportedOnWeb }
+
+/// Immutable UI-safe session snapshot for Dev Studio's Live MCP card.
+///
+/// The raw ephemeral bearer token is intentionally omitted from this state
+/// object; callers retrieve ready-to-copy client config via
+/// [VarianMcpServerNotifier.buildClientConfig].
+@immutable
+class McpServerSessionState {
+  final McpServerSessionStatus status;
+  final bool allowExternalCanvasWrites;
+  final String? endpointUrl;
+  final String? maskedToken;
+  final List<String> activeModuleIds;
+  final List<AICanvasAgentToolDefinition> registeredTools;
+  final int requestCount;
+  final String? errorMessage;
+
+  const McpServerSessionState({
+    required this.status,
+    this.allowExternalCanvasWrites = false,
+    this.endpointUrl,
+    this.maskedToken,
+    this.activeModuleIds = const [],
+    this.registeredTools = const [],
+    this.requestCount = 0,
+    this.errorMessage,
+  });
+
+  bool get isRunning => status == McpServerSessionStatus.running;
+  bool get isStopped => status == McpServerSessionStatus.stopped;
+  bool get isUnsupportedOnWeb =>
+      status == McpServerSessionStatus.unsupportedOnWeb;
+
+  McpServerSessionState copyWith({
+    McpServerSessionStatus? status,
+    bool? allowExternalCanvasWrites,
+    String? endpointUrl,
+    bool clearEndpointUrl = false,
+    String? maskedToken,
+    bool clearMaskedToken = false,
+    List<String>? activeModuleIds,
+    List<AICanvasAgentToolDefinition>? registeredTools,
+    int? requestCount,
+    String? errorMessage,
+    bool clearError = false,
+  }) => McpServerSessionState(
+    status: status ?? this.status,
+    allowExternalCanvasWrites:
+        allowExternalCanvasWrites ?? this.allowExternalCanvasWrites,
+    endpointUrl: clearEndpointUrl ? null : (endpointUrl ?? this.endpointUrl),
+    maskedToken: clearMaskedToken ? null : (maskedToken ?? this.maskedToken),
+    activeModuleIds: activeModuleIds ?? this.activeModuleIds,
+    registeredTools: registeredTools ?? this.registeredTools,
+    requestCount: requestCount ?? this.requestCount,
+    errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+  );
+}
+
+/// Optional canvas write/read tool handler override for external MCP sessions.
+final varianMcpExternalCanvasHandlerProvider =
+    StateProvider<AIAgentCanvasToolHandler?>((ref) => null);
+
+/// Shared studio-aware [McpToolRegistry] wired to live canvas & Dev Studio state.
+final mcpToolRegistryProvider = Provider<McpToolRegistry>((ref) {
+  final registry = McpToolRegistry([
+    McpToolRegistry.devStudioModule(
+      readContext: () => DevStudioMcpContextSnapshot(
+        nodes: ref.read(documentNodesProvider),
+        selectedNodeIds: ref.read(selectionProvider),
+        tokenSet: ref.read(designTokenSetProvider),
+        meta: ref.read(devStudioMetaProvider),
+        defaultFramework: ref.read(workspaceDevFrameworkProvider),
+        motionTimeline: ref.read(motionTimelineProvider),
+        rtl: ref.read(devRtlPreviewProvider),
+      ),
+    ),
+    McpToolRegistry.canvasModule(
+      handler: (toolName, arguments) async {
+        final customHandler = ref.read(varianMcpExternalCanvasHandlerProvider);
+        if (customHandler != null) {
+          return customHandler(toolName, arguments);
+        }
+        return _defaultExternalCanvasHandler(ref, toolName, arguments);
+      },
+    ),
+    // Registered for internal studio/agent parity; hidden from external IDE
+    // MCP sessions (`externalIdeVisible: false`) until Wave 6 undo journal.
+    McpToolRegistry.projectFilesModule(),
+  ]);
+  return registry;
+});
+
+typedef VarianMcpServerStarter =
+    Future<VarianMcpServer> Function({
+      required McpToolRegistry registry,
+      required bool externalIde,
+      required bool allowWrites,
+      VoidCallback? onRequestHandled,
+    });
+
+/// Session controller for Dev Studio's live loopback MCP server.
+///
+/// Starts stopped by default on Desktop and reports `unsupportedOnWeb` on Web.
+final varianMcpServerProvider =
+    StateNotifierProvider<VarianMcpServerNotifier, McpServerSessionState>((
+      ref,
+    ) {
+      final registry = ref.watch(mcpToolRegistryProvider);
+      return VarianMcpServerNotifier(registry: registry);
+    });
+
+class VarianMcpServerNotifier extends StateNotifier<McpServerSessionState> {
+  final McpToolRegistry _registry;
+  final bool _isSupportedOnPlatform;
+  final VarianMcpServerStarter _serverStarter;
+  VarianMcpServer? _server;
+  bool _disposed = false;
+
+  VarianMcpServerNotifier({
+    required McpToolRegistry registry,
+    bool? isSupportedOnPlatform,
+    VarianMcpServerStarter? serverStarter,
+  }) : _registry = registry,
+       _isSupportedOnPlatform =
+           isSupportedOnPlatform ?? VarianMcpServer.isSupportedOnPlatform,
+       _serverStarter = serverStarter ?? _defaultServerStarter,
+       super(
+         McpServerSessionState(
+           status:
+               (isSupportedOnPlatform ?? VarianMcpServer.isSupportedOnPlatform)
+               ? McpServerSessionStatus.stopped
+               : McpServerSessionStatus.unsupportedOnWeb,
+           allowExternalCanvasWrites: false,
+           activeModuleIds: registry.visibleModuleIds(externalIde: true),
+           registeredTools: registry.listTools(
+             externalIde: true,
+             allowWrites: false,
+           ),
+         ),
+       );
+
+  static Future<VarianMcpServer> _defaultServerStarter({
+    required McpToolRegistry registry,
+    required bool externalIde,
+    required bool allowWrites,
+    VoidCallback? onRequestHandled,
+  }) => VarianMcpServer.start(
+    registry: registry,
+    externalIde: externalIde,
+    allowWrites: allowWrites,
+    onRequestHandled: onRequestHandled,
+  );
+
+  /// Starts the loopback MCP server with a fresh ephemeral URL path and token.
+  Future<void> start() async {
+    if (!_isSupportedOnPlatform) {
+      state = state.copyWith(
+        status: McpServerSessionStatus.unsupportedOnWeb,
+        clearEndpointUrl: true,
+        clearMaskedToken: true,
+        clearError: true,
+      );
+      return;
+    }
+    if (_server != null && !_server!.isClosed && state.isRunning) return;
+    try {
+      final server = await _serverStarter(
+        registry: _registry,
+        externalIde: true,
+        allowWrites: state.allowExternalCanvasWrites,
+        onRequestHandled: _handleRequestTick,
+      );
+      if (_disposed) {
+        await server.close();
+        return;
+      }
+      _server = server;
+      state = state.copyWith(
+        status: McpServerSessionStatus.running,
+        endpointUrl: server.endpointUrl,
+        maskedToken: server.maskedToken,
+        activeModuleIds: _registry.visibleModuleIds(externalIde: true),
+        registeredTools: _registry.listTools(
+          externalIde: true,
+          allowWrites: state.allowExternalCanvasWrites,
+        ),
+        requestCount: server.requestCount,
+        clearError: true,
+      );
+    } on UnsupportedError catch (error) {
+      if (_disposed) return;
+      state = state.copyWith(
+        status: McpServerSessionStatus.unsupportedOnWeb,
+        clearEndpointUrl: true,
+        clearMaskedToken: true,
+        errorMessage: error.message,
+      );
+    } catch (_) {
+      if (_disposed) return;
+      state = state.copyWith(
+        status: McpServerSessionStatus.stopped,
+        clearEndpointUrl: true,
+        clearMaskedToken: true,
+        errorMessage: 'Failed to start local loopback MCP server.',
+      );
+    }
+  }
+
+  /// Stops the active loopback MCP server and clears ephemeral credentials.
+  Future<void> stop() async {
+    final server = _server;
+    _server = null;
+    if (server != null) {
+      await server.close();
+    }
+    if (_disposed) return;
+    state = state.copyWith(
+      status: _isSupportedOnPlatform
+          ? McpServerSessionStatus.stopped
+          : McpServerSessionStatus.unsupportedOnWeb,
+      clearEndpointUrl: true,
+      clearMaskedToken: true,
+      requestCount: 0,
+      clearError: true,
+    );
+  }
+
+  /// Restarts the listener with a brand new random path and Bearer token,
+  /// immediately invalidating previous credentials.
+  Future<void> rotateToken() async {
+    if (!_isSupportedOnPlatform) return;
+    final previous = _server;
+    _server = null;
+    if (previous != null) {
+      await previous.close();
+    }
+    if (_disposed) return;
+    await start();
+  }
+
+  /// Toggles whether external IDE clients may invoke canvas write tools.
+  ///
+  /// Read-only by default. Project file tools remain hidden in Wave 0.
+  void setAllowExternalCanvasWrites(bool allow) {
+    _server?.setAllowWrites(allow);
+    state = state.copyWith(
+      allowExternalCanvasWrites: allow,
+      activeModuleIds: _registry.visibleModuleIds(externalIde: true),
+      registeredTools: _registry.listTools(
+        externalIde: true,
+        allowWrites: allow,
+      ),
+    );
+  }
+
+  /// Builds ready-to-paste MCP client configuration JSON for [preset].
+  ///
+  /// When [maskToken] is true (e.g., for on-screen preview), the bearer token
+  /// is replaced with [McpServerSessionState.maskedToken].
+  String buildClientConfig(
+    DevMcpClientPreset preset, {
+    bool maskToken = false,
+  }) {
+    final server = _server;
+    if (server != null && !server.isClosed && state.isRunning) {
+      return DevAssetsAndSchemas.buildMcpClientConfig(
+        preset,
+        endpointUrl: server.endpointUrl,
+        bearerToken: maskToken ? server.maskedToken : server.token,
+      );
+    }
+    return DevAssetsAndSchemas.buildMcpClientConfig(preset);
+  }
+
+  void _handleRequestTick() {
+    if (_disposed) return;
+    final server = _server;
+    if (server == null) return;
+    state = state.copyWith(requestCount: server.requestCount);
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    final server = _server;
+    _server = null;
+    if (server != null) {
+      unawaited(server.close());
+    }
+    super.dispose();
+  }
+}
+
+Future<Map<String, dynamic>> _defaultExternalCanvasHandler(
+  Ref ref,
+  String toolName,
+  Map<String, dynamic> arguments,
+) async {
+  final nodes = ref.read(documentNodesProvider);
+  final selectedIds = ref.read(selectionProvider);
+  switch (toolName) {
+    case 'get_context':
+      final offset =
+          (arguments['offset'] is int ? arguments['offset'] as int : 0).clamp(
+            0,
+            nodes.length,
+          );
+      final limit = (arguments['limit'] is int ? arguments['limit'] as int : 50)
+          .clamp(1, 100);
+      final page = nodes.skip(offset).take(limit).toList(growable: false);
+      return {
+        'ok': true,
+        'nodeCount': nodes.length,
+        'selectedNodeIds': selectedIds.toList(growable: false),
+        'offset': offset,
+        'limit': limit,
+        'nodes': [for (final n in page) _summarizeNode(n)],
+      };
+    case 'get_selection':
+      final selected = [
+        for (final n in nodes)
+          if (selectedIds.contains(n.id)) _summarizeNode(n),
+      ];
+      return {
+        'ok': true,
+        'selectedNodeIds': selectedIds.toList(growable: false),
+        'nodes': selected,
+      };
+    case 'search_canvas_nodes':
+      final query = arguments['query']?.toString().trim().toLowerCase() ?? '';
+      final nodeType = arguments['nodeType']?.toString().trim().toLowerCase();
+      final parentId = arguments['parentId']?.toString().trim();
+      final visible = arguments['visible'] is bool
+          ? arguments['visible'] as bool
+          : null;
+      final matches = <Map<String, dynamic>>[];
+      for (final node in nodes) {
+        if (visible != null && node.visible != visible) continue;
+        if (parentId != null &&
+            parentId.isNotEmpty &&
+            node.parentId != parentId) {
+          continue;
+        }
+        if (nodeType != null &&
+            nodeType.isNotEmpty &&
+            node.type.name.toLowerCase() != nodeType) {
+          continue;
+        }
+        if (query.isNotEmpty) {
+          final haystack = '${node.id} ${node.name ?? ''} ${node.type.name}'
+              .toLowerCase();
+          if (!haystack.contains(query)) continue;
+        }
+        matches.add(_summarizeNode(node));
+      }
+      final offset =
+          (arguments['offset'] is int ? arguments['offset'] as int : 0).clamp(
+            0,
+            matches.length,
+          );
+      final limit = (arguments['limit'] is int ? arguments['limit'] as int : 50)
+          .clamp(1, 100);
+      return {
+        'ok': true,
+        'totalMatches': matches.length,
+        'nodes': matches.skip(offset).take(limit).toList(growable: false),
+      };
+    case 'read_notes':
+      final filterIds = arguments['nodeIds'] is List
+          ? {
+              for (final id in arguments['nodeIds'] as List)
+                if (id != null) id.toString(),
+            }
+          : const <String>{};
+      final notes = <Map<String, dynamic>>[];
+      for (final node in nodes) {
+        if (node.type != NodeType.stickyNote) continue;
+        if (filterIds.isNotEmpty && !filterIds.contains(node.id)) continue;
+        final payload = node.payload;
+        notes.add({
+          'id': node.id,
+          'name': node.name ?? 'Sticky Note',
+          'text': payload is StickyNotePayload ? payload.text : '',
+        });
+      }
+      return {'ok': true, 'notes': notes};
+    default:
+      return {
+        'ok': false,
+        'error': 'canvas_handler_unavailable',
+        'message':
+            'Open a canvas editor session to run "$toolName" from external MCP.',
+      };
+  }
+}
+
+Map<String, dynamic> _summarizeNode(CanvasNode node) => {
+  'id': node.id,
+  'name': node.name ?? node.type.name,
+  'type': node.type.name,
+  'x': node.x,
+  'y': node.y,
+  'width': node.width,
+  'height': node.height,
+  'visible': node.visible,
+  'locked': node.locked,
+  if (node.parentId != null) 'parentId': node.parentId,
+};
