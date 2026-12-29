@@ -20,18 +20,27 @@ class StudioCanvasSideSliders extends ConsumerWidget {
     if (!state.showSideSliders) return const SizedBox.shrink();
 
     final tokens = context.appTokens;
+    final edgeBorder = BorderSide(
+      color: tokens.panelBorder,
+      width: AppBorder.thin,
+    );
     return DecoratedBox(
       key: const ValueKey('studio-procreate-side-sliders'),
       decoration: BoxDecoration(
-        color: tokens.panelElevated.withValues(alpha: 0.92),
-        borderRadius: BorderRadius.circular(AppRadius.panel),
-        border: Border.all(color: tokens.panelBorder, width: AppBorder.thin),
+        color: tokens.panelElevated.withValues(alpha: 0.96),
+        borderRadius: const BorderRadius.horizontal(
+          left: Radius.zero,
+          right: Radius.circular(14),
+        ),
+        border: Border(top: edgeBorder, right: edgeBorder, bottom: edgeBorder),
         boxShadow: AppShadows.dock(tokens),
       ),
       child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.xs,
-          vertical: AppSpacing.sm,
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.xs + 1,
+          AppSpacing.sm,
+          AppSpacing.xs + 2,
+          AppSpacing.sm,
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,

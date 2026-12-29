@@ -1628,12 +1628,17 @@ class _MergedSidePanelBezelPainter extends CustomPainter {
       oldDelegate.cornerRadius != cornerRadius;
 }
 
-/// Sculpted concave bezel wing pair for seating the floating bottom toolbar
-/// smoothly onto the 6 px bottom bezel rim.
+/// Sculpted concave bezel wing pair for seating edge-docked toolbars
+/// smoothly onto the perimeter bezel rim (bottom dock or top studio bar).
 class CanvasBezelDockCradleWing extends StatelessWidget {
   final bool isLeft;
+  final bool isTop;
 
-  const CanvasBezelDockCradleWing({required this.isLeft, super.key});
+  const CanvasBezelDockCradleWing({
+    required this.isLeft,
+    this.isTop = false,
+    super.key,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -1643,6 +1648,7 @@ class CanvasBezelDockCradleWing extends StatelessWidget {
         size: const Size(16, 12),
         painter: _CanvasBezelWingPainter(
           isLeft: isLeft,
+          isTop: isTop,
           fillColor: palette.bezelFill,
         ),
       ),
@@ -1652,17 +1658,34 @@ class CanvasBezelDockCradleWing extends StatelessWidget {
 
 class _CanvasBezelWingPainter extends CustomPainter {
   final bool isLeft;
+  final bool isTop;
   final Color fillColor;
 
   const _CanvasBezelWingPainter({
     required this.isLeft,
+    required this.isTop,
     required this.fillColor,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
     final path = Path();
-    if (isLeft) {
+    if (isTop) {
+      if (isLeft) {
+        path
+          ..moveTo(0, 0)
+          ..lineTo(size.width, 0)
+          ..lineTo(size.width, size.height)
+          ..cubicTo(size.width * 0.55, 0, size.width * 0.25, 0, 0, 0)
+          ..close();
+      } else {
+        path
+          ..moveTo(0, 0)
+          ..lineTo(size.width, 0)
+          ..cubicTo(size.width * 0.75, 0, size.width * 0.45, 0, 0, size.height)
+          ..close();
+      }
+    } else if (isLeft) {
       path
         ..moveTo(0, size.height)
         ..lineTo(size.width, size.height)
@@ -1700,7 +1723,9 @@ class _CanvasBezelWingPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _CanvasBezelWingPainter oldDelegate) =>
-      oldDelegate.isLeft != isLeft || oldDelegate.fillColor != fillColor;
+      oldDelegate.isLeft != isLeft ||
+      oldDelegate.isTop != isTop ||
+      oldDelegate.fillColor != fillColor;
 }
 
 /// Liquid concave S-curve vertical bezel pocket anchored flush on the left or

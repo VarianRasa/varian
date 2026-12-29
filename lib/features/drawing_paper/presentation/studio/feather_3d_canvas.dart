@@ -13,6 +13,7 @@ import 'package:uuid/uuid.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
+import 'package:varian/features/canvas/presentation/widgets/canvas_bezel_chrome.dart';
 import 'package:varian/features/drawing_paper/domain/models/feather_3d_scene.dart';
 import 'package:varian/features/drawing_paper/domain/models/krita_brush_catalog.dart';
 import 'package:varian/features/drawing_paper/domain/services/feather_3d_adjustment_service.dart';
@@ -2550,220 +2551,332 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
                 ),
               ),
 
-            // 2. Clean Top-Center Compact 3D Studio Pill (Guide, Paint, Sculpt, Mirror, Tools, PBR, Export)
-            Positioned(
-              top: widget.topInset + AppSpacing.sm,
-              left: widget.leftInset + AppSpacing.md,
-              right: widget.rightInset + 116,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Align(
-                    alignment: Alignment.topCenter,
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: UiSurface(
-                        key: const ValueKey('feather-3d-top-hud'),
-                        color: tokens.panelElevated.withValues(alpha: 0.94),
-                        borderRadius: BorderRadius.circular(AppRadius.panel),
+            // 2. Top-Edge Bezel-Docked 3D Settings Bar (Guide, Sculpt, Mirror, Tools, PBR, Export)
+            Builder(
+              builder: (hudContext) {
+                final isDark =
+                    Theme.of(hudContext).brightness == Brightness.dark;
+                final safeTop = MediaQuery.paddingOf(hudContext).top;
+                final dockedToTopEdge = constraints.maxWidth >= 720;
+                final topPos = dockedToTopEdge ? safeTop : widget.topInset;
+                final leftBound = dockedToTopEdge
+                    ? widget.leftInset + AppSpacing.md
+                    : AppSpacing.xs;
+                final rightBound = dockedToTopEdge
+                    ? widget.rightInset + 116.0
+                    : AppSpacing.xs;
+                final barRadius = dockedToTopEdge
+                    ? const BorderRadius.vertical(
+                        top: Radius.zero,
+                        bottom: Radius.circular(14),
+                      )
+                    : BorderRadius.circular(AppRadius.panel);
+                final barBorderSide = BorderSide(
+                  color: tokens.panelBorder.withValues(
+                    alpha: isDark ? 0.90 : 0.85,
+                  ),
+                  width: AppBorder.thin,
+                );
+                final barBorder = dockedToTopEdge
+                    ? Border(
+                        left: barBorderSide,
+                        right: barBorderSide,
+                        bottom: barBorderSide,
+                      )
+                    : Border.fromBorderSide(barBorderSide);
+                final barShadow = <BoxShadow>[
+                  BoxShadow(
+                    color: Theme.of(
+                      hudContext,
+                    ).shadowColor.withValues(alpha: isDark ? 0.36 : 0.08),
+                    blurRadius: 16,
+                    offset: const Offset(0, 4),
+                  ),
+                  BoxShadow(
+                    color: Theme.of(
+                      hudContext,
+                    ).shadowColor.withValues(alpha: isDark ? 0.20 : 0.04),
+                    blurRadius: 4,
+                    offset: const Offset(0, 1),
+                  ),
+                ];
+                final activeFg = ensureWcagTextContrast(
+                  tokens.accentForeground,
+                  tokens.accent,
+                  minRatio: 4.5,
+                );
+                final disableAnimations = MediaQuery.disableAnimationsOf(
+                  hudContext,
+                );
+
+                Widget topDockButton({
+                  required Key key,
+                  IconData? icon,
+                  required String label,
+                  required bool active,
+                  required VoidCallback onPressed,
+                }) {
+                  return Semantics(
+                    button: true,
+                    selected: active,
+                    label: label,
+                    child: UiPressable(
+                      key: key,
+                      borderRadius: BorderRadius.circular(AppRadius.control),
+                      onTap: onPressed,
+                      child: AnimatedContainer(
+                        duration: disableAnimations
+                            ? Duration.zero
+                            : AppMotion.short,
+                        curve: AppMotion.smoothCurve,
+                        height: 26,
                         padding: const EdgeInsets.symmetric(
-                          horizontal: AppSpacing.xs,
-                          vertical: AppSpacing.xxs,
+                          horizontal: AppSpacing.sm + 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: active ? tokens.accent : Colors.transparent,
+                          borderRadius: BorderRadius.circular(
+                            AppRadius.control,
+                          ),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            UiButton(
-                              key: const ValueKey('feather-3d-guide-menu-btn'),
-                              size: UiButtonSize.xs,
-                              variant: _openPopover == _TopHudPopover.guide
-                                  ? UiButtonVariant.primary
-                                  : UiButtonVariant.ghost,
-                              prefix: const Icon(
-                                shadcn.LucideIcons.compass,
-                                size: 12,
+                            if (icon != null) ...[
+                              Icon(
+                                icon,
+                                size: 12.5,
+                                color: active ? activeFg : tokens.text,
                               ),
-                              onPressed: () => setState(
-                                () => _openPopover =
-                                    _openPopover == _TopHudPopover.guide
-                                    ? null
-                                    : _TopHudPopover.guide,
-                              ),
-                              child: Text(scene.activeGuide.label),
-                            ),
-                            _hudDivider(tokens),
-                            UiButton(
-                              key: const ValueKey(
-                                'feather-3d-sculpt-toggle-btn',
-                              ),
-                              size: UiButtonSize.xs,
-                              variant: isSculptingMode
-                                  ? UiButtonVariant.primary
-                                  : UiButtonVariant.ghost,
-                              prefix: const Icon(
-                                shadcn.LucideIcons.hammer,
-                                size: 12,
-                              ),
-                              onPressed: () {
-                                final nextSculpt = !_sculptModeActive;
-                                setState(() {
-                                  _openPopover = null;
-                                  _sculptModeActive = nextSculpt;
-                                });
-                                if (nextSculpt) {
-                                  _notifier.setPaint3DActive(false);
-                                  if (state.activeTool != StudioTool.brush) {
-                                    _notifier.setTool(StudioTool.brush);
-                                  }
-                                }
-                              },
-                              child: Text(
-                                isSculptingMode ? _sculptMode.label : 'Sculpt',
-                              ),
-                            ),
-                            _hudDivider(tokens),
-                            UiButton(
-                              key: const ValueKey('feather-3d-mirror-btn'),
-                              size: UiButtonSize.xs,
-                              variant: scene.mirrorX
-                                  ? UiButtonVariant.primary
-                                  : UiButtonVariant.ghost,
-                              onPressed: () => _notifier.updateScene3d(
-                                (s) => s.copyWith(mirrorX: !s.mirrorX),
-                              ),
-                              child: const Text('Mirror'),
-                            ),
-                            const SizedBox(width: 2),
-                            UiButton(
-                              key: const ValueKey('feather-3d-tools-menu-btn'),
-                              size: UiButtonSize.xs,
-                              variant: _openPopover == _TopHudPopover.tools
-                                  ? UiButtonVariant.primary
-                                  : UiButtonVariant.ghost,
-                              prefix: const Icon(
-                                shadcn.LucideIcons.sparkles,
-                                size: 12,
-                              ),
-                              onPressed: () => setState(
-                                () => _openPopover =
-                                    _openPopover == _TopHudPopover.tools
-                                    ? null
-                                    : _TopHudPopover.tools,
-                              ),
-                              child: const Text('Tools'),
-                            ),
-                            _hudDivider(tokens),
-                            UiButton(
-                              key: const ValueKey(
-                                'feather-3d-viewport-mode-btn',
-                              ),
-                              size: UiButtonSize.xs,
-                              variant:
-                                  _viewportMode !=
-                                      Feather3DViewportMode.authoring
-                                  ? UiButtonVariant.primary
-                                  : UiButtonVariant.outline,
-                              prefix: const Icon(
-                                shadcn.LucideIcons.layers,
-                                size: 12,
-                              ),
-                              onPressed: () {
-                                setState(() {
-                                  _openPopover = null;
-                                  _viewportMode = switch (_viewportMode) {
-                                    Feather3DViewportMode.authoring =>
-                                      Feather3DViewportMode.splitPbr,
-                                    Feather3DViewportMode.splitPbr =>
-                                      Feather3DViewportMode.livePbr,
-                                    Feather3DViewportMode.livePbr =>
-                                      Feather3DViewportMode.authoring,
-                                  };
-                                });
-                              },
-                              child: Text(
-                                _viewportMode == Feather3DViewportMode.authoring
-                                    ? 'PBR'
-                                    : _viewportMode.label,
-                              ),
-                            ),
-                            const SizedBox(width: 2),
-                            UiButton(
-                              key: const ValueKey('feather-3d-export-menu-btn'),
-                              size: UiButtonSize.xs,
-                              variant: _openPopover == _TopHudPopover.export
-                                  ? UiButtonVariant.primary
-                                  : UiButtonVariant.outline,
-                              prefix: const Icon(
-                                shadcn.LucideIcons.box,
-                                size: 12,
-                              ),
-                              onPressed: () => setState(
-                                () => _openPopover =
-                                    _openPopover == _TopHudPopover.export
-                                    ? null
-                                    : _TopHudPopover.export,
-                              ),
-                              child: const Text('Export'),
-                            ),
-                            if (_turntableSpinning ||
-                                _playingSequence ||
-                                _playingKeyframes) ...[
-                              const SizedBox(width: AppSpacing.xs),
-                              UiButton(
-                                key: const ValueKey('feather-3d-stop-anim-btn'),
-                                size: UiButtonSize.xs,
-                                variant: UiButtonVariant.primary,
-                                onPressed: () {
-                                  _stopCameraAnimations();
-                                  if (_playingKeyframes) {
-                                    _toggleKeyframePlayback();
-                                  }
-                                },
-                                child: const Text('Stop'),
-                              ),
+                              const SizedBox(width: 5),
                             ],
+                            Text(
+                              label,
+                              style: Theme.of(hudContext).textTheme.labelSmall
+                                  ?.copyWith(
+                                    color: active ? activeFg : tokens.text,
+                                    fontWeight: active
+                                        ? FontWeight.w600
+                                        : FontWeight.w500,
+                                  ),
+                            ),
                           ],
                         ),
                       ),
                     ),
+                  );
+                }
+
+                final topBarSurface = Container(
+                  key: const ValueKey('feather-3d-top-hud'),
+                  padding: EdgeInsets.fromLTRB(
+                    AppSpacing.xs + 2,
+                    dockedToTopEdge ? AppSpacing.xxs + 1 : AppSpacing.xxs,
+                    AppSpacing.xs + 2,
+                    AppSpacing.xxs + 2,
                   ),
-
-                  // Clean anchored popover for Guide / 3D Tools / Export & PBR
-                  if (_openPopover != null) ...[
-                    const SizedBox(height: AppSpacing.xs),
-                    _buildActivePopover(tokens, scene),
-                  ],
-
-                  // Complete 3D Sculpt + Extrude Shell + Lattice Warp Bar
-                  if (isSculptingMode && _openPopover == null) ...[
-                    const SizedBox(height: AppSpacing.xs),
-                    Feather3DSculptBar(
-                      activeMode: _sculptMode,
-                      strength: _sculptStrength,
-                      invert: _sculptInvert,
-                      onModeChanged: (m) => setState(() => _sculptMode = m),
-                      onStrengthChanged: (v) =>
-                          setState(() => _sculptStrength = v),
-                      onInvertChanged: (v) => setState(() => _sculptInvert = v),
-                      onExtrudeShell: _extrudeSelectedOrLastMesh,
-                      onApplyLattice: _applyLatticeDeform,
-                      onSubdivide: _subdivideSelectedOrAllMeshes,
-                      onDone: () => setState(() => _sculptModeActive = false),
+                  decoration: BoxDecoration(
+                    color: tokens.panelElevated.withValues(
+                      alpha: isDark ? 0.96 : 0.98,
                     ),
-                  ],
+                    borderRadius: barRadius,
+                    border: barBorder,
+                    boxShadow: barShadow,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      topDockButton(
+                        key: const ValueKey('feather-3d-guide-menu-btn'),
+                        icon: shadcn.LucideIcons.compass,
+                        label: scene.activeGuide.label,
+                        active: _openPopover == _TopHudPopover.guide,
+                        onPressed: () => setState(
+                          () => _openPopover =
+                              _openPopover == _TopHudPopover.guide
+                              ? null
+                              : _TopHudPopover.guide,
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      topDockButton(
+                        key: const ValueKey('feather-3d-sculpt-toggle-btn'),
+                        icon: shadcn.LucideIcons.hammer,
+                        label: isSculptingMode ? _sculptMode.label : 'Sculpt',
+                        active: isSculptingMode,
+                        onPressed: () {
+                          final nextSculpt = !_sculptModeActive;
+                          setState(() {
+                            _openPopover = null;
+                            _sculptModeActive = nextSculpt;
+                          });
+                          if (nextSculpt) {
+                            _notifier.setPaint3DActive(false);
+                            if (state.activeTool != StudioTool.brush) {
+                              _notifier.setTool(StudioTool.brush);
+                            }
+                          }
+                        },
+                      ),
+                      const SizedBox(width: 2),
+                      topDockButton(
+                        key: const ValueKey('feather-3d-mirror-btn'),
+                        icon: shadcn.LucideIcons.flipHorizontal2,
+                        label: 'Mirror',
+                        active: scene.mirrorX,
+                        onPressed: () => _notifier.updateScene3d(
+                          (s) => s.copyWith(mirrorX: !s.mirrorX),
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      topDockButton(
+                        key: const ValueKey('feather-3d-tools-menu-btn'),
+                        icon: shadcn.LucideIcons.wrench,
+                        label: 'Tools',
+                        active: _openPopover == _TopHudPopover.tools,
+                        onPressed: () => setState(
+                          () => _openPopover =
+                              _openPopover == _TopHudPopover.tools
+                              ? null
+                              : _TopHudPopover.tools,
+                        ),
+                      ),
+                      _hudDivider(tokens),
+                      topDockButton(
+                        key: const ValueKey('feather-3d-viewport-mode-btn'),
+                        icon: shadcn.LucideIcons.layers,
+                        label: _viewportMode == Feather3DViewportMode.authoring
+                            ? 'PBR'
+                            : _viewportMode.label,
+                        active:
+                            _viewportMode != Feather3DViewportMode.authoring,
+                        onPressed: () {
+                          setState(() {
+                            _openPopover = null;
+                            _viewportMode = switch (_viewportMode) {
+                              Feather3DViewportMode.authoring =>
+                                Feather3DViewportMode.splitPbr,
+                              Feather3DViewportMode.splitPbr =>
+                                Feather3DViewportMode.livePbr,
+                              Feather3DViewportMode.livePbr =>
+                                Feather3DViewportMode.authoring,
+                            };
+                          });
+                        },
+                      ),
+                      const SizedBox(width: 2),
+                      topDockButton(
+                        key: const ValueKey('feather-3d-export-menu-btn'),
+                        icon: shadcn.LucideIcons.box,
+                        label: 'Export',
+                        active: _openPopover == _TopHudPopover.export,
+                        onPressed: () => setState(
+                          () => _openPopover =
+                              _openPopover == _TopHudPopover.export
+                              ? null
+                              : _TopHudPopover.export,
+                        ),
+                      ),
+                      if (_turntableSpinning ||
+                          _playingSequence ||
+                          _playingKeyframes) ...[
+                        _hudDivider(tokens),
+                        topDockButton(
+                          key: const ValueKey('feather-3d-stop-anim-btn'),
+                          icon: shadcn.LucideIcons.square,
+                          label: 'Stop',
+                          active: true,
+                          onPressed: () {
+                            _stopCameraAnimations();
+                            if (_playingKeyframes) {
+                              _toggleKeyframePlayback();
+                            }
+                          },
+                        ),
+                      ],
+                    ],
+                  ),
+                );
 
-                  // Compact 3D Selection Action Bar when 1+ stroke/mesh selected
-                  if (totalSelectedCount > 0 && _openPopover == null) ...[
-                    const SizedBox(height: AppSpacing.xs),
-                    _buildSelectionActionBar(
-                      tokens,
-                      scene,
-                      totalSelectedCount,
-                      activeSelectionStrokeIds.length,
-                    ),
-                  ],
-                ],
-              ),
+                return Positioned(
+                  top: topPos,
+                  left: leftBound,
+                  right: rightBound,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Align(
+                        alignment: Alignment.topCenter,
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          clipBehavior: Clip.none,
+                          child: Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              if (dockedToTopEdge) ...[
+                                const Positioned(
+                                  left: -15,
+                                  top: 0,
+                                  child: CanvasBezelDockCradleWing(
+                                    isLeft: true,
+                                    isTop: true,
+                                  ),
+                                ),
+                                const Positioned(
+                                  right: -15,
+                                  top: 0,
+                                  child: CanvasBezelDockCradleWing(
+                                    isLeft: false,
+                                    isTop: true,
+                                  ),
+                                ),
+                              ],
+                              topBarSurface,
+                            ],
+                          ),
+                        ),
+                      ),
+
+                      // Clean anchored popover for Guide / 3D Tools / Export & PBR
+                      if (_openPopover != null) ...[
+                        const SizedBox(height: AppSpacing.xs),
+                        _buildActivePopover(tokens, scene),
+                      ],
+
+                      // Complete 3D Sculpt + Extrude Shell + Lattice Warp Bar
+                      if (isSculptingMode && _openPopover == null) ...[
+                        const SizedBox(height: AppSpacing.xs),
+                        Feather3DSculptBar(
+                          activeMode: _sculptMode,
+                          strength: _sculptStrength,
+                          invert: _sculptInvert,
+                          onModeChanged: (m) => setState(() => _sculptMode = m),
+                          onStrengthChanged: (v) =>
+                              setState(() => _sculptStrength = v),
+                          onInvertChanged: (v) =>
+                              setState(() => _sculptInvert = v),
+                          onExtrudeShell: _extrudeSelectedOrLastMesh,
+                          onApplyLattice: _applyLatticeDeform,
+                          onSubdivide: _subdivideSelectedOrAllMeshes,
+                          onDone: () =>
+                              setState(() => _sculptModeActive = false),
+                        ),
+                      ],
+
+                      // Compact 3D Selection Action Bar when 1+ stroke/mesh selected
+                      if (totalSelectedCount > 0 && _openPopover == null) ...[
+                        const SizedBox(height: AppSpacing.xs),
+                        _buildSelectionActionBar(
+                          tokens,
+                          scene,
+                          totalSelectedCount,
+                          activeSelectionStrokeIds.length,
+                        ),
+                      ],
+                    ],
+                  ),
+                );
+              },
             ),
 
             // 3. Interactive 3D ViewCube (Top-Right of 3D Authoring Viewport)
@@ -2783,18 +2896,39 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
                 ),
               ),
 
-            // 4. Dismissible 1-line Quick Navigation Hint (Zero-confusion onboarding)
+            // 4. Dismissible 1-line Quick Navigation Hint docked flush to left edge
             if (_showNavHint && constraints.maxWidth >= 680)
               Positioned(
-                left: widget.leftInset + AppSpacing.sm,
-                bottom: widget.bottomInset + AppSpacing.sm,
-                child: UiSurface(
+                left: 0,
+                bottom: widget.bottomInset + AppSpacing.xs,
+                child: Container(
                   key: const ValueKey('feather-3d-nav-hint'),
-                  color: tokens.panelElevated.withValues(alpha: 0.88),
-                  borderRadius: BorderRadius.circular(AppRadius.pill),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.sm,
-                    vertical: 4,
+                  decoration: BoxDecoration(
+                    color: tokens.panelElevated.withValues(alpha: 0.92),
+                    borderRadius: const BorderRadius.horizontal(
+                      left: Radius.zero,
+                      right: Radius.circular(10),
+                    ),
+                    border: Border(
+                      top: BorderSide(
+                        color: tokens.panelBorder,
+                        width: AppBorder.thin,
+                      ),
+                      right: BorderSide(
+                        color: tokens.panelBorder,
+                        width: AppBorder.thin,
+                      ),
+                      bottom: BorderSide(
+                        color: tokens.panelBorder,
+                        width: AppBorder.thin,
+                      ),
+                    ),
+                  ),
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.sm,
+                    4,
+                    AppSpacing.sm,
+                    4,
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -2813,12 +2947,17 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
                         ),
                       ),
                       const SizedBox(width: AppSpacing.xs),
-                      GestureDetector(
+                      UiPressable(
+                        borderRadius: BorderRadius.circular(4),
+                        semanticsLabel: 'Dismiss navigation hint',
                         onTap: () => setState(() => _showNavHint = false),
-                        child: Icon(
-                          shadcn.LucideIcons.x,
-                          size: 11,
-                          color: tokens.textMuted,
+                        child: Padding(
+                          padding: const EdgeInsets.all(2),
+                          child: Icon(
+                            shadcn.LucideIcons.x,
+                            size: 11,
+                            color: tokens.textMuted,
+                          ),
                         ),
                       ),
                     ],

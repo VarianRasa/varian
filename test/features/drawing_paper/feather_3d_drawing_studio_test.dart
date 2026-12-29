@@ -2007,5 +2007,65 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      '3D Studio top settings bar and left side sliders dock flush against screen edges matching Varian bezel chrome',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: testApp(
+              const CanvasEditorSurface(
+                projectId: 'edge-docked-3d-hud-test',
+                services: CanvasEditorServices.embedded,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await selectWorkspaceStudio(tester, WorkspaceStudioMode.drawing);
+        await tester.pumpAndSettle();
+
+        final surfaceRect = tester.getRect(
+          find.byKey(const ValueKey('feather-3d-canvas-surface')),
+        );
+        final topHudFinder = find.byKey(const ValueKey('feather-3d-top-hud'));
+        expect(topHudFinder, findsOneWidget);
+        final topHudRect = tester.getRect(topHudFinder);
+        // Flush against the top screen edge (top == 0)
+        expect(topHudRect.top, closeTo(0.0, 1.0));
+        expect(topHudRect.left, greaterThanOrEqualTo(surfaceRect.left));
+        expect(topHudRect.right, lessThanOrEqualTo(1440.0 - 170.0));
+
+        // Left side sliders dock flush to the left edge of the drawing viewport
+        final sideSlidersFinder = find.byKey(
+          const ValueKey('studio-procreate-side-sliders'),
+        );
+        expect(sideSlidersFinder, findsOneWidget);
+        final slidersRect = tester.getRect(sideSlidersFinder);
+        expect(slidersRect.left, closeTo(surfaceRect.left, 1.0));
+
+        // All top-edge docked settings controls respond cleanly
+        await tester.tap(find.byKey(const ValueKey('feather-3d-mirror-btn')));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('feather-3d-export-menu-btn')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('feather-3d-export-popover')),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }

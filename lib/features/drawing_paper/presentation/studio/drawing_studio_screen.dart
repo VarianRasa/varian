@@ -2671,7 +2671,7 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
               if (MediaQuery.sizeOf(context).width >= AppBreakpoints.medium &&
                   !inlineMode)
                 Positioned(
-                  left: AppSpacing.md,
+                  left: 0,
                   top: 0,
                   bottom: 0,
                   child: Center(
@@ -2856,10 +2856,11 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
             // clear of the left canvas bezel pocket.
             if (showInlineSideSliders)
               Positioned(
-                left: widget.leftContentInset + AppSpacing.sm,
-                top: widget.topContentInset + AppSpacing.md,
+                left: 0,
+                top: widget.topContentInset + 160.0,
                 bottom: widget.bottomContentInset + AppSpacing.md,
-                child: Center(
+                child: Align(
+                  alignment: Alignment.centerLeft,
                   child: StudioCanvasSideSliders(
                     initialPayload: widget.initialPayload,
                   ),
