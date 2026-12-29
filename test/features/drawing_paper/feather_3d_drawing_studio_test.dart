@@ -21,6 +21,7 @@ import 'package:varian/features/canvas/utils/canvas_image_cache.dart';
 import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
 import 'package:varian/features/drawing_paper/domain/models/feather_3d_scene.dart';
 import 'package:varian/features/drawing_paper/domain/services/feather_3d_exporter.dart';
+import 'package:varian/features/drawing_paper/domain/services/feather_3d_mesh_ops.dart';
 import 'package:varian/features/drawing_paper/presentation/studio/feather_3d_canvas.dart';
 
 import '../../test_app.dart';
@@ -211,7 +212,11 @@ void main() {
           findsOneWidget,
         );
 
-        // Switch guide to Sphere and enable Mirror X.
+        // Switch guide to Sphere via the compact Guide popover and enable Mirror X.
+        await tester.tap(
+          find.byKey(const ValueKey('feather-3d-guide-menu-btn')),
+        );
+        await tester.pumpAndSettle();
         final sphereGuideBtn = find.byKey(
           const ValueKey('feather-3d-guide-sphere'),
         );
@@ -634,6 +639,256 @@ void main() {
         final savedStrokes =
             (paperNode.payload as DrawingPaperPayload).scene3d.strokes;
         expect(savedStrokes, hasLength(1));
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    test(
+      'Loft, 3D Fill, Revolve, Bend Guide, QuickShape, Radial Symmetry, Liquify, and PNG export work end-to-end',
+      () async {
+        const s1 = Feather3DStroke(
+          id: 'curve_a',
+          layerId: 'layer_1',
+          color: Color(0xFF4F6EF7),
+          baseWidth: 0.08,
+          points: [
+            Feather3DStrokePoint(position: Vec3(-1.0, 0.2, 0.0)),
+            Feather3DStrokePoint(position: Vec3(0.0, 0.6, 0.2)),
+            Feather3DStrokePoint(position: Vec3(1.0, 0.2, 0.0)),
+          ],
+        );
+        const s2 = Feather3DStroke(
+          id: 'curve_b',
+          layerId: 'layer_1',
+          color: Color(0xFF4F6EF7),
+          baseWidth: 0.08,
+          points: [
+            Feather3DStrokePoint(position: Vec3(-1.0, 1.4, -0.2)),
+            Feather3DStrokePoint(position: Vec3(0.0, 1.8, 0.1)),
+            Feather3DStrokePoint(position: Vec3(1.0, 1.4, -0.2)),
+          ],
+        );
+
+        final loft = Feather3DMeshOps.loftStrokes(
+          [s1, s2],
+          layerId: 'layer_1',
+          color: const Color(0xFF4F6EF7),
+          material: Feather3DMaterialKind.metallic,
+        );
+        expect(loft, isNotNull);
+        expect(loft!.vertices, isNotEmpty);
+        expect(loft.indices.length, greaterThanOrEqualTo(18));
+
+        final filled = Feather3DMeshOps.fillClosedStroke(
+          const Feather3DStroke(
+            id: 'loop_1',
+            layerId: 'layer_1',
+            color: Color(0xFF10B981),
+            baseWidth: 0.06,
+            points: [
+              Feather3DStrokePoint(position: Vec3(0, 0, 0)),
+              Feather3DStrokePoint(position: Vec3(1, 0, 0)),
+              Feather3DStrokePoint(position: Vec3(1, 1, 0)),
+              Feather3DStrokePoint(position: Vec3(0, 1, 0)),
+            ],
+          ),
+          layerId: 'layer_1',
+        );
+        expect(filled, isNotNull);
+        expect(filled!.kind, Feather3DMeshKind.fill);
+
+        final revolved = Feather3DMeshOps.revolveStroke(
+          const Feather3DStroke(
+            id: 'vase_profile',
+            layerId: 'layer_1',
+            color: Color(0xFFF59E0B),
+            baseWidth: 0.06,
+            points: [
+              Feather3DStrokePoint(position: Vec3(0.4, 0.0, 0.0)),
+              Feather3DStrokePoint(position: Vec3(0.7, 0.8, 0.0)),
+              Feather3DStrokePoint(position: Vec3(0.35, 1.6, 0.0)),
+            ],
+          ),
+          layerId: 'layer_1',
+        );
+        expect(revolved, isNotNull);
+        expect(revolved!.kind, Feather3DMeshKind.revolve);
+
+        // QuickShape snaps straight lines & Radial Symmetry creates 6 copies.
+        final snappedLine = Feather3DMeshOps.applyQuickShape3D(const [
+          Feather3DStrokePoint(position: Vec3(0, 0, 0)),
+          Feather3DStrokePoint(position: Vec3(0.3, 0.02, 0)),
+          Feather3DStrokePoint(position: Vec3(0.6, -0.01, 0)),
+          Feather3DStrokePoint(position: Vec3(1.0, 0.0, 0)),
+        ]);
+        expect(snappedLine.length, 13);
+        expect(snappedLine[6].position.y.abs(), lessThan(0.001));
+
+        final radial = Feather3DMeshOps.applyRadialSymmetry(s1, 6);
+        expect(radial, hasLength(6));
+
+        // Multi-mode Liquify modifies points across inflate/pinch/smooth.
+        for (final mode in Feather3DLiquifyMode.values) {
+          final res = Feather3DMeshOps.applyLiquify3D(
+            strokes: [s1],
+            camera: Feather3DCameraState.iso,
+            viewportSize: const Size(800, 600),
+            screenPos: const Offset(400, 300),
+            screenDelta: const Offset(18, -12),
+            mode: mode,
+            influencePx: 400,
+          );
+          expect(res.changed, isTrue, reason: 'Expected liquify $mode change');
+        }
+
+        // Scene JSON round-trip + GLB export includes Loft/Fill/Revolve meshes + PNG render.
+        final scene = Feather3DSceneData(
+          activeGuide: Feather3DGuideKind.curvedSurface,
+          curvedGuideSpine: Feather3DMeshOps.buildBendGuideSpine(s1.points),
+          radialSymmetryCount: 6,
+          quickShapeEnabled: true,
+          backdrop: Feather3DBackdropPreset.blueprint,
+          activeMaterial: Feather3DMaterialKind.metallic,
+          strokes: [s1, s2],
+          meshes: [loft, filled, revolved],
+          referencePlanes: const [
+            Feather3DReferencePlane(
+              id: 'ref_1',
+              label: 'Pose.png',
+              imageBase64: '',
+            ),
+          ],
+        );
+        final roundTrip = Feather3DSceneData.fromJson(scene.toJson());
+        expect(roundTrip.meshes, hasLength(3));
+        expect(roundTrip.referencePlanes, hasLength(1));
+        expect(roundTrip.radialSymmetryCount, 6);
+        expect(roundTrip.backdrop, Feather3DBackdropPreset.blueprint);
+        expect(roundTrip.activeMaterial, Feather3DMaterialKind.metallic);
+
+        final glb = Feather3DExporter.exportGlb(roundTrip);
+        expect(glb.length, greaterThan(512));
+
+        final pngAlpha = await Feather3DScenePainter.renderHighResPng(
+          roundTrip,
+          width: 200,
+          height: 150,
+          transparentBackground: true,
+        );
+        // PNG magic signature: 89 50 4E 47
+        expect(pngAlpha.length, greaterThan(64));
+        expect(pngAlpha[0], 0x89);
+        expect(pngAlpha[1], 0x50);
+        expect(pngAlpha[2], 0x4E);
+        expect(pngAlpha[3], 0x47);
+      },
+    );
+
+    testWidgets(
+      '3D Studio exposes ViewCube, 3D Tools popover (Loft/Fill/Revolve), Light Orb, and PBR WebGL preview',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: testApp(
+              const CanvasEditorSurface(
+                projectId: 'feather-3d-pro-suite-test',
+                services: CanvasEditorServices.embedded,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await selectWorkspaceStudio(tester, WorkspaceStudioMode.drawing);
+        await tester.pumpAndSettle();
+
+        // ViewCube & clean 3-menu pill mounted cleanly.
+        expect(
+          find.byKey(const ValueKey('feather-3d-viewcube')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('feather-3d-guide-menu-btn')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('feather-3d-tools-menu-btn')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('feather-3d-export-menu-btn')),
+          findsOneWidget,
+        );
+
+        // Draw 2 parallel strokes then Loft them via 3D Tools popover.
+        final rect = tester.getRect(
+          find.byKey(const ValueKey('feather-3d-canvas-surface')),
+        );
+        final g1 = await tester.startGesture(
+          rect.center + const Offset(-50, -30),
+        );
+        await g1.moveTo(rect.center + const Offset(50, -30));
+        await g1.up();
+        await tester.pumpAndSettle();
+
+        final g2 = await tester.startGesture(
+          rect.center + const Offset(-50, 30),
+        );
+        await g2.moveTo(rect.center + const Offset(50, 30));
+        await g2.up();
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const ValueKey('feather-3d-tools-menu-btn')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('feather-3d-loft-btn')));
+        await tester.pumpAndSettle();
+
+        // Right Studio tab exposes Interactive Light Orb & Materials & Backdrops.
+        await tester.tap(find.byKey(const ValueKey('right-studio-tab-studio')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('feather-3d-light-orb')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('inline-studio-3d-material-metallic')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('inline-studio-3d-backdrop-blueprint')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('inline-studio-3d-pbr-preview-btn')),
+          findsOneWidget,
+        );
+
+        // Exit to Canvas and confirm Loft mesh persisted inside DrawingPaperPayload.
+        final exitBtn = find.byKey(
+          const ValueKey('inline-studio-view-on-canvas'),
+        );
+        await tester.ensureVisible(exitBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(exitBtn);
+        await tester.pumpAndSettle();
+
+        final paperNode = container
+            .read(documentNodesProvider)
+            .singleWhere((n) => n.type == NodeType.drawingPaper);
+        final savedScene = (paperNode.payload as DrawingPaperPayload).scene3d;
+        expect(savedScene.strokes, hasLength(2));
+        expect(savedScene.meshes, hasLength(1));
+        expect(savedScene.meshes.single.kind, Feather3DMeshKind.loft);
         expect(tester.takeException(), isNull);
       },
     );

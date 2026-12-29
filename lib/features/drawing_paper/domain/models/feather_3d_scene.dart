@@ -97,7 +97,8 @@ enum Feather3DGuideKind {
   sphere('Sphere', 'Wrap strokes around a 3D sphere'),
   cylinder('Cylinder', 'Wrap strokes around a 3D cylinder'),
   box('Box', 'Sketch on all 6 faces of a 3D box'),
-  cone('Cone', 'Wrap strokes around a 3D cone');
+  cone('Cone', 'Wrap strokes around a 3D cone'),
+  curvedSurface('Bend Guide', 'Draw on a custom bent 3D curved surface');
 
   final String label;
   final String description;
@@ -128,6 +129,45 @@ enum Feather3DBrushStyle {
       if (value.name == name) return value;
     }
     return Feather3DBrushStyle.smoothTube;
+  }
+}
+
+/// Material shading presets for 3D strokes and Loft/Fill/Revolve meshes.
+enum Feather3DMaterialKind {
+  matteClay('Clay'),
+  smoothPlastic('Glossy'),
+  metallic('Metallic'),
+  toonCel('Toon Cel'),
+  emissiveGlow('Emissive'),
+  watercolorPaper('Soft Wash');
+
+  final String label;
+  const Feather3DMaterialKind(this.label);
+
+  static Feather3DMaterialKind fromName(String? name) {
+    for (final value in Feather3DMaterialKind.values) {
+      if (value.name == name) return value;
+    }
+    return Feather3DMaterialKind.matteClay;
+  }
+}
+
+/// Studio backdrop presets for the 3D Drawing Studio canvas & PNG renders.
+enum Feather3DBackdropPreset {
+  studioBright('Bright'),
+  warmPaper('Warm'),
+  darkSlate('Dark'),
+  blueprint('Blueprint'),
+  transparent('Alpha');
+
+  final String label;
+  const Feather3DBackdropPreset(this.label);
+
+  static Feather3DBackdropPreset fromName(String? name) {
+    for (final value in Feather3DBackdropPreset.values) {
+      if (value.name == name) return value;
+    }
+    return Feather3DBackdropPreset.studioBright;
   }
 }
 
@@ -411,6 +451,7 @@ class Feather3DStroke {
   final double baseWidth;
   final double opacity;
   final Feather3DBrushStyle brushStyle;
+  final Feather3DMaterialKind material;
   final String? studioBrushName;
   final Map<String, dynamic>? engineConfigJson;
   final List<Feather3DStrokePoint> points;
@@ -422,6 +463,7 @@ class Feather3DStroke {
     required this.baseWidth,
     this.opacity = 1.0,
     this.brushStyle = Feather3DBrushStyle.smoothTube,
+    this.material = Feather3DMaterialKind.matteClay,
     this.studioBrushName,
     this.engineConfigJson,
     required this.points,
@@ -466,6 +508,7 @@ class Feather3DStroke {
       baseWidth: baseWidth,
       opacity: opacity,
       brushStyle: brushStyle,
+      material: material,
       studioBrushName: studioBrushName,
       engineConfigJson: engineConfigJson,
       points: [
@@ -490,6 +533,7 @@ class Feather3DStroke {
     double? baseWidth,
     double? opacity,
     Feather3DBrushStyle? brushStyle,
+    Feather3DMaterialKind? material,
     String? studioBrushName,
     Map<String, dynamic>? engineConfigJson,
     List<Feather3DStrokePoint>? points,
@@ -500,6 +544,7 @@ class Feather3DStroke {
     baseWidth: baseWidth ?? this.baseWidth,
     opacity: opacity ?? this.opacity,
     brushStyle: brushStyle ?? this.brushStyle,
+    material: material ?? this.material,
     studioBrushName: studioBrushName ?? this.studioBrushName,
     engineConfigJson: engineConfigJson ?? this.engineConfigJson,
     points: points ?? this.points,
@@ -512,6 +557,7 @@ class Feather3DStroke {
     'baseWidth': baseWidth,
     'opacity': opacity,
     'brushStyle': brushStyle.name,
+    if (material != Feather3DMaterialKind.matteClay) 'material': material.name,
     if (studioBrushName != null) 'studioBrushName': studioBrushName,
     if (engineConfigJson != null) 'engineConfigJson': engineConfigJson,
     'points': points.map((p) => p.toJson()).toList(growable: false),
@@ -539,6 +585,7 @@ class Feather3DStroke {
       ),
       opacity: ((raw['opacity'] as num?)?.toDouble() ?? 1.0).clamp(0.05, 1.0),
       brushStyle: Feather3DBrushStyle.fromName(raw['brushStyle'] as String?),
+      material: Feather3DMaterialKind.fromName(raw['material'] as String?),
       studioBrushName: raw['studioBrushName'] as String?,
       engineConfigJson: rawEngine is Map
           ? Map<String, dynamic>.from(rawEngine)
@@ -550,23 +597,228 @@ class Feather3DStroke {
   }
 }
 
+/// Generated 3D polygonal surface created by Loft, 3D Fill, or Revolve/Lathe.
+enum Feather3DMeshKind {
+  loft('Loft'),
+  fill('3D Fill'),
+  revolve('Revolve');
+
+  final String label;
+  const Feather3DMeshKind(this.label);
+
+  static Feather3DMeshKind fromName(String? name) {
+    for (final value in Feather3DMeshKind.values) {
+      if (value.name == name) return value;
+    }
+    return Feather3DMeshKind.loft;
+  }
+}
+
+@immutable
+class Feather3DMeshSurface {
+  final String id;
+  final String layerId;
+  final Feather3DMeshKind kind;
+  final Color color;
+  final double opacity;
+  final Feather3DMaterialKind material;
+  final List<Vec3> vertices;
+  final List<Vec3> normals;
+  final List<int> indices;
+
+  const Feather3DMeshSurface({
+    required this.id,
+    required this.layerId,
+    required this.kind,
+    required this.color,
+    this.opacity = 0.96,
+    this.material = Feather3DMaterialKind.matteClay,
+    required this.vertices,
+    required this.normals,
+    required this.indices,
+  });
+
+  Feather3DMeshSurface copyWith({
+    String? id,
+    String? layerId,
+    Feather3DMeshKind? kind,
+    Color? color,
+    double? opacity,
+    Feather3DMaterialKind? material,
+    List<Vec3>? vertices,
+    List<Vec3>? normals,
+    List<int>? indices,
+  }) => Feather3DMeshSurface(
+    id: id ?? this.id,
+    layerId: layerId ?? this.layerId,
+    kind: kind ?? this.kind,
+    color: color ?? this.color,
+    opacity: opacity ?? this.opacity,
+    material: material ?? this.material,
+    vertices: vertices ?? this.vertices,
+    normals: normals ?? this.normals,
+    indices: indices ?? this.indices,
+  );
+
+  Feather3DMeshSurface translated(Vec3 delta) =>
+      copyWith(vertices: [for (final v in vertices) v + delta]);
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'layerId': layerId,
+    'kind': kind.name,
+    'color': color.toARGB32(),
+    'opacity': opacity,
+    'material': material.name,
+    'vertices': vertices.map((v) => v.toJson()).toList(growable: false),
+    'normals': normals.map((n) => n.toJson()).toList(growable: false),
+    'indices': indices,
+  };
+
+  factory Feather3DMeshSurface.fromJson(dynamic raw) {
+    if (raw is! Map) {
+      return const Feather3DMeshSurface(
+        id: 'mesh',
+        layerId: 'layer_1',
+        kind: Feather3DMeshKind.loft,
+        color: Color(0xFF4F6EF7),
+        vertices: [],
+        normals: [],
+        indices: [],
+      );
+    }
+    final rawVerts = raw['vertices'] as List<dynamic>? ?? const [];
+    final rawNorms = raw['normals'] as List<dynamic>? ?? const [];
+    final rawIdx = raw['indices'] as List<dynamic>? ?? const [];
+    return Feather3DMeshSurface(
+      id: raw['id'] as String? ?? 'mesh',
+      layerId: raw['layerId'] as String? ?? 'layer_1',
+      kind: Feather3DMeshKind.fromName(raw['kind'] as String?),
+      color: Color((raw['color'] as num?)?.toInt() ?? 0xFF4F6EF7),
+      opacity: ((raw['opacity'] as num?)?.toDouble() ?? 0.96).clamp(0.05, 1.0),
+      material: Feather3DMaterialKind.fromName(raw['material'] as String?),
+      vertices: rawVerts.map(Vec3.fromJson).toList(growable: false),
+      normals: rawNorms
+          .map((n) => Vec3.fromJson(n, fallback: Vec3.unitY))
+          .toList(growable: false),
+      indices: [for (final i in rawIdx) (i as num).toInt()],
+    );
+  }
+}
+
+/// 2D reference image plane floating in 3D space for proportion tracing.
+@immutable
+class Feather3DReferencePlane {
+  final String id;
+  final String label;
+  final String imageBase64;
+  final Vec3 center;
+  final double width;
+  final double height;
+  final double yaw;
+  final double opacity;
+  final bool visible;
+
+  const Feather3DReferencePlane({
+    required this.id,
+    required this.label,
+    required this.imageBase64,
+    this.center = const Vec3(0, 1.4, -1.2),
+    this.width = 2.6,
+    this.height = 2.0,
+    this.yaw = 0.0,
+    this.opacity = 0.65,
+    this.visible = true,
+  });
+
+  Feather3DReferencePlane copyWith({
+    String? id,
+    String? label,
+    String? imageBase64,
+    Vec3? center,
+    double? width,
+    double? height,
+    double? yaw,
+    double? opacity,
+    bool? visible,
+  }) => Feather3DReferencePlane(
+    id: id ?? this.id,
+    label: label ?? this.label,
+    imageBase64: imageBase64 ?? this.imageBase64,
+    center: center ?? this.center,
+    width: (width ?? this.width).clamp(0.4, 12.0),
+    height: (height ?? this.height).clamp(0.4, 12.0),
+    yaw: yaw ?? this.yaw,
+    opacity: (opacity ?? this.opacity).clamp(0.08, 1.0),
+    visible: visible ?? this.visible,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'label': label,
+    'imageBase64': imageBase64,
+    'center': center.toJson(),
+    'width': width,
+    'height': height,
+    'yaw': yaw,
+    'opacity': opacity,
+    'visible': visible,
+  };
+
+  factory Feather3DReferencePlane.fromJson(dynamic raw) {
+    if (raw is! Map) {
+      return const Feather3DReferencePlane(
+        id: 'ref',
+        label: 'Reference',
+        imageBase64: '',
+      );
+    }
+    return Feather3DReferencePlane(
+      id: raw['id'] as String? ?? 'ref',
+      label: raw['label'] as String? ?? 'Reference',
+      imageBase64: raw['imageBase64'] as String? ?? '',
+      center: Vec3.fromJson(raw['center'], fallback: const Vec3(0, 1.4, -1.2)),
+      width: ((raw['width'] as num?)?.toDouble() ?? 2.6).clamp(0.4, 12.0),
+      height: ((raw['height'] as num?)?.toDouble() ?? 2.0).clamp(0.4, 12.0),
+      yaw: (raw['yaw'] as num?)?.toDouble() ?? 0.0,
+      opacity: ((raw['opacity'] as num?)?.toDouble() ?? 0.65).clamp(0.08, 1.0),
+      visible: raw['visible'] as bool? ?? true,
+    );
+  }
+}
+
 /// Captured 3D camera keyframe for Feather-style "Sequence" storytelling.
 @immutable
 class Feather3DCameraShot {
   final String id;
   final String label;
   final Feather3DCameraState camera;
+  final double durationSeconds;
 
   const Feather3DCameraShot({
     required this.id,
     required this.label,
     required this.camera,
+    this.durationSeconds = 1.6,
   });
+
+  Feather3DCameraShot copyWith({
+    String? id,
+    String? label,
+    Feather3DCameraState? camera,
+    double? durationSeconds,
+  }) => Feather3DCameraShot(
+    id: id ?? this.id,
+    label: label ?? this.label,
+    camera: camera ?? this.camera,
+    durationSeconds: (durationSeconds ?? this.durationSeconds).clamp(0.3, 12.0),
+  );
 
   Map<String, dynamic> toJson() => {
     'id': id,
     'label': label,
     'camera': camera.toJson(),
+    'durationSeconds': durationSeconds,
   };
 
   factory Feather3DCameraShot.fromJson(dynamic raw) {
@@ -581,6 +833,8 @@ class Feather3DCameraShot {
       id: raw['id'] as String? ?? 'shot_1',
       label: raw['label'] as String? ?? 'Shot',
       camera: Feather3DCameraState.fromJson(raw['camera']),
+      durationSeconds: ((raw['durationSeconds'] as num?)?.toDouble() ?? 1.6)
+          .clamp(0.3, 12.0),
     );
   }
 }
@@ -594,15 +848,27 @@ class Feather3DSceneData {
   final Feather3DGuideKind activeGuide;
   final double guideOffset;
   final double guideRadius;
+  final double guideYaw;
+  final List<Vec3> curvedGuideSpine;
+  final double curvedGuideHeight;
   final bool showFloorGrid;
   final bool showGuideWireframe;
   final bool mirrorX;
   final bool mirrorZ;
+  final int radialSymmetryCount;
+  final bool quickShapeEnabled;
   final bool lightingEnabled;
   final bool floorShadowEnabled;
+  final Vec3 lightDirection;
+  final Color lightColor;
+  final double shadowStrength;
+  final Feather3DBackdropPreset backdrop;
   final Feather3DBrushStyle activeBrushStyle;
+  final Feather3DMaterialKind activeMaterial;
   final Feather3DPostFx postFx;
   final List<Feather3DStroke> strokes;
+  final List<Feather3DMeshSurface> meshes;
+  final List<Feather3DReferencePlane> referencePlanes;
   final List<Feather3DCameraShot> sequenceShots;
 
   const Feather3DSceneData({
@@ -611,15 +877,27 @@ class Feather3DSceneData {
     this.activeGuide = Feather3DGuideKind.cameraPlane,
     this.guideOffset = 0.0,
     this.guideRadius = 1.65,
+    this.guideYaw = 0.0,
+    this.curvedGuideSpine = const [],
+    this.curvedGuideHeight = 2.4,
     this.showFloorGrid = true,
     this.showGuideWireframe = true,
     this.mirrorX = false,
     this.mirrorZ = false,
+    this.radialSymmetryCount = 1,
+    this.quickShapeEnabled = false,
     this.lightingEnabled = true,
     this.floorShadowEnabled = true,
+    this.lightDirection = const Vec3(0.45, 0.78, 0.42),
+    this.lightColor = Colors.white,
+    this.shadowStrength = 0.35,
+    this.backdrop = Feather3DBackdropPreset.studioBright,
     this.activeBrushStyle = Feather3DBrushStyle.smoothTube,
+    this.activeMaterial = Feather3DMaterialKind.matteClay,
     this.postFx = Feather3DPostFx.clean,
     this.strokes = const [],
+    this.meshes = const [],
+    this.referencePlanes = const [],
     this.sequenceShots = const [],
   });
 
@@ -629,15 +907,27 @@ class Feather3DSceneData {
     activeGuide: activeGuide,
     guideOffset: guideOffset,
     guideRadius: guideRadius,
+    guideYaw: guideYaw,
+    curvedGuideSpine: List<Vec3>.of(curvedGuideSpine),
+    curvedGuideHeight: curvedGuideHeight,
     showFloorGrid: showFloorGrid,
     showGuideWireframe: showGuideWireframe,
     mirrorX: mirrorX,
     mirrorZ: mirrorZ,
+    radialSymmetryCount: radialSymmetryCount,
+    quickShapeEnabled: quickShapeEnabled,
     lightingEnabled: lightingEnabled,
     floorShadowEnabled: floorShadowEnabled,
+    lightDirection: lightDirection,
+    lightColor: lightColor,
+    shadowStrength: shadowStrength,
+    backdrop: backdrop,
     activeBrushStyle: activeBrushStyle,
+    activeMaterial: activeMaterial,
     postFx: postFx,
     strokes: List<Feather3DStroke>.of(strokes),
+    meshes: List<Feather3DMeshSurface>.of(meshes),
+    referencePlanes: List<Feather3DReferencePlane>.of(referencePlanes),
     sequenceShots: List<Feather3DCameraShot>.of(sequenceShots),
   );
 
@@ -647,15 +937,27 @@ class Feather3DSceneData {
     Feather3DGuideKind? activeGuide,
     double? guideOffset,
     double? guideRadius,
+    double? guideYaw,
+    List<Vec3>? curvedGuideSpine,
+    double? curvedGuideHeight,
     bool? showFloorGrid,
     bool? showGuideWireframe,
     bool? mirrorX,
     bool? mirrorZ,
+    int? radialSymmetryCount,
+    bool? quickShapeEnabled,
     bool? lightingEnabled,
     bool? floorShadowEnabled,
+    Vec3? lightDirection,
+    Color? lightColor,
+    double? shadowStrength,
+    Feather3DBackdropPreset? backdrop,
     Feather3DBrushStyle? activeBrushStyle,
+    Feather3DMaterialKind? activeMaterial,
     Feather3DPostFx? postFx,
     List<Feather3DStroke>? strokes,
+    List<Feather3DMeshSurface>? meshes,
+    List<Feather3DReferencePlane>? referencePlanes,
     List<Feather3DCameraShot>? sequenceShots,
   }) => Feather3DSceneData(
     enabled: enabled ?? this.enabled,
@@ -663,15 +965,31 @@ class Feather3DSceneData {
     activeGuide: activeGuide ?? this.activeGuide,
     guideOffset: (guideOffset ?? this.guideOffset).clamp(-6.0, 6.0),
     guideRadius: (guideRadius ?? this.guideRadius).clamp(0.4, 5.0),
+    guideYaw: guideYaw ?? this.guideYaw,
+    curvedGuideSpine: curvedGuideSpine ?? this.curvedGuideSpine,
+    curvedGuideHeight: (curvedGuideHeight ?? this.curvedGuideHeight).clamp(
+      0.6,
+      6.0,
+    ),
     showFloorGrid: showFloorGrid ?? this.showFloorGrid,
     showGuideWireframe: showGuideWireframe ?? this.showGuideWireframe,
     mirrorX: mirrorX ?? this.mirrorX,
     mirrorZ: mirrorZ ?? this.mirrorZ,
+    radialSymmetryCount: (radialSymmetryCount ?? this.radialSymmetryCount)
+        .clamp(1, 12),
+    quickShapeEnabled: quickShapeEnabled ?? this.quickShapeEnabled,
     lightingEnabled: lightingEnabled ?? this.lightingEnabled,
     floorShadowEnabled: floorShadowEnabled ?? this.floorShadowEnabled,
+    lightDirection: lightDirection ?? this.lightDirection,
+    lightColor: lightColor ?? this.lightColor,
+    shadowStrength: (shadowStrength ?? this.shadowStrength).clamp(0.0, 1.0),
+    backdrop: backdrop ?? this.backdrop,
     activeBrushStyle: activeBrushStyle ?? this.activeBrushStyle,
+    activeMaterial: activeMaterial ?? this.activeMaterial,
     postFx: postFx ?? this.postFx,
     strokes: strokes ?? this.strokes,
+    meshes: meshes ?? this.meshes,
+    referencePlanes: referencePlanes ?? this.referencePlanes,
     sequenceShots: sequenceShots ?? this.sequenceShots,
   );
 
@@ -681,15 +999,34 @@ class Feather3DSceneData {
     'activeGuide': activeGuide.name,
     'guideOffset': guideOffset,
     'guideRadius': guideRadius,
+    if (guideYaw != 0.0) 'guideYaw': guideYaw,
+    if (curvedGuideSpine.isNotEmpty)
+      'curvedGuideSpine': curvedGuideSpine
+          .map((v) => v.toJson())
+          .toList(growable: false),
+    if (curvedGuideHeight != 2.4) 'curvedGuideHeight': curvedGuideHeight,
     'showFloorGrid': showFloorGrid,
     'showGuideWireframe': showGuideWireframe,
     'mirrorX': mirrorX,
     'mirrorZ': mirrorZ,
+    if (radialSymmetryCount > 1) 'radialSymmetryCount': radialSymmetryCount,
+    if (quickShapeEnabled) 'quickShapeEnabled': true,
     'lightingEnabled': lightingEnabled,
     'floorShadowEnabled': floorShadowEnabled,
+    'lightDirection': lightDirection.toJson(),
+    'lightColor': lightColor.toARGB32(),
+    'shadowStrength': shadowStrength,
+    'backdrop': backdrop.name,
     'activeBrushStyle': activeBrushStyle.name,
+    'activeMaterial': activeMaterial.name,
     'postFx': postFx.name,
     'strokes': strokes.map((s) => s.toJson()).toList(growable: false),
+    if (meshes.isNotEmpty)
+      'meshes': meshes.map((m) => m.toJson()).toList(growable: false),
+    if (referencePlanes.isNotEmpty)
+      'referencePlanes': referencePlanes
+          .map((r) => r.toJson())
+          .toList(growable: false),
     'sequenceShots': sequenceShots
         .map((s) => s.toJson())
         .toList(growable: false),
@@ -698,7 +1035,10 @@ class Feather3DSceneData {
   factory Feather3DSceneData.fromJson(dynamic raw) {
     if (raw is! Map) return const Feather3DSceneData();
     final rawStrokes = raw['strokes'] as List<dynamic>? ?? const [];
+    final rawMeshes = raw['meshes'] as List<dynamic>? ?? const [];
+    final rawRefs = raw['referencePlanes'] as List<dynamic>? ?? const [];
     final rawShots = raw['sequenceShots'] as List<dynamic>? ?? const [];
+    final rawSpine = raw['curvedGuideSpine'] as List<dynamic>? ?? const [];
     return Feather3DSceneData(
       enabled: raw['enabled'] as bool? ?? true,
       camera: Feather3DCameraState.fromJson(raw['camera']),
@@ -711,17 +1051,41 @@ class Feather3DSceneData {
         0.4,
         5.0,
       ),
+      guideYaw: (raw['guideYaw'] as num?)?.toDouble() ?? 0.0,
+      curvedGuideSpine: rawSpine.map(Vec3.fromJson).toList(growable: false),
+      curvedGuideHeight: ((raw['curvedGuideHeight'] as num?)?.toDouble() ?? 2.4)
+          .clamp(0.6, 6.0),
       showFloorGrid: raw['showFloorGrid'] as bool? ?? true,
       showGuideWireframe: raw['showGuideWireframe'] as bool? ?? true,
       mirrorX: raw['mirrorX'] as bool? ?? false,
       mirrorZ: raw['mirrorZ'] as bool? ?? false,
+      radialSymmetryCount: ((raw['radialSymmetryCount'] as num?)?.toInt() ?? 1)
+          .clamp(1, 12),
+      quickShapeEnabled: raw['quickShapeEnabled'] as bool? ?? false,
       lightingEnabled: raw['lightingEnabled'] as bool? ?? true,
       floorShadowEnabled: raw['floorShadowEnabled'] as bool? ?? true,
+      lightDirection: Vec3.fromJson(
+        raw['lightDirection'],
+        fallback: const Vec3(0.45, 0.78, 0.42),
+      ),
+      lightColor: Color((raw['lightColor'] as num?)?.toInt() ?? 0xFFFFFFFF),
+      shadowStrength: ((raw['shadowStrength'] as num?)?.toDouble() ?? 0.35)
+          .clamp(0.0, 1.0),
+      backdrop: Feather3DBackdropPreset.fromName(raw['backdrop'] as String?),
       activeBrushStyle: Feather3DBrushStyle.fromName(
         raw['activeBrushStyle'] as String?,
       ),
+      activeMaterial: Feather3DMaterialKind.fromName(
+        raw['activeMaterial'] as String?,
+      ),
       postFx: Feather3DPostFx.fromName(raw['postFx'] as String?),
       strokes: rawStrokes.map(Feather3DStroke.fromJson).toList(growable: false),
+      meshes: rawMeshes
+          .map(Feather3DMeshSurface.fromJson)
+          .toList(growable: false),
+      referencePlanes: rawRefs
+          .map(Feather3DReferencePlane.fromJson)
+          .toList(growable: false),
       sequenceShots: rawShots
           .map(Feather3DCameraShot.fromJson)
           .toList(growable: false),
@@ -753,13 +1117,13 @@ abstract final class Feather3DRaycaster {
       ),
       Feather3DGuideKind.frontPlane => _intersectPlane(
         ray,
-        Vec3(0, 0, scene.guideOffset),
-        Vec3.unitZ,
+        Vec3(0, 0, scene.guideOffset).rotateY(scene.guideYaw),
+        Vec3.unitZ.rotateY(scene.guideYaw),
       ),
       Feather3DGuideKind.sidePlane => _intersectPlane(
         ray,
-        Vec3(scene.guideOffset, 0, 0),
-        Vec3.unitX,
+        Vec3(scene.guideOffset, 0, 0).rotateY(scene.guideYaw),
+        Vec3.unitX.rotateY(scene.guideYaw),
       ),
       Feather3DGuideKind.sphere => _intersectSphere(
         ray,
@@ -786,10 +1150,85 @@ abstract final class Feather3DRaycaster {
         radius: scene.guideRadius * 0.85,
         height: scene.guideRadius * 2.0,
       ),
+      Feather3DGuideKind.curvedSurface => _intersectCurvedGuide(
+        ray,
+        spine: scene.curvedGuideSpine.length >= 2
+            ? scene.curvedGuideSpine
+            : defaultCurvedSpine(scene.guideRadius),
+        height: scene.curvedGuideHeight,
+        yaw: scene.guideYaw,
+      ),
     };
     if (hit != null) return hit;
     // Graceful fallback onto camera-facing plane at target so sketching never stalls.
     return _intersectPlane(ray, scene.camera.target, -scene.camera.forward);
+  }
+
+  /// Default graceful S-curve spine when Bend Guide is selected before custom bending.
+  static List<Vec3> defaultCurvedSpine(double radius) {
+    final pts = <Vec3>[];
+    const steps = 16;
+    for (var i = 0; i <= steps; i++) {
+      final t = i / steps;
+      final x = (t - 0.5) * radius * 2.6;
+      final z = math.sin(t * math.pi * 1.4 - 0.3) * radius * 0.65;
+      pts.add(Vec3(x, 0.0, z));
+    }
+    return pts;
+  }
+
+  static ({Vec3 point, Vec3 normal})? _intersectCurvedGuide(
+    Ray3D ray, {
+    required List<Vec3> spine,
+    required double height,
+    required double yaw,
+  }) {
+    double? bestT;
+    Vec3? bestPoint;
+    Vec3? bestNormal;
+
+    for (var i = 0; i < spine.length - 1; i++) {
+      final a0 = spine[i].rotateY(yaw);
+      final b0 = spine[i + 1].rotateY(yaw);
+      final a1 = a0 + Vec3(0, height, 0);
+      final b1 = b0 + Vec3(0, height, 0);
+      for (final tri in [(a0, b0, b1), (a0, b1, a1)]) {
+        final hit = _intersectTriangle(ray, tri.$1, tri.$2, tri.$3);
+        if (hit != null && (bestT == null || hit.t < bestT)) {
+          bestT = hit.t;
+          bestPoint = hit.point;
+          bestNormal = hit.normal;
+        }
+      }
+    }
+    if (bestPoint == null || bestNormal == null) return null;
+    return (point: bestPoint, normal: bestNormal);
+  }
+
+  static ({double t, Vec3 point, Vec3 normal})? _intersectTriangle(
+    Ray3D ray,
+    Vec3 v0,
+    Vec3 v1,
+    Vec3 v2,
+  ) {
+    const eps = 1e-6;
+    final e1 = v1 - v0;
+    final e2 = v2 - v0;
+    final h = ray.direction.cross(e2);
+    final a = e1.dot(h);
+    if (a.abs() < eps) return null;
+    final f = 1.0 / a;
+    final s = ray.origin - v0;
+    final u = f * s.dot(h);
+    if (u < -0.001 || u > 1.001) return null;
+    final q = s.cross(e1);
+    final v = f * ray.direction.dot(q);
+    if (v < -0.001 || u + v > 1.001) return null;
+    final t = f * e2.dot(q);
+    if (t <= 0.1 || t > 80.0) return null;
+    var n = e1.cross(e2).normalized();
+    if (ray.direction.dot(n) > 0) n = -n;
+    return (t: t, point: ray.at(t), normal: n);
   }
 
   static ({Vec3 point, Vec3 normal})? _intersectPlane(

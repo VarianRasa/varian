@@ -169,6 +169,36 @@ abstract final class Feather3DExporter {
       }
     }
 
+    // Append all Loft, 3D Fill, and Revolve surface meshes (double-sided for
+    // crisp visibility from every angle in external 3D viewers & Blender).
+    for (final surface in scene.meshes) {
+      if (visibleLayerIds != null &&
+          !visibleLayerIds.contains(surface.layerId)) {
+        continue;
+      }
+      if (surface.vertices.isEmpty || surface.indices.length < 3) continue;
+      final baseOffset = positions.length;
+      final meshColor = surface.color.withValues(alpha: surface.opacity);
+      for (var i = 0; i < surface.vertices.length; i++) {
+        positions.add(surface.vertices[i]);
+        normals.add(
+          i < surface.normals.length ? surface.normals[i] : Vec3.unitY,
+        );
+        colors.add(meshColor);
+      }
+      for (var i = 0; i + 2 < surface.indices.length; i += 3) {
+        final a = surface.indices[i];
+        final b = surface.indices[i + 1];
+        final c = surface.indices[i + 2];
+        if (a < surface.vertices.length &&
+            b < surface.vertices.length &&
+            c < surface.vertices.length) {
+          indices.addAll([baseOffset + a, baseOffset + b, baseOffset + c]);
+          indices.addAll([baseOffset + a, baseOffset + c, baseOffset + b]);
+        }
+      }
+    }
+
     return Feather3DGeneratedMesh(
       positions: positions,
       normals: normals,

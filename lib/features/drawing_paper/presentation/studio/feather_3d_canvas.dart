@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -10,1272 +12,29 @@ import 'package:uuid/uuid.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
-import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
 import 'package:varian/features/drawing_paper/domain/models/feather_3d_scene.dart';
 import 'package:varian/features/drawing_paper/domain/models/krita_brush_catalog.dart';
-import 'package:varian/features/drawing_paper/domain/services/brush_engines/unified_brush_engine.dart';
 import 'package:varian/features/drawing_paper/domain/services/feather_3d_exporter.dart';
-import 'package:varian/features/drawing_paper/domain/services/krita_brush_engine.dart';
+import 'package:varian/features/drawing_paper/domain/services/feather_3d_mesh_ops.dart';
+import 'package:varian/features/drawing_paper/domain/services/transform_warp_service.dart';
+import 'package:varian/features/drawing_paper/presentation/studio/feather_3d_painter.dart';
+import 'package:varian/features/drawing_paper/presentation/studio/feather_3d_pbr_preview_dialog.dart';
+import 'package:varian/features/drawing_paper/presentation/studio/feather_3d_viewcube.dart';
 import 'package:varian/features/drawing_paper/state/drawing_paper_provider.dart';
 import 'package:varian/features/export/data/export_file_saver.dart';
 
-/// Shared 3D scene renderer used both inside the live Feather-style 3D Drawing
-/// Studio and inside the Paper Studio card on the infinite Canvas Studio.
-class Feather3DScenePainter extends CustomPainter {
-  final Feather3DSceneData scene;
-  final Set<String>? visibleLayerIds;
-  final Map<String, double>? layerOpacities;
-  final List<Feather3DStroke> liveStrokes;
-  final Set<String> selectedStrokeIds;
-  final Rect? marqueeRect;
-  final Vec3? hoverPoint3d;
-  final bool isDark;
-  final Color accentColor;
-  final Color textColor;
-  final Color mutedColor;
-  final bool compactCardPreview;
+export 'feather_3d_painter.dart';
 
-  const Feather3DScenePainter({
-    required this.scene,
-    this.visibleLayerIds,
-    this.layerOpacities,
-    this.liveStrokes = const [],
-    this.selectedStrokeIds = const {},
-    this.marqueeRect,
-    this.hoverPoint3d,
-    required this.isDark,
-    required this.accentColor,
-    required this.textColor,
-    required this.mutedColor,
-    this.compactCardPreview = false,
-  });
+enum _JoystickMode { move, rotate, scale }
 
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (size.isEmpty) return;
-
-    // 1. Atmospheric studio backdrop
-    final bgTop = isDark ? const Color(0xFF0E162B) : const Color(0xFFF3F6FC);
-    final bgBottom = isDark ? const Color(0xFF15203C) : const Color(0xFFE7EEF9);
-    canvas.drawRect(
-      Offset.zero & size,
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [bgTop, bgBottom],
-        ).createShader(Offset.zero & size),
-    );
-
-    final cam = scene.camera;
-
-    // 2. Perspective 3D floor grid (XZ plane at y = 0)
-    if (scene.showFloorGrid) {
-      _paintFloorGrid(canvas, size, cam);
-    }
-
-    // 3. Mirror symmetry plane indicator
-    if (!compactCardPreview && (scene.mirrorX || scene.mirrorZ)) {
-      _paintMirrorPlanes(canvas, size, cam);
-    }
-
-    // 4. Active 3D drawing guide (plane or sphere/cylinder/box/cone wireframe)
-    if (scene.showGuideWireframe && !compactCardPreview) {
-      _paintActiveGuide(canvas, size, cam);
-    }
-
-    // Collect visible strokes + live drawing strokes
-    final renderStrokes = <Feather3DStroke>[
-      for (final stroke in scene.strokes)
-        if (visibleLayerIds == null ||
-            visibleLayerIds!.contains(stroke.layerId))
-          stroke,
-      ...liveStrokes,
-    ];
-
-    // 5. Floor drop shadow projection onto y = 0 (Feather "Lighting" drop shadow)
-    if (scene.floorShadowEnabled && renderStrokes.isNotEmpty) {
-      _paintFloorShadows(canvas, size, cam, renderStrokes);
-    }
-
-    // 6. Depth-sorted 3D stroke segments with directional key-light shading
-    _paintStrokes3D(canvas, size, cam, renderStrokes);
-
-    // 6b. 3D stroke selection highlight & bounding box + marquee box
-    if (!compactCardPreview && selectedStrokeIds.isNotEmpty) {
-      _paintSelectionOverlay(canvas, size, cam, renderStrokes);
-    }
-    if (!compactCardPreview && marqueeRect != null && !marqueeRect!.isEmpty) {
-      _paintMarqueeBox(canvas, marqueeRect!);
-    }
-
-    // 7. Hover 3D cursor dot on active guide surface
-    if (!compactCardPreview && hoverPoint3d != null) {
-      final projected = cam.project(hoverPoint3d!, size);
-      if (projected != null) {
-        canvas.drawCircle(
-          projected.screen,
-          5.0,
-          Paint()
-            ..color = accentColor.withValues(alpha: 0.24)
-            ..style = PaintingStyle.fill,
-        );
-        canvas.drawCircle(
-          projected.screen,
-          3.2,
-          Paint()
-            ..color = accentColor
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.4,
-        );
-      }
-    }
-
-    // 8. Subtle 3D orbit pivot reticle & axis compass
-    if (!compactCardPreview) {
-      _paintPivotReticle(canvas, size, cam);
-      _paintAxisGizmo(canvas, size, cam);
-    }
-  }
-
-  void _paintFloorGrid(Canvas canvas, Size size, Feather3DCameraState cam) {
-    const halfExtent = 6;
-    final minorColor = (isDark ? Colors.white : const Color(0xFF0F172A))
-        .withValues(alpha: isDark ? 0.08 : 0.09);
-    final majorColor = (isDark ? Colors.white : const Color(0xFF0F172A))
-        .withValues(alpha: isDark ? 0.16 : 0.16);
-    final minorPaint = Paint()
-      ..color = minorColor
-      ..strokeWidth = 0.9;
-    final majorPaint = Paint()
-      ..color = majorColor
-      ..strokeWidth = 1.1;
-
-    for (var i = -halfExtent; i <= halfExtent; i++) {
-      final isAxis = i == 0;
-      final isMajor = i % 2 == 0;
-      // Line parallel to Z
-      _drawLine3D(
-        canvas,
-        size,
-        cam,
-        Vec3(i.toDouble(), 0, -halfExtent.toDouble()),
-        Vec3(i.toDouble(), 0, halfExtent.toDouble()),
-        isAxis
-            ? (Paint()
-                ..color = const Color(0xFF3B82F6).withValues(alpha: 0.45)
-                ..strokeWidth = 1.4)
-            : (isMajor ? majorPaint : minorPaint),
-      );
-      // Line parallel to X
-      _drawLine3D(
-        canvas,
-        size,
-        cam,
-        Vec3(-halfExtent.toDouble(), 0, i.toDouble()),
-        Vec3(halfExtent.toDouble(), 0, i.toDouble()),
-        isAxis
-            ? (Paint()
-                ..color = const Color(0xFFEF4444).withValues(alpha: 0.45)
-                ..strokeWidth = 1.4)
-            : (isMajor ? majorPaint : minorPaint),
-      );
-    }
-  }
-
-  void _paintMirrorPlanes(Canvas canvas, Size size, Feather3DCameraState cam) {
-    final paint = Paint()
-      ..color = accentColor.withValues(alpha: 0.12)
-      ..style = PaintingStyle.fill;
-    final edgePaint = Paint()
-      ..color = accentColor.withValues(alpha: 0.48)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.1;
-
-    if (scene.mirrorX) {
-      _drawQuad3D(
-        canvas,
-        size,
-        cam,
-        const [
-          Vec3(0, 0, -3.0),
-          Vec3(0, 3.2, -3.0),
-          Vec3(0, 3.2, 3.0),
-          Vec3(0, 0, 3.0),
-        ],
-        paint,
-        edgePaint,
-      );
-    }
-    if (scene.mirrorZ) {
-      _drawQuad3D(
-        canvas,
-        size,
-        cam,
-        const [
-          Vec3(-3.0, 0, 0),
-          Vec3(-3.0, 3.2, 0),
-          Vec3(3.0, 3.2, 0),
-          Vec3(3.0, 0, 0),
-        ],
-        paint,
-        edgePaint,
-      );
-    }
-  }
-
-  void _paintActiveGuide(Canvas canvas, Size size, Feather3DCameraState cam) {
-    final fillPaint = Paint()
-      ..color = accentColor.withValues(alpha: isDark ? 0.08 : 0.07)
-      ..style = PaintingStyle.fill;
-    final wirePaint = Paint()
-      ..color = accentColor.withValues(alpha: isDark ? 0.42 : 0.48)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.0;
-
-    final r = scene.guideRadius;
-    final off = scene.guideOffset;
-
-    switch (scene.activeGuide) {
-      case Feather3DGuideKind.cameraPlane:
-        final center = cam.target + cam.forward * off;
-        final right = cam.right * 2.2;
-        final up = cam.up * 1.65;
-        _drawQuad3D(
-          canvas,
-          size,
-          cam,
-          [
-            center - right - up,
-            center + right - up,
-            center + right + up,
-            center - right + up,
-          ],
-          Paint()
-            ..color = accentColor.withValues(alpha: 0.03)
-            ..style = PaintingStyle.fill,
-          Paint()
-            ..color = accentColor.withValues(alpha: 0.22)
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 0.9,
-        );
-      case Feather3DGuideKind.floorPlane:
-        _drawQuad3D(
-          canvas,
-          size,
-          cam,
-          [
-            Vec3(-2.6, off, -2.6),
-            Vec3(2.6, off, -2.6),
-            Vec3(2.6, off, 2.6),
-            Vec3(-2.6, off, 2.6),
-          ],
-          fillPaint,
-          wirePaint,
-        );
-      case Feather3DGuideKind.frontPlane:
-        _drawQuad3D(
-          canvas,
-          size,
-          cam,
-          [
-            Vec3(-2.4, 0, off),
-            Vec3(2.4, 0, off),
-            Vec3(2.4, 3.0, off),
-            Vec3(-2.4, 3.0, off),
-          ],
-          fillPaint,
-          wirePaint,
-        );
-      case Feather3DGuideKind.sidePlane:
-        _drawQuad3D(
-          canvas,
-          size,
-          cam,
-          [
-            Vec3(off, 0, -2.4),
-            Vec3(off, 0, 2.4),
-            Vec3(off, 3.0, 2.4),
-            Vec3(off, 3.0, -2.4),
-          ],
-          fillPaint,
-          wirePaint,
-        );
-      case Feather3DGuideKind.sphere:
-        final center = Vec3(0, r, 0);
-        // Latitude rings
-        for (final lat in [-0.55, 0.0, 0.55]) {
-          final ringY = center.y + math.sin(lat) * r;
-          final ringR = math.cos(lat) * r;
-          _drawCircle3D(
-            canvas,
-            size,
-            cam,
-            Vec3(0, ringY, 0),
-            ringR,
-            Vec3.unitY,
-            wirePaint,
-          );
-        }
-        // Meridian rings
-        for (final lon in [0.0, math.pi / 3, 2 * math.pi / 3]) {
-          _drawCircle3D(
-            canvas,
-            size,
-            cam,
-            center,
-            r,
-            Vec3(math.cos(lon), 0, math.sin(lon)),
-            wirePaint,
-          );
-        }
-      case Feather3DGuideKind.cylinder:
-        final cr = r * 0.72;
-        final h = r * 2.1;
-        for (final y in [0.0, h * 0.5, h]) {
-          _drawCircle3D(
-            canvas,
-            size,
-            cam,
-            Vec3(0, y, 0),
-            cr,
-            Vec3.unitY,
-            wirePaint,
-          );
-        }
-        for (var i = 0; i < 8; i++) {
-          final a = i * math.pi / 4;
-          _drawLine3D(
-            canvas,
-            size,
-            cam,
-            Vec3(math.cos(a) * cr, 0, math.sin(a) * cr),
-            Vec3(math.cos(a) * cr, h, math.sin(a) * cr),
-            wirePaint,
-          );
-        }
-      case Feather3DGuideKind.box:
-        final hx = r * 0.8;
-        final hy = r * 1.6;
-        final c = [
-          Vec3(-hx, 0, -hx),
-          Vec3(hx, 0, -hx),
-          Vec3(hx, 0, hx),
-          Vec3(-hx, 0, hx),
-          Vec3(-hx, hy, -hx),
-          Vec3(hx, hy, -hx),
-          Vec3(hx, hy, hx),
-          Vec3(-hx, hy, hx),
-        ];
-        const edges = [
-          (0, 1),
-          (1, 2),
-          (2, 3),
-          (3, 0),
-          (4, 5),
-          (5, 6),
-          (6, 7),
-          (7, 4),
-          (0, 4),
-          (1, 5),
-          (2, 6),
-          (3, 7),
-        ];
-        for (final (a, b) in edges) {
-          _drawLine3D(canvas, size, cam, c[a], c[b], wirePaint);
-        }
-      case Feather3DGuideKind.cone:
-        final cr = r * 0.85;
-        final h = r * 2.0;
-        final apex = Vec3(0, h, 0);
-        _drawCircle3D(canvas, size, cam, Vec3.zero, cr, Vec3.unitY, wirePaint);
-        _drawCircle3D(
-          canvas,
-          size,
-          cam,
-          Vec3(0, h * 0.5, 0),
-          cr * 0.5,
-          Vec3.unitY,
-          wirePaint,
-        );
-        for (var i = 0; i < 8; i++) {
-          final a = i * math.pi / 4;
-          _drawLine3D(
-            canvas,
-            size,
-            cam,
-            Vec3(math.cos(a) * cr, 0, math.sin(a) * cr),
-            apex,
-            wirePaint,
-          );
-        }
-    }
-  }
-
-  void _paintFloorShadows(
-    Canvas canvas,
-    Size size,
-    Feather3DCameraState cam,
-    List<Feather3DStroke> strokes,
-  ) {
-    final shadowBase = (isDark ? Colors.black : const Color(0xFF0F172A))
-        .withValues(alpha: isDark ? 0.28 : 0.12);
-    for (final stroke in strokes) {
-      if (stroke.points.length < 2) continue;
-      for (var i = 0; i < stroke.points.length - 1; i++) {
-        final a = stroke.points[i].position;
-        final b = stroke.points[i + 1].position;
-        // Directional soft sun offset onto y = 0.
-        final sa = Vec3(a.x + a.y * 0.22, 0.002, a.z + a.y * 0.18);
-        final sb = Vec3(b.x + b.y * 0.22, 0.002, b.z + b.y * 0.18);
-        final pa = cam.project(sa, size);
-        final pb = cam.project(sb, size);
-        if (pa == null || pb == null) continue;
-        final w = (stroke.baseWidth * (pa.scale + pb.scale) * 0.42).clamp(
-          1.2,
-          28.0,
-        );
-        canvas.drawLine(
-          pa.screen,
-          pb.screen,
-          Paint()
-            ..color = shadowBase
-            ..strokeWidth = w
-            ..strokeCap = StrokeCap.round,
-        );
-      }
-    }
-  }
-
-  static final Map<String, StudioBrushCategory> _studioBrushByName = {
-    for (final brush in StudioBrushCategory.values) brush.name: brush,
-  };
-
-  static const Set<StudioBrushCategory> _glossyTubeBrushes = {
-    StudioBrushCategory.inkPen,
-    StudioBrushCategory.basicSize,
-    StudioBrushCategory.gPen,
-    StudioBrushCategory.maruPen,
-    StudioBrushCategory.inkPrecision,
-  };
-
-  static const Set<StudioBrushCategory> _unshadedVividBrushes = {
-    StudioBrushCategory.fxRainbow,
-    StudioBrushCategory.fxGlow,
-    StudioBrushCategory.highlighter,
-  };
-
-  Color _shadeColor3D({
-    required Color baseColor,
-    required Vec3 avgNormal,
-    required double avgDepth,
-    required Feather3DCameraState cam,
-    required Vec3 lightDir,
-    required Color fogColor,
-    bool preserveVividColor = false,
-  }) {
-    var segColor = baseColor;
-    if (scene.lightingEnabled && !preserveVividColor) {
-      final n = avgNormal.normalized();
-      final ndl = n.lengthSquared > 0.1
-          ? (n.dot(lightDir) * 0.5 + 0.5).clamp(0.0, 1.0)
-          : 0.72;
-      if (ndl > 0.6) {
-        segColor = Color.lerp(segColor, Colors.white, (ndl - 0.6) * 0.24)!;
-      } else {
-        segColor = Color.lerp(
-          segColor,
-          const Color(0xFF08124F),
-          (0.6 - ndl) * 0.28,
-        )!;
-      }
-    }
-    if (scene.postFx == Feather3DPostFx.depthFog) {
-      final fogFactor =
-          ((avgDepth - cam.distance * 0.75) / (cam.distance * 1.35)).clamp(
-            0.0,
-            0.72,
-          );
-      segColor = Color.lerp(segColor, fogColor, fogFactor)!;
-    }
-    return segColor;
-  }
-
-  void _paintStrokes3D(
-    Canvas canvas,
-    Size size,
-    Feather3DCameraState cam,
-    List<Feather3DStroke> strokes,
-  ) {
-    final lightDir = const Vec3(0.45, 0.78, 0.42).normalized();
-    final fogColor = isDark ? const Color(0xFF15203C) : const Color(0xFFE7EEF9);
-    final items = <_Projected3DDrawItem>[];
-
-    for (final stroke in strokes) {
-      final layerAlpha = (layerOpacities?[stroke.layerId] ?? 1.0).clamp(
-        0.0,
-        1.0,
-      );
-      final totalAlpha = (stroke.opacity * layerAlpha).clamp(0.0, 1.0);
-      if (totalAlpha <= 0.01 || stroke.points.isEmpty) continue;
-
-      final studioBrush = stroke.studioBrushName != null
-          ? _studioBrushByName[stroke.studioBrushName!]
-          : null;
-      final engineConfig = stroke.engineConfigJson != null
-          ? BrushStudioConfig.fromStoredStroke(stroke.engineConfigJson)
-          : null;
-
-      // Authentic per-brush ink rendering using Drawing Studio's Krita 5 and
-      // Unified (libmypaint / Hokusai / Saier / CapyCanvas / p5.brush) engines.
-      if (studioBrush != null || engineConfig != null) {
-        _collectProjectedBrushRuns(
-          items: items,
-          stroke: stroke,
-          studioBrush: studioBrush,
-          engineConfig: engineConfig,
-          totalAlpha: totalAlpha,
-          size: size,
-          cam: cam,
-          lightDir: lightDir,
-          fogColor: fogColor,
-        );
-        continue;
-      }
-
-      // Fallback for legacy 3D strokes without studio brush metadata.
-      if (stroke.points.length == 1) {
-        final p = stroke.points.first;
-        final proj = cam.project(p.position, size);
-        if (proj != null) {
-          final w = (stroke.baseWidth * p.pressure * proj.scale).clamp(
-            1.5,
-            80.0,
-          );
-          items.add(
-            _Projected3DSegment(
-              a: proj.screen,
-              b: proj.screen,
-              depth: proj.depth,
-              width: w,
-              color: stroke.color.withValues(alpha: totalAlpha),
-              style: stroke.brushStyle,
-              isDot: true,
-            ),
-          );
-        }
-        continue;
-      }
-
-      final pts = stroke.points;
-      final count = pts.length;
-      for (var i = 0; i < count - 1; i++) {
-        final p0 = pts[i];
-        final p1 = pts[i + 1];
-        final pr0 = cam.project(p0.position, size);
-        final pr1 = cam.project(p1.position, size);
-        if (pr0 == null || pr1 == null) continue;
-
-        final avgDepth = (pr0.depth + pr1.depth) * 0.5;
-        final avgScale = (pr0.scale + pr1.scale) * 0.5;
-        final t = count <= 2 ? 0.5 : (i + 0.5) / (count - 1);
-        final taper = math.min(
-          1.0,
-          math.min(t * 7.0 + 0.25, (1.0 - t) * 7.0 + 0.25),
-        );
-        final pressure = (p0.pressure + p1.pressure) * 0.5;
-        final screenW = (stroke.baseWidth * pressure * taper * avgScale).clamp(
-          1.0,
-          96.0,
-        );
-        final segColor = _shadeColor3D(
-          baseColor: stroke.color,
-          avgNormal: p0.normal + p1.normal,
-          avgDepth: avgDepth,
-          cam: cam,
-          lightDir: lightDir,
-          fogColor: fogColor,
-        );
-
-        items.add(
-          _Projected3DSegment(
-            a: pr0.screen,
-            b: pr1.screen,
-            depth: avgDepth,
-            width: screenW,
-            color: segColor.withValues(alpha: totalAlpha),
-            style: stroke.brushStyle,
-            isDot: stroke.brushStyle == Feather3DBrushStyle.dotted,
-          ),
-        );
-      }
-    }
-
-    // Painter's algorithm: far -> near
-    items.sort((x, y) => y.depth.compareTo(x.depth));
-
-    for (final item in items) {
-      if (item is _Projected3DBrushRun) {
-        _paintProjectedBrushRun(canvas, item, fogColor);
-      } else if (item is _Projected3DSegment) {
-        _paintLegacySegment(canvas, item);
-      }
-    }
-  }
-
-  void _collectProjectedBrushRuns({
-    required List<_Projected3DDrawItem> items,
-    required Feather3DStroke stroke,
-    required StudioBrushCategory? studioBrush,
-    required BrushStudioConfig? engineConfig,
-    required double totalAlpha,
-    required Size size,
-    required Feather3DCameraState cam,
-    required Vec3 lightDir,
-    required Color fogColor,
-  }) {
-    final projectedPts = <(Projected3DPoint, Feather3DStrokePoint)?>[
-      for (final pt in stroke.points)
-        if (cam.project(pt.position, size) case final proj?)
-          (proj, pt)
-        else
-          null,
-    ];
-
-    final preserveVivid =
-        studioBrush != null && _unshadedVividBrushes.contains(studioBrush);
-
-    var runIndex = 0;
-    var current = <(Projected3DPoint, Feather3DStrokePoint)>[];
-    var minRunDepth = double.infinity;
-    var maxRunDepth = double.negativeInfinity;
-
-    void flushRun() {
-      if (current.isEmpty) return;
-      var depthSum = 0.0;
-      var scaleSum = 0.0;
-      var pressureSum = 0.0;
-      var nx = 0.0;
-      var ny = 0.0;
-      var nz = 0.0;
-      for (final (proj, src) in current) {
-        depthSum += proj.depth;
-        scaleSum += proj.scale;
-        pressureSum += src.pressure;
-        nx += src.normal.x;
-        ny += src.normal.y;
-        nz += src.normal.z;
-      }
-      final n = current.length;
-      final avgDepth = depthSum / n;
-      final avgScale = scaleSum / n;
-      final avgPressure = pressureSum / n;
-      final screenW = (stroke.baseWidth * avgPressure * avgScale).clamp(
-        1.2,
-        110.0,
-      );
-      final shaded = _shadeColor3D(
-        baseColor: stroke.color,
-        avgNormal: Vec3(nx, ny, nz),
-        avgDepth: avgDepth,
-        cam: cam,
-        lightDir: lightDir,
-        fogColor: fogColor,
-        preserveVividColor: preserveVivid,
-      );
-      items.add(
-        _Projected3DBrushRun(
-          strokeId: '${stroke.id}_r$runIndex',
-          points: [for (final (proj, _) in current) proj.screen],
-          pressures: [for (final (_, src) in current) src.pressure],
-          depth: avgDepth,
-          width: screenW,
-          color: shaded,
-          alpha: totalAlpha,
-          style: stroke.brushStyle,
-          studioBrush: studioBrush,
-          engineConfig: engineConfig,
-        ),
-      );
-      runIndex++;
-    }
-
-    for (final entry in projectedPts) {
-      if (entry == null) {
-        flushRun();
-        current = [];
-        minRunDepth = double.infinity;
-        maxRunDepth = double.negativeInfinity;
-        continue;
-      }
-      final d = entry.$1.depth;
-      current.add(entry);
-      if (d < minRunDepth) minRunDepth = d;
-      if (d > maxRunDepth) maxRunDepth = d;
-
-      // Split long strokes that curve across 3D depth (e.g. wrapped on a sphere)
-      // so far and near arcs sort accurately without breaking brush continuity.
-      if (current.length >= 18 && (maxRunDepth - minRunDepth) > 0.4) {
-        flushRun();
-        current = [entry];
-        minRunDepth = d;
-        maxRunDepth = d;
-      }
-    }
-    flushRun();
-  }
-
-  Path _buildSmoothPath(List<Offset> points) {
-    final path = Path()..moveTo(points.first.dx, points.first.dy);
-    if (points.length == 2) {
-      path.lineTo(points.last.dx, points.last.dy);
-    } else {
-      for (var i = 0; i < points.length - 1; i++) {
-        final p0 = points[i];
-        final p1 = points[i + 1];
-        path.quadraticBezierTo(
-          p0.dx,
-          p0.dy,
-          (p0.dx + p1.dx) * 0.5,
-          (p0.dy + p1.dy) * 0.5,
-        );
-      }
-      path.lineTo(points.last.dx, points.last.dy);
-    }
-    return path;
-  }
-
-  void _paintProjectedBrushRun(
-    Canvas canvas,
-    _Projected3DBrushRun run,
-    Color paperBg,
-  ) {
-    final pts = run.points;
-    if (pts.isEmpty) return;
-
-    final effectiveColor = run.color.withValues(alpha: run.alpha);
-    final isSingleDot =
-        pts.length == 1 || pts.every((p) => (p - pts.first).distance < 0.5);
-
-    if (isSingleDot) {
-      if (run.engineConfig != null) {
-        final drawingStroke = DrawingStroke(
-          id: run.strokeId,
-          brush: run.studioBrush ?? StudioBrushCategory.gPen,
-          color: run.color,
-          size: run.width,
-          opacity: run.alpha,
-          points: [
-            DrawingStrokePoint(
-              x: pts.first.dx,
-              y: pts.first.dy,
-              pressure: run.pressures.first.clamp(0.1, 1.0),
-              timestamp: 0,
-            ),
-          ],
-        );
-        UnifiedBrushEngine.paintStroke(
-          canvas,
-          drawingStroke,
-          run.engineConfig!,
-          paperColor: paperBg,
-          layerOpacity: 1.0,
-        );
-      } else if (run.studioBrush != null) {
-        KritaBrushEngine.paintDot(
-          canvas,
-          center: pts.first,
-          brush: run.studioBrush!,
-          color: effectiveColor,
-          size: run.width,
-        );
-      }
-      return;
-    }
-
-    final path = _buildSmoothPath(pts);
-
-    // Optional 3D Post-FX glow / toon outline under-passes.
-    if (scene.postFx == Feather3DPostFx.glow ||
-        run.style == Feather3DBrushStyle.neonGlow) {
-      canvas.drawPath(
-        path,
-        Paint()
-          ..isAntiAlias = true
-          ..style = PaintingStyle.stroke
-          ..color = effectiveColor.withValues(alpha: effectiveColor.a * 0.34)
-          ..strokeWidth = run.width * 2.1
-          ..strokeCap = StrokeCap.round
-          ..strokeJoin = StrokeJoin.round
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5.0),
-      );
-    }
-
-    if (scene.postFx == Feather3DPostFx.toonOutline ||
-        run.style == Feather3DBrushStyle.toonInk) {
-      canvas.drawPath(
-        path,
-        Paint()
-          ..isAntiAlias = true
-          ..style = PaintingStyle.stroke
-          ..color = const Color(
-            0xFF0B1222,
-          ).withValues(alpha: effectiveColor.a * 0.85)
-          ..strokeWidth = run.width + 2.4
-          ..strokeCap = StrokeCap.round
-          ..strokeJoin = StrokeJoin.round,
-      );
-    }
-
-    if (run.engineConfig != null) {
-      final strokePts = <DrawingStrokePoint>[];
-      for (var i = 0; i < pts.length; i++) {
-        final p = pts[i];
-        final prev = i > 0 ? pts[i - 1] : p;
-        final next = i + 1 < pts.length ? pts[i + 1] : p;
-        final dir = next - prev;
-        final azimuth = dir.distanceSquared > 1e-4
-            ? math.atan2(dir.dy, dir.dx)
-            : 0.0;
-        strokePts.add(
-          DrawingStrokePoint(
-            x: p.dx,
-            y: p.dy,
-            pressure: run.pressures[i].clamp(0.08, 1.0),
-            tilt: 0.25,
-            azimuth: azimuth,
-            timestamp: i * 16,
-          ),
-        );
-      }
-      final drawingStroke = DrawingStroke(
-        id: run.strokeId,
-        brush: run.studioBrush ?? StudioBrushCategory.gPen,
-        color: run.color,
-        size: run.width,
-        opacity: run.alpha,
-        points: strokePts,
-      );
-      final isolateBlend =
-          run.engineConfig!.engine == BrushEngineKind.p5brush &&
-          run.engineConfig!.p5.tipType == P5TipType.marker &&
-          run.engineConfig!.p5.blend;
-      if (isolateBlend) {
-        final bounds = DrawingStroke.boundsOf(pts).inflate(run.width * 2.5);
-        canvas.saveLayer(bounds, Paint());
-      }
-      UnifiedBrushEngine.paintStroke(
-        canvas,
-        drawingStroke,
-        run.engineConfig!,
-        paperColor: paperBg,
-        layerOpacity: 1.0,
-      );
-      if (isolateBlend) {
-        canvas.restore();
-      }
-      return;
-    }
-
-    if (run.style == Feather3DBrushStyle.dotted) {
-      for (final pt in pts) {
-        KritaBrushEngine.paintDot(
-          canvas,
-          center: pt,
-          brush: run.studioBrush!,
-          color: effectiveColor,
-          size: run.width * 0.9,
-        );
-      }
-      return;
-    }
-
-    KritaBrushEngine.paintPath(
-      canvas,
-      path,
-      brush: run.studioBrush!,
-      color: effectiveColor,
-      strokeWidth: run.width,
-    );
-
-    // Subtle tubular 3D specular highlight only for smooth round ink pens so
-    // textured, watercolor, charcoal, bristle, stamp, and pixel brushes keep
-    // their exact authentic ink surface.
-    if (run.style == Feather3DBrushStyle.smoothTube &&
-        scene.lightingEnabled &&
-        run.width >= 4.0 &&
-        _glossyTubeBrushes.contains(run.studioBrush)) {
-      final offset = Offset(-run.width * 0.12, -run.width * 0.12);
-      canvas.drawPath(
-        path.shift(offset),
-        Paint()
-          ..isAntiAlias = true
-          ..style = PaintingStyle.stroke
-          ..color = Colors.white.withValues(alpha: effectiveColor.a * 0.22)
-          ..strokeWidth = (run.width * 0.26).clamp(0.8, 10.0)
-          ..strokeCap = StrokeCap.round
-          ..strokeJoin = StrokeJoin.round,
-      );
-    }
-  }
-
-  void _paintLegacySegment(Canvas canvas, _Projected3DSegment seg) {
-    if (scene.postFx == Feather3DPostFx.glow ||
-        seg.style == Feather3DBrushStyle.neonGlow) {
-      canvas.drawLine(
-        seg.a,
-        seg.b,
-        Paint()
-          ..color = seg.color.withValues(alpha: seg.color.a * 0.32)
-          ..strokeWidth = seg.width * 2.1
-          ..strokeCap = StrokeCap.round
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5.0),
-      );
-    }
-
-    if (scene.postFx == Feather3DPostFx.toonOutline ||
-        seg.style == Feather3DBrushStyle.toonInk) {
-      canvas.drawLine(
-        seg.a,
-        seg.b,
-        Paint()
-          ..color = const Color(
-            0xFF0B1222,
-          ).withValues(alpha: seg.color.a * 0.85)
-          ..strokeWidth = seg.width + 2.4
-          ..strokeCap = StrokeCap.round,
-      );
-    }
-
-    if (seg.isDot) {
-      canvas.drawCircle(seg.a, seg.width * 0.5, Paint()..color = seg.color);
-      return;
-    }
-
-    final strokeCap =
-        seg.style == Feather3DBrushStyle.flatRibbon ||
-            seg.style == Feather3DBrushStyle.calligraphy
-        ? StrokeCap.square
-        : StrokeCap.round;
-
-    canvas.drawLine(
-      seg.a,
-      seg.b,
-      Paint()
-        ..color = seg.color
-        ..strokeWidth = seg.width
-        ..strokeCap = strokeCap,
-    );
-
-    if (seg.style == Feather3DBrushStyle.smoothTube &&
-        scene.lightingEnabled &&
-        seg.width >= 3.5) {
-      canvas.drawLine(
-        seg.a - Offset(seg.width * 0.12, seg.width * 0.12),
-        seg.b - Offset(seg.width * 0.12, seg.width * 0.12),
-        Paint()
-          ..color = Colors.white.withValues(alpha: seg.color.a * 0.24)
-          ..strokeWidth = (seg.width * 0.28).clamp(0.8, 12.0)
-          ..strokeCap = StrokeCap.round,
-      );
-    }
-  }
-
-  void _paintSelectionOverlay(
-    Canvas canvas,
-    Size size,
-    Feather3DCameraState cam,
-    List<Feather3DStroke> strokes,
-  ) {
-    var minX = double.infinity;
-    var minY = double.infinity;
-    var maxX = double.negativeInfinity;
-    var maxY = double.negativeInfinity;
-    var anyPoint = false;
-
-    final haloPaint = Paint()
-      ..isAntiAlias = true
-      ..style = PaintingStyle.stroke
-      ..color = accentColor.withValues(alpha: 0.55)
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-
-    for (final stroke in strokes) {
-      if (!selectedStrokeIds.contains(stroke.id)) continue;
-      final projected = <Offset>[];
-      var avgScale = 0.0;
-      for (final pt in stroke.points) {
-        final proj = cam.project(pt.position, size);
-        if (proj == null) continue;
-        projected.add(proj.screen);
-        avgScale += proj.scale;
-        if (proj.screen.dx < minX) minX = proj.screen.dx;
-        if (proj.screen.dy < minY) minY = proj.screen.dy;
-        if (proj.screen.dx > maxX) maxX = proj.screen.dx;
-        if (proj.screen.dy > maxY) maxY = proj.screen.dy;
-        anyPoint = true;
-      }
-      if (projected.isEmpty) continue;
-      final screenW = (stroke.baseWidth * (avgScale / projected.length)).clamp(
-        2.0,
-        96.0,
-      );
-      if (projected.length == 1) {
-        canvas.drawCircle(
-          projected.first,
-          screenW * 0.6 + 4.0,
-          haloPaint..strokeWidth = 2.0,
-        );
-      } else {
-        final path = _buildSmoothPath(projected);
-        canvas.drawPath(
-          path,
-          Paint()
-            ..isAntiAlias = true
-            ..style = PaintingStyle.stroke
-            ..color = accentColor.withValues(alpha: 0.24)
-            ..strokeWidth = screenW + 8.0
-            ..strokeCap = StrokeCap.round
-            ..strokeJoin = StrokeJoin.round,
-        );
-        canvas.drawPath(path, haloPaint..strokeWidth = 1.6);
-      }
-    }
-
-    if (!anyPoint) return;
-    final bounds = Rect.fromLTRB(minX, minY, maxX, maxY).inflate(10.0);
-    canvas.drawRect(
-      bounds,
-      Paint()
-        ..color = accentColor.withValues(alpha: 0.06)
-        ..style = PaintingStyle.fill,
-    );
-    canvas.drawRect(
-      bounds,
-      Paint()
-        ..color = accentColor.withValues(alpha: 0.9)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.4,
-    );
-
-    final handleFill = Paint()
-      ..color = Colors.white
-      ..style = PaintingStyle.fill;
-    final handleStroke = Paint()
-      ..color = accentColor
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.5;
-    for (final corner in [
-      bounds.topLeft,
-      bounds.topRight,
-      bounds.bottomRight,
-      bounds.bottomLeft,
-    ]) {
-      final r = Rect.fromCenter(center: corner, width: 7, height: 7);
-      canvas.drawRect(r, handleFill);
-      canvas.drawRect(r, handleStroke);
-    }
-  }
-
-  void _paintMarqueeBox(Canvas canvas, Rect rect) {
-    canvas.drawRect(
-      rect,
-      Paint()
-        ..color = accentColor.withValues(alpha: 0.12)
-        ..style = PaintingStyle.fill,
-    );
-    canvas.drawRect(
-      rect,
-      Paint()
-        ..color = accentColor.withValues(alpha: 0.85)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.2,
-    );
-  }
-
-  void _paintPivotReticle(Canvas canvas, Size size, Feather3DCameraState cam) {
-    final p = cam.project(cam.target, size);
-    if (p == null) return;
-    final paint = Paint()
-      ..color = mutedColor.withValues(alpha: 0.45)
-      ..strokeWidth = 1.0;
-    canvas.drawLine(
-      p.screen + const Offset(-5, 0),
-      p.screen + const Offset(5, 0),
-      paint,
-    );
-    canvas.drawLine(
-      p.screen + const Offset(0, -5),
-      p.screen + const Offset(0, 5),
-      paint,
-    );
-  }
-
-  void _paintAxisGizmo(Canvas canvas, Size size, Feather3DCameraState cam) {
-    if (size.width < 260 || size.height < 220) return;
-    final origin = Offset(size.width - 36, size.height - 82);
-    const axisLen = 18.0;
-    final axes = [
-      (Vec3.unitX, const Color(0xFFEF4444), 'X'),
-      (Vec3.unitY, const Color(0xFF22C55E), 'Y'),
-      (Vec3.unitZ, const Color(0xFF3B82F6), 'Z'),
-    ];
-    for (final (axis, color, label) in axes) {
-      final sx = axis.dot(cam.right) * axisLen;
-      final sy = -axis.dot(cam.up) * axisLen;
-      final end = origin + Offset(sx, sy);
-      canvas.drawLine(
-        origin,
-        end,
-        Paint()
-          ..color = color.withValues(alpha: 0.85)
-          ..strokeWidth = 1.6
-          ..strokeCap = StrokeCap.round,
-      );
-      final tp = TextPainter(
-        text: TextSpan(
-          text: label,
-          style: TextStyle(
-            color: color,
-            fontSize: 9,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      tp.paint(canvas, end - Offset(tp.width / 2, tp.height / 2));
-    }
-  }
-
-  void _drawLine3D(
-    Canvas canvas,
-    Size size,
-    Feather3DCameraState cam,
-    Vec3 a,
-    Vec3 b,
-    Paint paint,
-  ) {
-    final pa = cam.project(a, size);
-    final pb = cam.project(b, size);
-    if (pa == null || pb == null) return;
-    canvas.drawLine(pa.screen, pb.screen, paint);
-  }
-
-  void _drawQuad3D(
-    Canvas canvas,
-    Size size,
-    Feather3DCameraState cam,
-    List<Vec3> corners,
-    Paint fill,
-    Paint border,
-  ) {
-    final projected = <Offset>[];
-    for (final c in corners) {
-      final p = cam.project(c, size);
-      if (p == null) return;
-      projected.add(p.screen);
-    }
-    final path = Path()..addPolygon(projected, true);
-    canvas.drawPath(path, fill);
-    canvas.drawPath(path, border);
-  }
-
-  void _drawCircle3D(
-    Canvas canvas,
-    Size size,
-    Feather3DCameraState cam,
-    Vec3 center,
-    double radius,
-    Vec3 normal,
-    Paint paint,
-  ) {
-    final n = normal.normalized();
-    final ref = n.y.abs() < 0.9 ? Vec3.unitY : Vec3.unitX;
-    final u = n.cross(ref).normalized();
-    final v = n.cross(u).normalized();
-    const steps = 36;
-    Offset? prev;
-    for (var i = 0; i <= steps; i++) {
-      final angle = (i / steps) * math.pi * 2;
-      final world =
-          center +
-          u * (math.cos(angle) * radius) +
-          v * (math.sin(angle) * radius);
-      final proj = cam.project(world, size);
-      if (proj != null && prev != null) {
-        canvas.drawLine(prev, proj.screen, paint);
-      }
-      prev = proj?.screen;
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant Feather3DScenePainter oldDelegate) =>
-      oldDelegate.scene != scene ||
-      oldDelegate.liveStrokes != liveStrokes ||
-      oldDelegate.selectedStrokeIds != selectedStrokeIds ||
-      oldDelegate.marqueeRect != marqueeRect ||
-      oldDelegate.hoverPoint3d != hoverPoint3d ||
-      oldDelegate.isDark != isDark ||
-      oldDelegate.accentColor != accentColor ||
-      oldDelegate.visibleLayerIds != visibleLayerIds;
-}
-
-sealed class _Projected3DDrawItem {
-  double get depth;
-}
-
-class _Projected3DBrushRun extends _Projected3DDrawItem {
-  final String strokeId;
-  final List<Offset> points;
-  final List<double> pressures;
-  @override
-  final double depth;
-  final double width;
-  final Color color;
-  final double alpha;
-  final Feather3DBrushStyle style;
-  final StudioBrushCategory? studioBrush;
-  final BrushStudioConfig? engineConfig;
-
-  _Projected3DBrushRun({
-    required this.strokeId,
-    required this.points,
-    required this.pressures,
-    required this.depth,
-    required this.width,
-    required this.color,
-    required this.alpha,
-    required this.style,
-    this.studioBrush,
-    this.engineConfig,
-  });
-}
-
-class _Projected3DSegment extends _Projected3DDrawItem {
-  final Offset a;
-  final Offset b;
-  @override
-  final double depth;
-  final double width;
-  final Color color;
-  final Feather3DBrushStyle style;
-  final bool isDot;
-
-  _Projected3DSegment({
-    required this.a,
-    required this.b,
-    required this.depth,
-    required this.width,
-    required this.color,
-    required this.style,
-    required this.isDot,
-  });
-}
+enum _TopHudPopover { guide, tools, export }
 
 /// Interactive Feather-inspired 3D Drawing Studio canvas with turntable orbit,
-/// 3D guides (planes & primitives), 3D brushes, 3D mirror symmetry, 3D Liquify,
-/// gaming transform joystick, camera sequences, and direct 3D export.
+/// interactive 3D ViewCube, 9 smart 3D guides (including Bend Guide), authentic
+/// Krita & Unified brush ink engines, Loft / 3D Fill / Revolve mesh creation,
+/// 3D Selection + X/Y/Z Transform Gizmo, multi-mode 3D Liquify, radial & mirror
+/// symmetry, gaming joystick, camera sequences, high-res PNG/GLB/OBJ/STL export,
+/// and 1-click Dual-Engine `three_js` WebGL PBR Preview.
 class Feather3DCanvasWidget extends ConsumerStatefulWidget {
   final DrawingPaperPayload initialPayload;
   final double leftInset;
@@ -1299,201 +58,50 @@ class Feather3DCanvasWidget extends ConsumerStatefulWidget {
       _Feather3DCanvasWidgetState();
 }
 
-enum _JoystickMode { move, rotate, scale }
-
 class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
     with SingleTickerProviderStateMixin {
   final List<Feather3DStrokePoint> _activePoints = [];
   final Set<String> _selectedStrokeIds = {};
+  final Set<String> _selectedMeshIds = {};
+  final Map<String, ui.Image> _decodedRefImages = {};
+  final Map<String, String> _decodedRefSources = {};
+
   Vec3? _hoverPoint3d;
   bool _orbitDragging = false;
   bool _panDragging = false;
+  bool _orbitModeLocked = false;
   bool _drawing = false;
   bool _erasing = false;
   bool _liquifying = false;
   bool _draggingSelection = false;
   bool _selectionMoved = false;
+  Feather3DGizmoAxis? _activeGizmoAxis;
   Offset? _marqueeStart;
   Offset? _marqueeCurrent;
   Offset? _lastDragPos;
+
+  _TopHudPopover? _openPopover;
   bool _showJoystick = false;
+  bool _showNavHint = true;
+  bool _showMaterialPicker = false;
   _JoystickMode _joystickMode = _JoystickMode.move;
   Offset _joystickDelta = Offset.zero;
+
   Timer? _sequenceTimer;
   bool _playingSequence = false;
   int _sequenceIndex = 0;
   double _sequenceT = 0.0;
 
-  bool _isSelectionTool(StudioTool tool) =>
-      tool == StudioTool.itemSelection ||
-      tool == StudioTool.selection ||
-      tool == StudioTool.transform;
-
-  double _pointToSegmentDistance(Offset p, Offset a, Offset b) {
-    final ab = b - a;
-    final lenSq = ab.distanceSquared;
-    if (lenSq < 1e-6) return (p - a).distance;
-    final t = (((p.dx - a.dx) * ab.dx) + ((p.dy - a.dy) * ab.dy)) / lenSq;
-    final proj = Offset(
-      a.dx + ab.dx * t.clamp(0.0, 1.0),
-      a.dy + ab.dy * t.clamp(0.0, 1.0),
-    );
-    return (p - proj).distance;
-  }
-
-  String? _hitTestStrokeAt(
-    Offset screenPos,
-    Size viewportSize,
-    Feather3DSceneData scene,
-    Set<String> visibleLayerIds,
-  ) {
-    final cam = scene.camera;
-    String? bestId;
-    var bestDepth = double.infinity;
-    var bestDist = double.infinity;
-
-    for (final stroke in scene.strokes) {
-      if (!visibleLayerIds.contains(stroke.layerId) || stroke.points.isEmpty) {
-        continue;
-      }
-      if (stroke.points.length == 1) {
-        final proj = cam.project(stroke.points.first.position, viewportSize);
-        if (proj == null) continue;
-        final hitRadius = math.max(16.0, stroke.baseWidth * proj.scale * 0.65);
-        final d = (proj.screen - screenPos).distance;
-        if (d <= hitRadius &&
-            (proj.depth < bestDepth - 0.1 ||
-                ((proj.depth - bestDepth).abs() <= 0.1 && d < bestDist))) {
-          bestId = stroke.id;
-          bestDepth = proj.depth;
-          bestDist = d;
-        }
-        continue;
-      }
-
-      for (var i = 0; i < stroke.points.length - 1; i++) {
-        final p0 = cam.project(stroke.points[i].position, viewportSize);
-        final p1 = cam.project(stroke.points[i + 1].position, viewportSize);
-        if (p0 == null || p1 == null) continue;
-        final avgScale = (p0.scale + p1.scale) * 0.5;
-        final avgDepth = (p0.depth + p1.depth) * 0.5;
-        final hitRadius = math.max(14.0, stroke.baseWidth * avgScale * 0.65);
-        final d = _pointToSegmentDistance(screenPos, p0.screen, p1.screen);
-        if (d <= hitRadius &&
-            (avgDepth < bestDepth - 0.1 ||
-                ((avgDepth - bestDepth).abs() <= 0.1 && d < bestDist))) {
-          bestId = stroke.id;
-          bestDepth = avgDepth;
-          bestDist = d;
-        }
-      }
-    }
-    return bestId;
-  }
-
-  void _selectStrokesInMarquee(
-    Rect marquee,
-    Size viewportSize,
-    Feather3DSceneData scene,
-    Set<String> visibleLayerIds,
-  ) {
-    final cam = scene.camera;
-    final matched = <String>{};
-    for (final stroke in scene.strokes) {
-      if (!visibleLayerIds.contains(stroke.layerId)) continue;
-      for (final pt in stroke.points) {
-        final proj = cam.project(pt.position, viewportSize);
-        if (proj != null && marquee.contains(proj.screen)) {
-          matched.add(stroke.id);
-          break;
-        }
-      }
-    }
-    setState(() {
-      _selectedStrokeIds
-        ..clear()
-        ..addAll(matched);
-    });
-  }
-
-  void _translateSelectedStrokes(Offset screenDelta, Size viewportSize) {
-    if (screenDelta == Offset.zero || _selectedStrokeIds.isEmpty) return;
-    final scene = _state.payload.scene3d;
-    final cam = scene.camera;
-    final worldScale =
-        cam.distance / math.max(1.0, cam.focalLengthPx(viewportSize));
-    final worldDelta =
-        cam.right * (screenDelta.dx * worldScale) -
-        cam.up * (screenDelta.dy * worldScale);
-    final updated = <Feather3DStroke>[
-      for (final stroke in scene.strokes)
-        if (_selectedStrokeIds.contains(stroke.id))
-          stroke.copyWith(
-            points: [
-              for (final pt in stroke.points)
-                pt.copyWith(position: pt.position + worldDelta),
-            ],
-          )
-        else
-          stroke,
-    ];
-    _selectionMoved = true;
-    _notifier.replaceFeather3dStrokes(
-      updated,
-      recordHistory: false,
-      historyLabel: '3D Move Selection',
-    );
-    widget.onSceneMutated?.call();
-  }
-
-  void _duplicateSelectedStrokes() {
-    if (_selectedStrokeIds.isEmpty) return;
-    final scene = _state.payload.scene3d;
-    final offset = scene.camera.right * 0.35;
-    final clones = <Feather3DStroke>[];
-    final nextSelected = <String>{};
-    for (final stroke in scene.strokes) {
-      if (!_selectedStrokeIds.contains(stroke.id)) continue;
-      final newId = const Uuid().v4();
-      clones.add(
-        stroke.copyWith(
-          id: newId,
-          points: [
-            for (final pt in stroke.points)
-              pt.copyWith(position: pt.position + offset),
-          ],
-        ),
-      );
-      nextSelected.add(newId);
-    }
-    if (clones.isEmpty) return;
-    _notifier.addFeather3dStrokes(clones);
-    setState(() {
-      _selectedStrokeIds
-        ..clear()
-        ..addAll(nextSelected);
-    });
-    widget.onSceneMutated?.call();
-  }
-
-  void _deleteSelectedStrokes() {
-    if (_selectedStrokeIds.isEmpty) return;
-    final scene = _state.payload.scene3d;
-    final kept = [
-      for (final stroke in scene.strokes)
-        if (!_selectedStrokeIds.contains(stroke.id)) stroke,
-    ];
-    _notifier.replaceFeather3dStrokes(
-      kept,
-      historyLabel: '3D Delete Selection',
-    );
-    setState(_selectedStrokeIds.clear);
-    widget.onSceneMutated?.call();
-  }
+  Timer? _turntableTimer;
+  bool _turntableSpinning = false;
 
   @override
   void dispose() {
     _sequenceTimer?.cancel();
+    _turntableTimer?.cancel();
+    for (final img in _decodedRefImages.values) {
+      img.dispose();
+    }
     super.dispose();
   }
 
@@ -1515,26 +123,86 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
         keys.contains(LogicalKeyboardKey.shiftRight);
   }
 
-  bool _isSpacePressed() {
-    return HardwareKeyboard.instance.logicalKeysPressed.contains(
-      LogicalKeyboardKey.space,
-    );
+  bool _isSpacePressed() => HardwareKeyboard.instance.logicalKeysPressed
+      .contains(LogicalKeyboardKey.space);
+
+  bool _isSelectionTool(StudioTool tool) =>
+      tool == StudioTool.itemSelection ||
+      tool == StudioTool.selection ||
+      tool == StudioTool.transform;
+
+  void _syncReferenceImages(List<Feather3DReferencePlane> planes) {
+    final activeIds = {for (final p in planes) p.id};
+    final staleIds = _decodedRefImages.keys
+        .where((id) => !activeIds.contains(id))
+        .toList();
+    for (final id in staleIds) {
+      _decodedRefImages.remove(id)?.dispose();
+      _decodedRefSources.remove(id);
+    }
+
+    for (final plane in planes) {
+      if (plane.imageBase64.isEmpty) continue;
+      if (_decodedRefSources[plane.id] == plane.imageBase64) continue;
+      _decodedRefSources[plane.id] = plane.imageBase64;
+      unawaited(_decodeReferencePlaneImage(plane.id, plane.imageBase64));
+    }
   }
 
-  void _stopSequence() {
+  Future<void> _decodeReferencePlaneImage(String id, String b64) async {
+    try {
+      final bytes = base64Decode(b64);
+      final codec = await ui.instantiateImageCodec(bytes);
+      final frame = await codec.getNextFrame();
+      codec.dispose();
+      if (!mounted || _decodedRefSources[id] != b64) {
+        frame.image.dispose();
+        return;
+      }
+      setState(() {
+        _decodedRefImages[id]?.dispose();
+        _decodedRefImages[id] = frame.image;
+      });
+    } catch (_) {
+      // Ignore malformed base64 reference images gracefully.
+    }
+  }
+
+  void _stopCameraAnimations() {
     _sequenceTimer?.cancel();
     _sequenceTimer = null;
-    if (_playingSequence && mounted) {
-      setState(() => _playingSequence = false);
+    _turntableTimer?.cancel();
+    _turntableTimer = null;
+    if ((_playingSequence || _turntableSpinning) && mounted) {
+      setState(() {
+        _playingSequence = false;
+        _turntableSpinning = false;
+      });
     }
+  }
+
+  void _toggleTurntable() {
+    if (_turntableSpinning) {
+      _stopCameraAnimations();
+      return;
+    }
+    _stopCameraAnimations();
+    setState(() => _turntableSpinning = true);
+    _turntableTimer = Timer.periodic(const Duration(milliseconds: 24), (_) {
+      if (!mounted) return;
+      _notifier.updateScene3d(
+        (s) => s.copyWith(camera: s.camera.copyWith(yaw: s.camera.yaw + 0.02)),
+      );
+    });
   }
 
   void _toggleSequencePlayback(Feather3DSceneData scene) {
     if (_playingSequence) {
-      _stopSequence();
+      _stopCameraAnimations();
       return;
     }
     if (scene.sequenceShots.length < 2) return;
+    _stopCameraAnimations();
     setState(() {
       _playingSequence = true;
       _sequenceIndex = 0;
@@ -1544,10 +212,12 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
       if (!mounted) return;
       final shots = _state.payload.scene3d.sequenceShots;
       if (shots.length < 2) {
-        _stopSequence();
+        _stopCameraAnimations();
         return;
       }
-      _sequenceT += 0.02;
+      final currentShot = shots[_sequenceIndex % shots.length];
+      final step = 0.024 / math.max(0.3, currentShot.durationSeconds);
+      _sequenceT += step;
       if (_sequenceT >= 1.0) {
         _sequenceT = 0.0;
         _sequenceIndex = (_sequenceIndex + 1) % shots.length;
@@ -1564,8 +234,476 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
   double _strokeWidthWorld(DrawingStudioState state) =>
       (state.brushSize / 100.0).clamp(0.015, 0.85);
 
+  double _pointToSegmentDistance(Offset p, Offset a, Offset b) {
+    final ab = b - a;
+    final lenSq = ab.distanceSquared;
+    if (lenSq < 1e-6) return (p - a).distance;
+    final t = (((p.dx - a.dx) * ab.dx) + ((p.dy - a.dy) * ab.dy)) / lenSq;
+    final proj = Offset(
+      a.dx + ab.dx * t.clamp(0.0, 1.0),
+      a.dy + ab.dy * t.clamp(0.0, 1.0),
+    );
+    return (p - proj).distance;
+  }
+
+  Feather3DGizmoAxis? _hitTestGizmoAxis(
+    Offset screenPos,
+    Size viewportSize,
+    Feather3DSceneData scene,
+    Vec3? gizmoOrigin,
+  ) {
+    if (gizmoOrigin == null) return null;
+    final handles = Feather3DScenePainter.projectGizmoHandles(
+      gizmoOrigin,
+      scene.camera,
+      viewportSize,
+    );
+    Feather3DGizmoAxis? best;
+    var bestDist = 14.0;
+    for (final entry in handles.entries) {
+      final dTip = (screenPos - entry.value.tip).distance;
+      final dSeg = _pointToSegmentDistance(
+        screenPos,
+        entry.value.origin,
+        entry.value.tip,
+      );
+      final d = math.min(dTip, dSeg);
+      if (d < bestDist) {
+        bestDist = d;
+        best = entry.key;
+      }
+    }
+    return best;
+  }
+
+  ({String? strokeId, String? meshId}) _hitTestObjectAt(
+    Offset screenPos,
+    Size viewportSize,
+    Feather3DSceneData scene,
+    Set<String> visibleLayerIds,
+  ) {
+    final cam = scene.camera;
+    String? bestStrokeId;
+    String? bestMeshId;
+    var bestDepth = double.infinity;
+    var bestDist = double.infinity;
+
+    for (final stroke in scene.strokes) {
+      if (!visibleLayerIds.contains(stroke.layerId) || stroke.points.isEmpty) {
+        continue;
+      }
+      if (stroke.points.length == 1) {
+        final proj = cam.project(stroke.points.first.position, viewportSize);
+        if (proj == null) continue;
+        final hitRadius = math.max(16.0, stroke.baseWidth * proj.scale * 0.65);
+        final d = (proj.screen - screenPos).distance;
+        if (d <= hitRadius &&
+            (proj.depth < bestDepth - 0.1 ||
+                ((proj.depth - bestDepth).abs() <= 0.1 && d < bestDist))) {
+          bestStrokeId = stroke.id;
+          bestMeshId = null;
+          bestDepth = proj.depth;
+          bestDist = d;
+        }
+        continue;
+      }
+
+      for (var i = 0; i < stroke.points.length - 1; i++) {
+        final p0 = cam.project(stroke.points[i].position, viewportSize);
+        final p1 = cam.project(stroke.points[i + 1].position, viewportSize);
+        if (p0 == null || p1 == null) continue;
+        final avgScale = (p0.scale + p1.scale) * 0.5;
+        final avgDepth = (p0.depth + p1.depth) * 0.5;
+        final hitRadius = math.max(14.0, stroke.baseWidth * avgScale * 0.65);
+        final d = _pointToSegmentDistance(screenPos, p0.screen, p1.screen);
+        if (d <= hitRadius &&
+            (avgDepth < bestDepth - 0.1 ||
+                ((avgDepth - bestDepth).abs() <= 0.1 && d < bestDist))) {
+          bestStrokeId = stroke.id;
+          bestMeshId = null;
+          bestDepth = avgDepth;
+          bestDist = d;
+        }
+      }
+    }
+
+    for (final mesh in scene.meshes) {
+      if (!visibleLayerIds.contains(mesh.layerId) || mesh.vertices.isEmpty) {
+        continue;
+      }
+      final projected = [
+        for (final v in mesh.vertices) cam.project(v, viewportSize),
+      ];
+      for (var i = 0; i + 2 < mesh.indices.length; i += 3) {
+        final pa = projected[mesh.indices[i]];
+        final pb = projected[mesh.indices[i + 1]];
+        final pc = projected[mesh.indices[i + 2]];
+        if (pa == null || pb == null || pc == null) continue;
+        final tri = Path()..addPolygon([pa.screen, pb.screen, pc.screen], true);
+        if (tri.contains(screenPos)) {
+          final avgDepth = (pa.depth + pb.depth + pc.depth) / 3.0;
+          if (avgDepth < bestDepth) {
+            bestDepth = avgDepth;
+            bestMeshId = mesh.id;
+            bestStrokeId = null;
+            bestDist = 0.0;
+          }
+        }
+      }
+    }
+
+    return (strokeId: bestStrokeId, meshId: bestMeshId);
+  }
+
+  void _selectObjectsInMarquee(
+    Rect marquee,
+    Size viewportSize,
+    Feather3DSceneData scene,
+    Set<String> visibleLayerIds,
+  ) {
+    final cam = scene.camera;
+    final matchedStrokes = <String>{};
+    final matchedMeshes = <String>{};
+    for (final stroke in scene.strokes) {
+      if (!visibleLayerIds.contains(stroke.layerId)) continue;
+      for (final pt in stroke.points) {
+        final proj = cam.project(pt.position, viewportSize);
+        if (proj != null && marquee.contains(proj.screen)) {
+          matchedStrokes.add(stroke.id);
+          break;
+        }
+      }
+    }
+    for (final mesh in scene.meshes) {
+      if (!visibleLayerIds.contains(mesh.layerId)) continue;
+      for (final v in mesh.vertices) {
+        final proj = cam.project(v, viewportSize);
+        if (proj != null && marquee.contains(proj.screen)) {
+          matchedMeshes.add(mesh.id);
+          break;
+        }
+      }
+    }
+    setState(() {
+      _selectedStrokeIds
+        ..clear()
+        ..addAll(matchedStrokes);
+      _selectedMeshIds
+        ..clear()
+        ..addAll(matchedMeshes);
+    });
+  }
+
+  void _translateSelection(
+    Offset screenDelta,
+    Size viewportSize, {
+    Feather3DGizmoAxis? constrainedAxis,
+  }) {
+    if (screenDelta == Offset.zero ||
+        (_selectedStrokeIds.isEmpty && _selectedMeshIds.isEmpty)) {
+      return;
+    }
+    final scene = _state.payload.scene3d;
+    final cam = scene.camera;
+    final worldScale =
+        cam.distance / math.max(1.0, cam.focalLengthPx(viewportSize));
+    var worldDelta =
+        cam.right * (screenDelta.dx * worldScale) -
+        cam.up * (screenDelta.dy * worldScale);
+    if (constrainedAxis != null) {
+      final axisVec = switch (constrainedAxis) {
+        Feather3DGizmoAxis.x => Vec3.unitX,
+        Feather3DGizmoAxis.y => Vec3.unitY,
+        Feather3DGizmoAxis.z => Vec3.unitZ,
+      };
+      worldDelta = axisVec * worldDelta.dot(axisVec);
+    }
+
+    _selectionMoved = true;
+    _notifier.updateScene3d(
+      (s) => s.copyWith(
+        strokes: [
+          for (final stroke in s.strokes)
+            if (_selectedStrokeIds.contains(stroke.id))
+              stroke.copyWith(
+                points: [
+                  for (final pt in stroke.points)
+                    pt.copyWith(position: pt.position + worldDelta),
+                ],
+              )
+            else
+              stroke,
+        ],
+        meshes: [
+          for (final mesh in s.meshes)
+            if (_selectedMeshIds.contains(mesh.id))
+              mesh.translated(worldDelta)
+            else
+              mesh,
+        ],
+      ),
+      recordHistory: false,
+    );
+    widget.onSceneMutated?.call();
+  }
+
+  List<Feather3DStroke> _selectedStrokes(Feather3DSceneData scene) => [
+    for (final s in scene.strokes)
+      if (_selectedStrokeIds.contains(s.id)) s,
+  ];
+
+  void _loftSelectedStrokes() {
+    final state = _state;
+    final scene = state.payload.scene3d;
+    final selected = _selectedStrokes(scene);
+    final candidates = selected.length >= 2
+        ? selected
+        : (scene.strokes.length >= 2
+              ? scene.strokes.sublist(scene.strokes.length - 2)
+              : const <Feather3DStroke>[]);
+    final mesh = Feather3DMeshOps.loftStrokes(
+      candidates,
+      layerId: state.activeLayer?.id ?? 'layer_1',
+      color: state.primaryColor,
+      material: scene.activeMaterial,
+    );
+    if (mesh == null) {
+      showUiToast(context, 'Select or draw at least 2 strokes to Loft.');
+      return;
+    }
+    _notifier.addFeather3dMeshes([mesh], historyLabel: '3D Loft Surface');
+    setState(() {
+      _openPopover = null;
+      _selectedStrokeIds.clear();
+      _selectedMeshIds
+        ..clear()
+        ..add(mesh.id);
+    });
+    widget.onSceneMutated?.call();
+    showUiToast(context, 'Created 3D Loft surface');
+  }
+
+  void _fillSelectedStroke() {
+    final state = _state;
+    final scene = state.payload.scene3d;
+    final selected = _selectedStrokes(scene);
+    final target = selected.isNotEmpty
+        ? selected.last
+        : (scene.strokes.isNotEmpty ? scene.strokes.last : null);
+    if (target == null) {
+      showUiToast(context, 'Select or draw a closed stroke for 3D Fill.');
+      return;
+    }
+    final mesh = Feather3DMeshOps.fillClosedStroke(
+      target,
+      layerId: state.activeLayer?.id ?? target.layerId,
+      material: scene.activeMaterial,
+    );
+    if (mesh == null) {
+      showUiToast(context, 'Stroke needs at least 3 points for 3D Fill.');
+      return;
+    }
+    _notifier.addFeather3dMeshes([mesh], historyLabel: '3D Closed Fill');
+    setState(() {
+      _openPopover = null;
+      _selectedStrokeIds.clear();
+      _selectedMeshIds
+        ..clear()
+        ..add(mesh.id);
+    });
+    widget.onSceneMutated?.call();
+    showUiToast(context, 'Filled stroke into 3D surface');
+  }
+
+  void _revolveSelectedStroke() {
+    final state = _state;
+    final scene = state.payload.scene3d;
+    final selected = _selectedStrokes(scene);
+    final target = selected.isNotEmpty
+        ? selected.last
+        : (scene.strokes.isNotEmpty ? scene.strokes.last : null);
+    if (target == null) {
+      showUiToast(context, 'Select or draw a profile stroke to Revolve 360°.');
+      return;
+    }
+    final mesh = Feather3DMeshOps.revolveStroke(
+      target,
+      layerId: state.activeLayer?.id ?? target.layerId,
+      material: scene.activeMaterial,
+    );
+    if (mesh == null) {
+      showUiToast(context, 'Stroke needs at least 2 points to Revolve.');
+      return;
+    }
+    _notifier.addFeather3dMeshes([mesh], historyLabel: '3D Revolve Lathe');
+    setState(() {
+      _openPopover = null;
+      _selectedStrokeIds.clear();
+      _selectedMeshIds
+        ..clear()
+        ..add(mesh.id);
+    });
+    widget.onSceneMutated?.call();
+    showUiToast(context, 'Revolved profile into 3D mesh');
+  }
+
+  void _bendGuideFromSelectedStroke() {
+    final scene = _state.payload.scene3d;
+    final selected = _selectedStrokes(scene);
+    final target = selected.isNotEmpty
+        ? selected.last
+        : (scene.strokes.isNotEmpty ? scene.strokes.last : null);
+    if (target == null || target.points.length < 2) {
+      showUiToast(
+        context,
+        'Draw or select a curved stroke to create a Bend Guide.',
+      );
+      return;
+    }
+    final spine = Feather3DMeshOps.buildBendGuideSpine(target.points);
+    _notifier.updateScene3d(
+      (s) => s.copyWith(
+        activeGuide: Feather3DGuideKind.curvedSurface,
+        curvedGuideSpine: spine,
+        showGuideWireframe: true,
+      ),
+      recordHistory: true,
+      historyLabel: 'Bend 3D Guide',
+    );
+    setState(() => _openPopover = null);
+    widget.onSceneMutated?.call();
+    showUiToast(context, 'Bent 3D Guide along stroke');
+  }
+
+  void _applyMaterialToSelection(Feather3DMaterialKind material) {
+    _notifier.updateScene3d(
+      (s) => s.copyWith(
+        activeMaterial: material,
+        strokes: [
+          for (final st in s.strokes)
+            if (_selectedStrokeIds.contains(st.id))
+              st.copyWith(material: material)
+            else
+              st,
+        ],
+        meshes: [
+          for (final m in s.meshes)
+            if (_selectedMeshIds.contains(m.id))
+              m.copyWith(material: material)
+            else
+              m,
+        ],
+      ),
+      recordHistory: true,
+      historyLabel: 'Apply 3D Material',
+    );
+    setState(() => _showMaterialPicker = false);
+    widget.onSceneMutated?.call();
+  }
+
+  void _recolorSelection() {
+    final color = _state.primaryColor;
+    _notifier.updateScene3d(
+      (s) => s.copyWith(
+        strokes: [
+          for (final st in s.strokes)
+            if (_selectedStrokeIds.contains(st.id))
+              st.copyWith(color: color)
+            else
+              st,
+        ],
+        meshes: [
+          for (final m in s.meshes)
+            if (_selectedMeshIds.contains(m.id))
+              m.copyWith(color: color)
+            else
+              m,
+        ],
+      ),
+      recordHistory: true,
+      historyLabel: 'Recolor 3D Selection',
+    );
+    widget.onSceneMutated?.call();
+  }
+
+  void _duplicateSelection() {
+    if (_selectedStrokeIds.isEmpty && _selectedMeshIds.isEmpty) return;
+    final scene = _state.payload.scene3d;
+    final offset = scene.camera.right * 0.35;
+    final clonedStrokes = <Feather3DStroke>[];
+    final clonedMeshes = <Feather3DMeshSurface>[];
+    final nextStrokesSel = <String>{};
+    final nextMeshesSel = <String>{};
+
+    for (final stroke in scene.strokes) {
+      if (!_selectedStrokeIds.contains(stroke.id)) continue;
+      final newId = const Uuid().v4();
+      clonedStrokes.add(
+        stroke.copyWith(
+          id: newId,
+          points: [
+            for (final pt in stroke.points)
+              pt.copyWith(position: pt.position + offset),
+          ],
+        ),
+      );
+      nextStrokesSel.add(newId);
+    }
+    for (final mesh in scene.meshes) {
+      if (!_selectedMeshIds.contains(mesh.id)) continue;
+      final newId = const Uuid().v4();
+      clonedMeshes.add(mesh.copyWith(id: newId).translated(offset));
+      nextMeshesSel.add(newId);
+    }
+
+    _notifier.updateScene3d(
+      (s) => s.copyWith(
+        strokes: [...s.strokes, ...clonedStrokes],
+        meshes: [...s.meshes, ...clonedMeshes],
+      ),
+      recordHistory: true,
+      historyLabel: 'Duplicate 3D Selection',
+    );
+    setState(() {
+      _selectedStrokeIds
+        ..clear()
+        ..addAll(nextStrokesSel);
+      _selectedMeshIds
+        ..clear()
+        ..addAll(nextMeshesSel);
+    });
+    widget.onSceneMutated?.call();
+  }
+
+  void _deleteSelection() {
+    if (_selectedStrokeIds.isEmpty && _selectedMeshIds.isEmpty) return;
+    _notifier.updateScene3d(
+      (s) => s.copyWith(
+        strokes: [
+          for (final st in s.strokes)
+            if (!_selectedStrokeIds.contains(st.id)) st,
+        ],
+        meshes: [
+          for (final m in s.meshes)
+            if (!_selectedMeshIds.contains(m.id)) m,
+        ],
+      ),
+      recordHistory: true,
+      historyLabel: 'Delete 3D Selection',
+    );
+    setState(() {
+      _selectedStrokeIds.clear();
+      _selectedMeshIds.clear();
+      _showMaterialPicker = false;
+    });
+    widget.onSceneMutated?.call();
+  }
+
   void _handlePointerDown(PointerDownEvent event, Size viewportSize) {
-    _stopSequence();
+    _stopCameraAnimations();
+    if (_openPopover != null) {
+      setState(() => _openPopover = null);
+    }
     _lastDragPos = event.localPosition;
     final state = _state;
     final scene = state.payload.scene3d;
@@ -1575,6 +713,7 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
         (event.buttons & kMiddleMouseButton) != 0;
     final wantsOrbit =
         isSecondaryOrMiddle ||
+        _orbitModeLocked ||
         _isAltPressed() ||
         _isSpacePressed() ||
         state.activeTool == StudioTool.hand;
@@ -1593,27 +732,62 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
         for (final layer in state.payload.layers)
           if (layer.visible) layer.id,
       };
-      final hitId = _hitTestStrokeAt(
+      // Check 3D Transform Gizmo X/Y/Z axis handle hit first!
+      final gizmoOrigin = Feather3DMeshOps.computeSelectionCentroid(
+        strokes: _selectedStrokes(scene),
+        meshes: [
+          for (final m in scene.meshes)
+            if (_selectedMeshIds.contains(m.id)) m,
+        ],
+      );
+      final gizmoAxis = _hitTestGizmoAxis(
+        event.localPosition,
+        viewportSize,
+        scene,
+        gizmoOrigin,
+      );
+      if (gizmoAxis != null) {
+        setState(() {
+          _activeGizmoAxis = gizmoAxis;
+          _draggingSelection = true;
+          _selectionMoved = false;
+        });
+        return;
+      }
+
+      final hit = _hitTestObjectAt(
         event.localPosition,
         viewportSize,
         scene,
         visibleLayerIds,
       );
       final shift = _isShiftPressed();
-      if (hitId != null) {
+      if (hit.strokeId != null || hit.meshId != null) {
         setState(() {
-          if (shift) {
-            if (_selectedStrokeIds.contains(hitId)) {
-              _selectedStrokeIds.remove(hitId);
-            } else {
-              _selectedStrokeIds.add(hitId);
+          if (hit.strokeId != null) {
+            final id = hit.strokeId!;
+            if (shift) {
+              if (!_selectedStrokeIds.remove(id)) _selectedStrokeIds.add(id);
+            } else if (!_selectedStrokeIds.contains(id)) {
+              _selectedStrokeIds
+                ..clear()
+                ..add(id);
+              _selectedMeshIds.clear();
             }
-          } else if (!_selectedStrokeIds.contains(hitId)) {
-            _selectedStrokeIds
-              ..clear()
-              ..add(hitId);
+          } else if (hit.meshId != null) {
+            final id = hit.meshId!;
+            if (shift) {
+              if (!_selectedMeshIds.remove(id)) _selectedMeshIds.add(id);
+            } else if (!_selectedMeshIds.contains(id)) {
+              _selectedMeshIds
+                ..clear()
+                ..add(id);
+              _selectedStrokeIds.clear();
+            }
           }
-          _draggingSelection = _selectedStrokeIds.isNotEmpty;
+          _activeGizmoAxis = null;
+          _draggingSelection =
+              _selectedStrokeIds.isNotEmpty || _selectedMeshIds.isNotEmpty;
           _selectionMoved = false;
           _marqueeStart = null;
           _marqueeCurrent = null;
@@ -1622,7 +796,10 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
         setState(() {
           if (!shift) {
             _selectedStrokeIds.clear();
+            _selectedMeshIds.clear();
+            _showMaterialPicker = false;
           }
+          _activeGizmoAxis = null;
           _draggingSelection = false;
           _selectionMoved = false;
           _marqueeStart = event.localPosition;
@@ -1637,16 +814,23 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
         for (final layer in state.payload.layers)
           if (layer.visible) layer.id,
       };
-      final hitId = _hitTestStrokeAt(
+      final hit = _hitTestObjectAt(
         event.localPosition,
         viewportSize,
         scene,
         visibleLayerIds,
       );
-      if (hitId != null) {
-        for (final stroke in scene.strokes) {
-          if (stroke.id == hitId) {
-            _notifier.setPrimaryColor(stroke.color);
+      if (hit.strokeId != null) {
+        for (final s in scene.strokes) {
+          if (s.id == hit.strokeId) {
+            _notifier.setPrimaryColor(s.color);
+            break;
+          }
+        }
+      } else if (hit.meshId != null) {
+        for (final m in scene.meshes) {
+          if (m.id == hit.meshId) {
+            _notifier.setPrimaryColor(m.color);
             break;
           }
         }
@@ -1722,7 +906,11 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
     }
 
     if (_draggingSelection) {
-      _translateSelectedStrokes(delta, viewportSize);
+      _translateSelection(
+        delta,
+        viewportSize,
+        constrainedAxis: _activeGizmoAxis,
+      );
       return;
     }
 
@@ -1733,7 +921,7 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
         for (final layer in state.payload.layers)
           if (layer.visible) layer.id,
       };
-      _selectStrokesInMarquee(marquee, viewportSize, scene, visibleLayerIds);
+      _selectObjectsInMarquee(marquee, viewportSize, scene, visibleLayerIds);
       return;
     }
 
@@ -1743,7 +931,29 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
     }
 
     if (_liquifying) {
-      _liquify3DAt(event.localPosition, delta, viewportSize);
+      final mappedMode = switch (state.liquifyMode) {
+        LiquifyBrushMode.push => Feather3DLiquifyMode.push,
+        LiquifyBrushMode.expand => Feather3DLiquifyMode.inflate,
+        LiquifyBrushMode.pinch => Feather3DLiquifyMode.pinch,
+        LiquifyBrushMode.twirl ||
+        LiquifyBrushMode.reconstruct => Feather3DLiquifyMode.smooth,
+      };
+      final res = Feather3DMeshOps.applyLiquify3D(
+        strokes: scene.strokes,
+        camera: scene.camera,
+        viewportSize: viewportSize,
+        screenPos: event.localPosition,
+        screenDelta: delta,
+        mode: mappedMode,
+      );
+      if (res.changed) {
+        _notifier.replaceFeather3dStrokes(
+          res.strokes,
+          recordHistory: false,
+          historyLabel: '3D Liquify (${mappedMode.label})',
+        );
+        widget.onSceneMutated?.call();
+      }
       return;
     }
 
@@ -1777,6 +987,9 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
       final state = _state;
       final scene = state.payload.scene3d;
       final layerId = state.activeLayer?.id ?? 'layer_1';
+      final finalizedPoints = scene.quickShapeEnabled
+          ? Feather3DMeshOps.applyQuickShape3D(_activePoints)
+          : List<Feather3DStrokePoint>.of(_activePoints);
       final baseStroke = Feather3DStroke(
         id: const Uuid().v4(),
         layerId: layerId,
@@ -1784,26 +997,32 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
         baseWidth: _strokeWidthWorld(state),
         opacity: state.brushOpacity,
         brushStyle: scene.activeBrushStyle,
+        material: scene.activeMaterial,
         studioBrushName: state.activeBrush.name,
         engineConfigJson: state.activeEngineConfig?.toJson(),
-        points: List<Feather3DStrokePoint>.of(_activePoints),
+        points: finalizedPoints,
       );
-      final toAdd = <Feather3DStroke>[baseStroke];
-      if (scene.mirrorX) {
-        toAdd.add(baseStroke.mirrored(mirrorX: true));
-      }
-      if (scene.mirrorZ) {
-        toAdd.add(baseStroke.mirrored(mirrorZ: true));
-      }
-      if (scene.mirrorX && scene.mirrorZ) {
-        toAdd.add(baseStroke.mirrored(mirrorX: true, mirrorZ: true));
+
+      final seedStrokes = scene.radialSymmetryCount > 1
+          ? Feather3DMeshOps.applyRadialSymmetry(
+              baseStroke,
+              scene.radialSymmetryCount,
+            )
+          : <Feather3DStroke>[baseStroke];
+      final toAdd = <Feather3DStroke>[...seedStrokes];
+      for (final s in seedStrokes) {
+        if (scene.mirrorX) toAdd.add(s.mirrored(mirrorX: true));
+        if (scene.mirrorZ) toAdd.add(s.mirrored(mirrorZ: true));
+        if (scene.mirrorX && scene.mirrorZ) {
+          toAdd.add(s.mirrored(mirrorX: true, mirrorZ: true));
+        }
       }
       _notifier.addFeather3dStrokes(toAdd);
       widget.onSceneMutated?.call();
     }
     if (_draggingSelection && _selectionMoved) {
-      _notifier.replaceFeather3dStrokes(
-        _state.payload.scene3d.strokes,
+      _notifier.updateScene3d(
+        (s) => s,
         recordHistory: true,
         historyLabel: '3D Move Selection',
       );
@@ -1817,6 +1036,7 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
       _liquifying = false;
       _draggingSelection = false;
       _selectionMoved = false;
+      _activeGizmoAxis = null;
       _marqueeStart = null;
       _marqueeCurrent = null;
       _activePoints.clear();
@@ -1851,108 +1071,65 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
     }
   }
 
-  void _liquify3DAt(Offset screenPos, Offset screenDelta, Size viewportSize) {
-    if (screenDelta == Offset.zero) return;
-    final scene = _state.payload.scene3d;
-    final cam = scene.camera;
-    const influencePx = 56.0;
-    final worldScale = cam.distance * 0.0022;
-    final pushWorld =
-        cam.right * (screenDelta.dx * worldScale) -
-        cam.up * (screenDelta.dy * worldScale);
-    var changed = false;
-    final updated = <Feather3DStroke>[];
-    for (final stroke in scene.strokes) {
-      final newPoints = <Feather3DStrokePoint>[];
-      for (final pt in stroke.points) {
-        final proj = cam.project(pt.position, viewportSize);
-        if (proj != null) {
-          final dist = (proj.screen - screenPos).distance;
-          if (dist < influencePx) {
-            final falloff = math.pow(1.0 - dist / influencePx, 2).toDouble();
-            newPoints.add(
-              pt.copyWith(position: pt.position + pushWorld * falloff),
-            );
-            changed = true;
-            continue;
-          }
-        }
-        newPoints.add(pt);
-      }
-      updated.add(stroke.copyWith(points: newPoints));
-    }
-    if (changed) {
-      _notifier.replaceFeather3dStrokes(
-        updated,
-        recordHistory: false,
-        historyLabel: '3D Liquify',
-      );
-      widget.onSceneMutated?.call();
-    }
-  }
-
   void _applyJoystickDelta(Offset normDelta) {
     final state = _state;
     final scene = state.payload.scene3d;
-    if (scene.strokes.isEmpty) return;
+    if (scene.strokes.isEmpty && scene.meshes.isEmpty) return;
     final activeLayerId = state.activeLayer?.id;
-    final hasSelection = _selectedStrokeIds.isNotEmpty;
-    Vec3 pivot = scene.camera.target;
-    if (hasSelection) {
-      var sx = 0.0;
-      var sy = 0.0;
-      var sz = 0.0;
-      var count = 0;
-      for (final stroke in scene.strokes) {
-        if (!_selectedStrokeIds.contains(stroke.id)) continue;
-        for (final pt in stroke.points) {
-          sx += pt.position.x;
-          sy += pt.position.y;
-          sz += pt.position.z;
-          count++;
-        }
-      }
-      if (count > 0) {
-        pivot = Vec3(sx / count, sy / count, sz / count);
-      }
-    }
-    final updated = <Feather3DStroke>[];
-    for (final stroke in scene.strokes) {
-      final matchesTarget = hasSelection
-          ? _selectedStrokeIds.contains(stroke.id)
-          : (activeLayerId == null || stroke.layerId == activeLayerId);
-      if (!matchesTarget) {
-        updated.add(stroke);
-        continue;
-      }
-      final newPts = [
-        for (final pt in stroke.points)
-          switch (_joystickMode) {
-            _JoystickMode.move => pt.copyWith(
-              position:
-                  pt.position +
-                  scene.camera.right * (normDelta.dx * 0.08) -
-                  scene.camera.up * (normDelta.dy * 0.08),
-            ),
-            _JoystickMode.rotate => pt.copyWith(
-              position:
-                  pivot +
-                  (pt.position - pivot)
-                      .rotateY(normDelta.dx * 0.06)
-                      .rotateX(normDelta.dy * 0.04),
-            ),
-            _JoystickMode.scale => pt.copyWith(
-              position:
-                  pivot +
-                  (pt.position - pivot) *
-                      (1.0 - normDelta.dy * 0.04).clamp(0.5, 1.5),
-            ),
-          },
-      ];
-      updated.add(stroke.copyWith(points: newPts));
-    }
-    _notifier.replaceFeather3dStrokes(
-      updated,
+    final hasSelection =
+        _selectedStrokeIds.isNotEmpty || _selectedMeshIds.isNotEmpty;
+    final pivot =
+        (hasSelection
+            ? Feather3DMeshOps.computeSelectionCentroid(
+                strokes: _selectedStrokes(scene),
+                meshes: [
+                  for (final m in scene.meshes)
+                    if (_selectedMeshIds.contains(m.id)) m,
+                ],
+              )
+            : null) ??
+        scene.camera.target;
+
+    Vec3 xform(Vec3 pos) => switch (_joystickMode) {
+      _JoystickMode.move =>
+        pos +
+            scene.camera.right * (normDelta.dx * 0.08) -
+            scene.camera.up * (normDelta.dy * 0.08),
+      _JoystickMode.rotate =>
+        pivot +
+            (pos - pivot)
+                .rotateY(normDelta.dx * 0.06)
+                .rotateX(normDelta.dy * 0.04),
+      _JoystickMode.scale =>
+        pivot + (pos - pivot) * (1.0 - normDelta.dy * 0.04).clamp(0.5, 1.5),
+    };
+
+    _notifier.updateScene3d(
+      (s) => s.copyWith(
+        strokes: [
+          for (final st in s.strokes)
+            if (hasSelection
+                ? _selectedStrokeIds.contains(st.id)
+                : (activeLayerId == null || st.layerId == activeLayerId))
+              st.copyWith(
+                points: [
+                  for (final pt in st.points)
+                    pt.copyWith(position: xform(pt.position)),
+                ],
+              )
+            else
+              st,
+        ],
+        meshes: [
+          for (final m in s.meshes)
+            if (hasSelection
+                ? _selectedMeshIds.contains(m.id)
+                : (activeLayerId == null || m.layerId == activeLayerId))
+              m.copyWith(vertices: [for (final v in m.vertices) xform(v)])
+            else
+              m,
+        ],
+      ),
       recordHistory: false,
       historyLabel: '3D Joystick Transform',
     );
@@ -1960,11 +1137,15 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
   }
 
   Future<void> _export3D(String format) async {
+    setState(() => _openPopover = null);
     final state = _state;
     final scene = state.payload.scene3d;
     final visibleIds = {
       for (final l in state.payload.layers)
         if (l.visible) l.id,
+    };
+    final layerOpacities = {
+      for (final l in state.payload.layers) l.id: l.opacity,
     };
     final saver = ExportFileSaver();
     try {
@@ -1986,19 +1167,37 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
           );
           fileName = 'varian_feather_3d.obj';
           mime = 'text/plain';
-        default:
+        case 'stl':
           bytes = Feather3DExporter.exportStl(
             scene,
             visibleLayerIds: visibleIds,
           );
           fileName = 'varian_feather_3d.stl';
           mime = 'model/stl';
+        case 'png_alpha':
+          bytes = await Feather3DScenePainter.renderHighResPng(
+            scene,
+            transparentBackground: true,
+            visibleLayerIds: visibleIds,
+            layerOpacities: layerOpacities,
+          );
+          fileName = 'varian_feather_3d_alpha.png';
+          mime = 'image/png';
+        default:
+          bytes = await Feather3DScenePainter.renderHighResPng(
+            scene,
+            transparentBackground: false,
+            visibleLayerIds: visibleIds,
+            layerOpacities: layerOpacities,
+          );
+          fileName = 'varian_feather_3d.png';
+          mime = 'image/png';
       }
       final outcome = await saver.save(
         fileName: fileName,
         bytes: bytes,
         mimeType: mime,
-        dialogTitle: 'Export 3D Model (${format.toUpperCase()})',
+        dialogTitle: 'Export 3D (${format.toUpperCase()})',
       );
       if (!mounted) return;
       if (outcome == ExportSaveOutcome.saved) {
@@ -2010,10 +1209,25 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
     }
   }
 
+  void _openPbrPreview() {
+    setState(() => _openPopover = null);
+    final state = _state;
+    final visibleIds = {
+      for (final l in state.payload.layers)
+        if (l.visible) l.id,
+    };
+    showFeather3DPbrPreviewDialog(
+      context,
+      scene: state.payload.scene3d,
+      visibleLayerIds: visibleIds,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(drawingStudioProviderFamily(widget.initialPayload));
     final scene = state.payload.scene3d;
+    _syncReferenceImages(scene.referencePlanes);
     final tokens = context.appTokens;
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
@@ -2034,22 +1248,51 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
         baseWidth: _strokeWidthWorld(state),
         opacity: state.brushOpacity,
         brushStyle: scene.activeBrushStyle,
+        material: scene.activeMaterial,
         studioBrushName: state.activeBrush.name,
         engineConfigJson: state.activeEngineConfig?.toJson(),
         points: _activePoints,
       );
-      liveStrokes.add(live);
-      if (scene.mirrorX) liveStrokes.add(live.mirrored(mirrorX: true));
-      if (scene.mirrorZ) liveStrokes.add(live.mirrored(mirrorZ: true));
-      if (scene.mirrorX && scene.mirrorZ) {
-        liveStrokes.add(live.mirrored(mirrorX: true, mirrorZ: true));
+      final radial = scene.radialSymmetryCount > 1
+          ? Feather3DMeshOps.applyRadialSymmetry(
+              live,
+              scene.radialSymmetryCount,
+            )
+          : <Feather3DStroke>[live];
+      liveStrokes.addAll(radial);
+      for (final s in radial) {
+        if (scene.mirrorX) liveStrokes.add(s.mirrored(mirrorX: true));
+        if (scene.mirrorZ) liveStrokes.add(s.mirrored(mirrorZ: true));
+        if (scene.mirrorX && scene.mirrorZ) {
+          liveStrokes.add(s.mirrored(mirrorX: true, mirrorZ: true));
+        }
       }
     }
 
     final existingStrokeIds = {for (final s in scene.strokes) s.id};
-    final activeSelectionIds = _selectedStrokeIds
+    final existingMeshIds = {for (final m in scene.meshes) m.id};
+    final activeSelectionStrokeIds = _selectedStrokeIds
         .where(existingStrokeIds.contains)
         .toSet();
+    final activeSelectionMeshIds = _selectedMeshIds
+        .where(existingMeshIds.contains)
+        .toSet();
+    final totalSelectedCount =
+        activeSelectionStrokeIds.length + activeSelectionMeshIds.length;
+
+    final gizmoOrigin3d = totalSelectedCount > 0
+        ? Feather3DMeshOps.computeSelectionCentroid(
+            strokes: [
+              for (final s in scene.strokes)
+                if (activeSelectionStrokeIds.contains(s.id)) s,
+            ],
+            meshes: [
+              for (final m in scene.meshes)
+                if (activeSelectionMeshIds.contains(m.id)) m,
+            ],
+          )
+        : null;
+
     final marqueeRect = _marqueeStart != null && _marqueeCurrent != null
         ? Rect.fromPoints(_marqueeStart!, _marqueeCurrent!)
         : null;
@@ -2059,7 +1302,7 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
         ? SystemMouseCursors.grabbing
         : _draggingSelection
         ? SystemMouseCursors.move
-        : state.activeTool == StudioTool.hand
+        : (_orbitModeLocked || state.activeTool == StudioTool.hand)
         ? SystemMouseCursors.grab
         : isSelectTool
         ? SystemMouseCursors.basic
@@ -2070,9 +1313,11 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
     return LayoutBuilder(
       builder: (context, constraints) {
         final viewportSize = Size(constraints.maxWidth, constraints.maxHeight);
+
         return Stack(
           fit: StackFit.expand,
           children: [
+            // 1. Interactive 3D Viewport Surface
             Listener(
               key: const ValueKey('feather-3d-canvas-surface'),
               behavior: HitTestBehavior.opaque,
@@ -2096,7 +1341,7 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
                 key: const ValueKey('drawing-studio-pointer-surface'),
                 cursor: cursor,
                 onHover: (event) {
-                  if (_orbitDragging || _panDragging) return;
+                  if (_orbitDragging || _panDragging || isSelectTool) return;
                   final ray = scene.camera.unprojectRay(
                     event.localPosition,
                     viewportSize,
@@ -2113,9 +1358,15 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
                     visibleLayerIds: visibleLayerIds,
                     layerOpacities: layerOpacities,
                     liveStrokes: liveStrokes,
-                    selectedStrokeIds: activeSelectionIds,
+                    selectedStrokeIds: activeSelectionStrokeIds,
+                    selectedMeshIds: activeSelectionMeshIds,
                     marqueeRect: marqueeRect,
-                    hoverPoint3d: isSelectTool ? null : _hoverPoint3d,
+                    hoverPoint3d: (isSelectTool || _orbitModeLocked)
+                        ? null
+                        : _hoverPoint3d,
+                    gizmoOrigin3d: gizmoOrigin3d,
+                    activeGizmoAxis: _activeGizmoAxis,
+                    referenceImages: _decodedRefImages,
                     isDark: isDark,
                     accentColor: tokens.accent,
                     textColor: tokens.text,
@@ -2125,173 +1376,191 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
               ),
             ),
 
-            // Top compact Feather 3D Studio bar (Guides, Camera Views, Mirror, Lighting, Export 3D)
+            // 2. Clean Top-Center Compact 3D Studio Pill (Guide, Mirror, 3D Tools, Export & PBR)
             Positioned(
               top: widget.topInset + AppSpacing.sm,
               left: widget.leftInset + AppSpacing.md,
-              right: widget.rightInset + AppSpacing.md,
-              child: Align(
-                alignment: Alignment.topCenter,
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: UiSurface(
-                    key: const ValueKey('feather-3d-top-hud'),
-                    color: tokens.panelElevated.withValues(alpha: 0.94),
-                    borderRadius: BorderRadius.circular(AppRadius.panel),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.xs,
-                      vertical: AppSpacing.xxs,
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        // 3D Guides quick selector
-                        for (final guide in Feather3DGuideKind.values)
-                          UiButton(
-                            key: ValueKey('feather-3d-guide-${guide.name}'),
-                            size: UiButtonSize.xs,
-                            variant: scene.activeGuide == guide
-                                ? UiButtonVariant.primary
-                                : UiButtonVariant.ghost,
-                            onPressed: () => _notifier.updateScene3d(
-                              (s) => s.copyWith(activeGuide: guide),
+              right: widget.rightInset + 96,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Align(
+                    alignment: Alignment.topCenter,
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: UiSurface(
+                        key: const ValueKey('feather-3d-top-hud'),
+                        color: tokens.panelElevated.withValues(alpha: 0.94),
+                        borderRadius: BorderRadius.circular(AppRadius.panel),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.xs,
+                          vertical: AppSpacing.xxs,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            UiButton(
+                              key: const ValueKey('feather-3d-guide-menu-btn'),
+                              size: UiButtonSize.xs,
+                              variant: _openPopover == _TopHudPopover.guide
+                                  ? UiButtonVariant.primary
+                                  : UiButtonVariant.ghost,
+                              prefix: const Icon(
+                                shadcn.LucideIcons.compass,
+                                size: 12,
+                              ),
+                              onPressed: () => setState(
+                                () => _openPopover =
+                                    _openPopover == _TopHudPopover.guide
+                                    ? null
+                                    : _TopHudPopover.guide,
+                              ),
+                              child: Text('Guide: ${scene.activeGuide.label}'),
                             ),
-                            child: Text(switch (guide) {
-                              Feather3DGuideKind.cameraPlane => 'Free',
-                              Feather3DGuideKind.floorPlane => 'Floor',
-                              Feather3DGuideKind.frontPlane => 'Front',
-                              Feather3DGuideKind.sidePlane => 'Side',
-                              Feather3DGuideKind.sphere => 'Sphere',
-                              Feather3DGuideKind.cylinder => 'Cyl',
-                              Feather3DGuideKind.box => 'Box',
-                              Feather3DGuideKind.cone => 'Cone',
-                            }),
-                          ),
-                        _hudDivider(tokens),
-                        // Quick camera snaps
-                        _viewSnapBtn('Iso', Feather3DCameraState.iso),
-                        _viewSnapBtn('Top', Feather3DCameraState.top),
-                        _viewSnapBtn('Side', Feather3DCameraState.rightView),
-                        _hudDivider(tokens),
-                        UiButton(
-                          key: const ValueKey('feather-3d-mirror-btn'),
-                          size: UiButtonSize.xs,
-                          variant: scene.mirrorX
-                              ? UiButtonVariant.primary
-                              : UiButtonVariant.ghost,
-                          onPressed: () => _notifier.updateScene3d(
-                            (s) => s.copyWith(mirrorX: !s.mirrorX),
-                          ),
-                          child: const Text('Mirror'),
+                            _hudDivider(tokens),
+                            UiButton(
+                              key: const ValueKey('feather-3d-mirror-btn'),
+                              size: UiButtonSize.xs,
+                              variant: scene.mirrorX
+                                  ? UiButtonVariant.primary
+                                  : UiButtonVariant.ghost,
+                              onPressed: () => _notifier.updateScene3d(
+                                (s) => s.copyWith(mirrorX: !s.mirrorX),
+                              ),
+                              child: const Text('Mirror'),
+                            ),
+                            const SizedBox(width: 2),
+                            UiButton(
+                              key: const ValueKey('feather-3d-tools-menu-btn'),
+                              size: UiButtonSize.xs,
+                              variant: _openPopover == _TopHudPopover.tools
+                                  ? UiButtonVariant.primary
+                                  : UiButtonVariant.ghost,
+                              prefix: const Icon(
+                                shadcn.LucideIcons.sparkles,
+                                size: 12,
+                              ),
+                              onPressed: () => setState(
+                                () => _openPopover =
+                                    _openPopover == _TopHudPopover.tools
+                                    ? null
+                                    : _TopHudPopover.tools,
+                              ),
+                              child: const Text('3D Tools'),
+                            ),
+                            _hudDivider(tokens),
+                            UiButton(
+                              key: const ValueKey('feather-3d-export-menu-btn'),
+                              size: UiButtonSize.xs,
+                              variant: _openPopover == _TopHudPopover.export
+                                  ? UiButtonVariant.primary
+                                  : UiButtonVariant.outline,
+                              prefix: const Icon(
+                                shadcn.LucideIcons.box,
+                                size: 12,
+                              ),
+                              onPressed: () => setState(
+                                () => _openPopover =
+                                    _openPopover == _TopHudPopover.export
+                                    ? null
+                                    : _TopHudPopover.export,
+                              ),
+                              child: const Text('Export & PBR'),
+                            ),
+                            if (_turntableSpinning || _playingSequence) ...[
+                              const SizedBox(width: AppSpacing.xs),
+                              UiButton(
+                                key: const ValueKey('feather-3d-stop-anim-btn'),
+                                size: UiButtonSize.xs,
+                                variant: UiButtonVariant.primary,
+                                onPressed: _stopCameraAnimations,
+                                child: const Text('Stop Spin'),
+                              ),
+                            ],
+                          ],
                         ),
-                        UiButton(
-                          key: const ValueKey('feather-3d-joystick-toggle'),
-                          size: UiButtonSize.xs,
-                          variant: _showJoystick
-                              ? UiButtonVariant.primary
-                              : UiButtonVariant.ghost,
-                          onPressed: () =>
-                              setState(() => _showJoystick = !_showJoystick),
-                          child: const Text('Joystick'),
-                        ),
-                        if (scene.sequenceShots.length >= 2)
-                          UiButton(
-                            key: const ValueKey('feather-3d-sequence-play'),
-                            size: UiButtonSize.xs,
-                            variant: _playingSequence
-                                ? UiButtonVariant.primary
-                                : UiButtonVariant.outline,
-                            onPressed: () => _toggleSequencePlayback(scene),
-                            child: Text(_playingSequence ? 'Stop' : 'Play'),
-                          ),
-                        _hudDivider(tokens),
-                        UiButton(
-                          key: const ValueKey('feather-3d-export-glb-btn'),
-                          size: UiButtonSize.xs,
-                          variant: UiButtonVariant.outline,
-                          prefix: const Icon(shadcn.LucideIcons.box, size: 12),
-                          onPressed: () => _export3D('glb'),
-                          child: const Text('GLB'),
-                        ),
-                        const SizedBox(width: AppSpacing.xxs),
-                        UiButton(
-                          key: const ValueKey('feather-3d-export-obj-btn'),
-                          size: UiButtonSize.xs,
-                          variant: UiButtonVariant.outline,
-                          onPressed: () => _export3D('obj'),
-                          child: const Text('OBJ'),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
-                ),
+
+                  // Clean anchored popover for Guide / 3D Tools / Export & PBR
+                  if (_openPopover != null) ...[
+                    const SizedBox(height: AppSpacing.xs),
+                    _buildActivePopover(tokens, scene),
+                  ],
+
+                  // Compact 3D Selection Action Bar when 1+ stroke/mesh selected
+                  if (totalSelectedCount > 0 && _openPopover == null) ...[
+                    const SizedBox(height: AppSpacing.xs),
+                    _buildSelectionActionBar(
+                      tokens,
+                      scene,
+                      totalSelectedCount,
+                      activeSelectionStrokeIds.length,
+                    ),
+                  ],
+                ],
               ),
             ),
 
-            // Compact 3D Selection Action Bar when 1+ 3D strokes are selected
-            if (activeSelectionIds.isNotEmpty)
+            // 3. Interactive 3D ViewCube (Top-Right of 3D Viewport)
+            Positioned(
+              top: widget.topInset + AppSpacing.sm,
+              right: widget.rightInset + AppSpacing.sm,
+              child: Feather3DViewCube(
+                camera: scene.camera,
+                orbitModeLocked: _orbitModeLocked,
+                onToggleOrbitMode: () =>
+                    setState(() => _orbitModeLocked = !_orbitModeLocked),
+                onCameraChanged: (nextCam) {
+                  _stopCameraAnimations();
+                  _notifier.updateScene3d((s) => s.copyWith(camera: nextCam));
+                },
+              ),
+            ),
+
+            // 4. Dismissible 1-line Quick Navigation Hint (Zero-confusion onboarding)
+            if (_showNavHint && constraints.maxWidth >= 680)
               Positioned(
-                top: widget.topInset + AppSpacing.sm + 42,
-                left: widget.leftInset + AppSpacing.md,
-                right: widget.rightInset + AppSpacing.md,
-                child: Align(
-                  alignment: Alignment.topCenter,
-                  child: UiSurface(
-                    key: const ValueKey('feather-3d-selection-bar'),
-                    color: tokens.panelElevated.withValues(alpha: 0.96),
-                    borderRadius: BorderRadius.circular(AppRadius.panel),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.sm,
-                      vertical: AppSpacing.xxs,
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          '${activeSelectionIds.length} selected',
-                          style: Theme.of(context).textTheme.labelSmall
-                              ?.copyWith(
-                                color: tokens.text,
-                                fontWeight: FontWeight.w600,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
+                left: widget.leftInset + AppSpacing.sm,
+                bottom: widget.bottomInset + AppSpacing.sm,
+                child: UiSurface(
+                  key: const ValueKey('feather-3d-nav-hint'),
+                  color: tokens.panelElevated.withValues(alpha: 0.88),
+                  borderRadius: BorderRadius.circular(AppRadius.pill),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.sm,
+                    vertical: 4,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        _orbitModeLocked
+                            ? 'Orbit Mode · Drag to rotate · Scroll: Zoom'
+                            : isSelectTool
+                            ? 'Select · Click/Marquee · Drag X/Y/Z gizmo to move'
+                            : 'Draw on ${scene.activeGuide.label} · Right/Alt+Drag or ViewCube: Orbit',
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: tokens.textMuted,
+                          fontSize: 10.5,
                         ),
-                        _hudDivider(tokens),
-                        UiButton(
-                          key: const ValueKey('feather-3d-selection-duplicate'),
-                          size: UiButtonSize.xs,
-                          variant: UiButtonVariant.ghost,
-                          prefix: const Icon(shadcn.LucideIcons.copy, size: 12),
-                          onPressed: _duplicateSelectedStrokes,
-                          child: const Text('Duplicate'),
+                      ),
+                      const SizedBox(width: AppSpacing.xs),
+                      GestureDetector(
+                        onTap: () => setState(() => _showNavHint = false),
+                        child: Icon(
+                          shadcn.LucideIcons.x,
+                          size: 11,
+                          color: tokens.textMuted,
                         ),
-                        UiButton(
-                          key: const ValueKey('feather-3d-selection-delete'),
-                          size: UiButtonSize.xs,
-                          variant: UiButtonVariant.ghost,
-                          prefix: const Icon(
-                            shadcn.LucideIcons.trash2,
-                            size: 12,
-                          ),
-                          onPressed: _deleteSelectedStrokes,
-                          child: const Text('Delete'),
-                        ),
-                        UiButton(
-                          key: const ValueKey('feather-3d-selection-clear'),
-                          size: UiButtonSize.xs,
-                          variant: UiButtonVariant.ghost,
-                          onPressed: () => setState(_selectedStrokeIds.clear),
-                          child: const Text('Done'),
-                        ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
               ),
 
-            // Feather-style Gaming Joystick Pad for Move / Rotate / Scale in 3D space
+            // 6. Feather-style Gaming Joystick Pad for Move / Rotate / Scale
             if (_showJoystick)
               Positioned(
                 right: widget.rightInset + AppSpacing.md,
@@ -2304,6 +1573,466 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
     );
   }
 
+  Widget _buildActivePopover(AppTokens tokens, Feather3DSceneData scene) {
+    switch (_openPopover!) {
+      case _TopHudPopover.guide:
+        return UiSurface(
+          key: const ValueKey('feather-3d-guide-popover'),
+          color: tokens.panelElevated.withValues(alpha: 0.97),
+          borderRadius: BorderRadius.circular(AppRadius.panel),
+          padding: const EdgeInsets.all(AppSpacing.sm),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  '3D Drawing Guide Surface',
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: tokens.textMuted,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                Wrap(
+                  spacing: AppSpacing.xs,
+                  runSpacing: AppSpacing.xs,
+                  children: [
+                    for (final guide in Feather3DGuideKind.values)
+                      UiButton(
+                        key: ValueKey('feather-3d-guide-${guide.name}'),
+                        size: UiButtonSize.xs,
+                        variant: scene.activeGuide == guide
+                            ? UiButtonVariant.primary
+                            : UiButtonVariant.outline,
+                        onPressed: () {
+                          _notifier.updateScene3d(
+                            (s) => s.copyWith(activeGuide: guide),
+                          );
+                          setState(() => _openPopover = null);
+                        },
+                        child: Text(guide.label),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                Row(
+                  children: [
+                    SizedBox(
+                      width: 68,
+                      child: Text(
+                        'Depth ${scene.guideOffset.toStringAsFixed(1)}',
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: tokens.textMuted,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: UiSlider(
+                        key: const ValueKey('feather-3d-guide-depth-slider'),
+                        value: scene.guideOffset.clamp(-4.0, 4.0),
+                        min: -4.0,
+                        max: 4.0,
+                        onChanged: (v) => _notifier.updateScene3d(
+                          (s) => s.copyWith(guideOffset: v),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                Row(
+                  children: [
+                    SizedBox(
+                      width: 68,
+                      child: Text(
+                        'Angle ${(scene.guideYaw * 180 / math.pi).round()}°',
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: tokens.textMuted,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: UiSlider(
+                        key: const ValueKey('feather-3d-guide-yaw-slider'),
+                        value: scene.guideYaw.clamp(-math.pi, math.pi),
+                        min: -math.pi,
+                        max: math.pi,
+                        onChanged: (v) => _notifier.updateScene3d(
+                          (s) => s.copyWith(guideYaw: v),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+
+      case _TopHudPopover.tools:
+        return UiSurface(
+          key: const ValueKey('feather-3d-tools-popover'),
+          color: tokens.panelElevated.withValues(alpha: 0.97),
+          borderRadius: BorderRadius.circular(AppRadius.panel),
+          padding: const EdgeInsets.all(AppSpacing.sm),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  '3D Volume & Smart Guides',
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: tokens.textMuted,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                Wrap(
+                  spacing: AppSpacing.xs,
+                  runSpacing: AppSpacing.xs,
+                  children: [
+                    UiButton(
+                      key: const ValueKey('feather-3d-loft-btn'),
+                      size: UiButtonSize.xs,
+                      variant: UiButtonVariant.outline,
+                      onPressed: _loftSelectedStrokes,
+                      child: const Text('Loft Surface'),
+                    ),
+                    UiButton(
+                      key: const ValueKey('feather-3d-fill-btn'),
+                      size: UiButtonSize.xs,
+                      variant: UiButtonVariant.outline,
+                      onPressed: _fillSelectedStroke,
+                      child: const Text('3D Fill'),
+                    ),
+                    UiButton(
+                      key: const ValueKey('feather-3d-revolve-btn'),
+                      size: UiButtonSize.xs,
+                      variant: UiButtonVariant.outline,
+                      onPressed: _revolveSelectedStroke,
+                      child: const Text('Revolve 360°'),
+                    ),
+                    UiButton(
+                      key: const ValueKey('feather-3d-bend-guide-btn'),
+                      size: UiButtonSize.xs,
+                      variant: UiButtonVariant.outline,
+                      onPressed: _bendGuideFromSelectedStroke,
+                      child: const Text('Bend Guide'),
+                    ),
+                    UiButton(
+                      key: const ValueKey('feather-3d-quickshape-btn'),
+                      size: UiButtonSize.xs,
+                      variant: scene.quickShapeEnabled
+                          ? UiButtonVariant.primary
+                          : UiButtonVariant.outline,
+                      onPressed: () => _notifier.updateScene3d(
+                        (s) =>
+                            s.copyWith(quickShapeEnabled: !s.quickShapeEnabled),
+                      ),
+                      child: const Text('QuickShape'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                Text(
+                  'Symmetry & Camera Rig',
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: tokens.textMuted,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                Wrap(
+                  spacing: AppSpacing.xs,
+                  runSpacing: AppSpacing.xs,
+                  children: [
+                    UiButton(
+                      size: UiButtonSize.xs,
+                      variant: scene.mirrorX
+                          ? UiButtonVariant.primary
+                          : UiButtonVariant.outline,
+                      onPressed: () => _notifier.updateScene3d(
+                        (s) => s.copyWith(mirrorX: !s.mirrorX),
+                      ),
+                      child: const Text('Mirror X'),
+                    ),
+                    UiButton(
+                      size: UiButtonSize.xs,
+                      variant: scene.mirrorZ
+                          ? UiButtonVariant.primary
+                          : UiButtonVariant.outline,
+                      onPressed: () => _notifier.updateScene3d(
+                        (s) => s.copyWith(mirrorZ: !s.mirrorZ),
+                      ),
+                      child: const Text('Mirror Z'),
+                    ),
+                    for (final radial in const [1, 4, 6, 8, 12])
+                      UiButton(
+                        key: ValueKey('feather-3d-radial-$radial'),
+                        size: UiButtonSize.xs,
+                        variant: scene.radialSymmetryCount == radial
+                            ? UiButtonVariant.primary
+                            : UiButtonVariant.outline,
+                        onPressed: () => _notifier.updateScene3d(
+                          (s) => s.copyWith(radialSymmetryCount: radial),
+                        ),
+                        child: Text(radial == 1 ? 'Radial Off' : '$radial×'),
+                      ),
+                    UiButton(
+                      key: const ValueKey('feather-3d-joystick-toggle'),
+                      size: UiButtonSize.xs,
+                      variant: _showJoystick
+                          ? UiButtonVariant.primary
+                          : UiButtonVariant.outline,
+                      onPressed: () => setState(() {
+                        _showJoystick = !_showJoystick;
+                        _openPopover = null;
+                      }),
+                      child: const Text('Joystick'),
+                    ),
+                    UiButton(
+                      key: const ValueKey('feather-3d-turntable-btn'),
+                      size: UiButtonSize.xs,
+                      variant: _turntableSpinning
+                          ? UiButtonVariant.primary
+                          : UiButtonVariant.outline,
+                      onPressed: () {
+                        setState(() => _openPopover = null);
+                        _toggleTurntable();
+                      },
+                      child: const Text('Turntable 360°'),
+                    ),
+                    if (scene.sequenceShots.length >= 2)
+                      UiButton(
+                        key: const ValueKey('feather-3d-sequence-play'),
+                        size: UiButtonSize.xs,
+                        variant: _playingSequence
+                            ? UiButtonVariant.primary
+                            : UiButtonVariant.outline,
+                        onPressed: () {
+                          setState(() => _openPopover = null);
+                          _toggleSequencePlayback(scene);
+                        },
+                        child: Text(
+                          _playingSequence ? 'Stop Sequence' : 'Play Sequence',
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+
+      case _TopHudPopover.export:
+        return UiSurface(
+          key: const ValueKey('feather-3d-export-popover'),
+          color: tokens.panelElevated.withValues(alpha: 0.97),
+          borderRadius: BorderRadius.circular(AppRadius.panel),
+          padding: const EdgeInsets.all(AppSpacing.sm),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 360),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                UiButton(
+                  key: const ValueKey('feather-3d-pbr-preview-btn'),
+                  size: UiButtonSize.sm,
+                  variant: UiButtonVariant.primary,
+                  prefix: const Icon(shadcn.LucideIcons.sparkles, size: 13),
+                  onPressed: _openPbrPreview,
+                  child: const Text('PBR 3D Preview (three_js WebGL)'),
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                Wrap(
+                  spacing: AppSpacing.xs,
+                  runSpacing: AppSpacing.xs,
+                  children: [
+                    UiButton(
+                      key: const ValueKey('feather-3d-export-glb-btn'),
+                      size: UiButtonSize.xs,
+                      variant: UiButtonVariant.outline,
+                      onPressed: () => _export3D('glb'),
+                      child: const Text('GLB 3D'),
+                    ),
+                    UiButton(
+                      key: const ValueKey('feather-3d-export-obj-btn'),
+                      size: UiButtonSize.xs,
+                      variant: UiButtonVariant.outline,
+                      onPressed: () => _export3D('obj'),
+                      child: const Text('OBJ 3D'),
+                    ),
+                    UiButton(
+                      key: const ValueKey('feather-3d-export-stl-btn'),
+                      size: UiButtonSize.xs,
+                      variant: UiButtonVariant.outline,
+                      onPressed: () => _export3D('stl'),
+                      child: const Text('STL 3D'),
+                    ),
+                    UiButton(
+                      key: const ValueKey('feather-3d-export-png-btn'),
+                      size: UiButtonSize.xs,
+                      variant: UiButtonVariant.outline,
+                      onPressed: () => _export3D('png'),
+                      child: const Text('PNG Render'),
+                    ),
+                    UiButton(
+                      key: const ValueKey('feather-3d-export-png-alpha-btn'),
+                      size: UiButtonSize.xs,
+                      variant: UiButtonVariant.outline,
+                      onPressed: () => _export3D('png_alpha'),
+                      child: const Text('PNG Alpha'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+    }
+  }
+
+  Widget _buildSelectionActionBar(
+    AppTokens tokens,
+    Feather3DSceneData scene,
+    int totalSelected,
+    int strokeSelectedCount,
+  ) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: UiSurface(
+            key: const ValueKey('feather-3d-selection-bar'),
+            color: tokens.panelElevated.withValues(alpha: 0.96),
+            borderRadius: BorderRadius.circular(AppRadius.panel),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.sm,
+              vertical: AppSpacing.xxs,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '$totalSelected selected',
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: tokens.text,
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                _hudDivider(tokens),
+                if (strokeSelectedCount >= 2)
+                  UiButton(
+                    key: const ValueKey('feather-3d-selection-loft'),
+                    size: UiButtonSize.xs,
+                    variant: UiButtonVariant.ghost,
+                    onPressed: _loftSelectedStrokes,
+                    child: const Text('Loft'),
+                  ),
+                if (strokeSelectedCount >= 1) ...[
+                  UiButton(
+                    key: const ValueKey('feather-3d-selection-fill'),
+                    size: UiButtonSize.xs,
+                    variant: UiButtonVariant.ghost,
+                    onPressed: _fillSelectedStroke,
+                    child: const Text('Fill'),
+                  ),
+                  UiButton(
+                    key: const ValueKey('feather-3d-selection-revolve'),
+                    size: UiButtonSize.xs,
+                    variant: UiButtonVariant.ghost,
+                    onPressed: _revolveSelectedStroke,
+                    child: const Text('Revolve'),
+                  ),
+                ],
+                UiButton(
+                  key: const ValueKey('feather-3d-selection-material'),
+                  size: UiButtonSize.xs,
+                  variant: _showMaterialPicker
+                      ? UiButtonVariant.primary
+                      : UiButtonVariant.ghost,
+                  onPressed: () => setState(
+                    () => _showMaterialPicker = !_showMaterialPicker,
+                  ),
+                  child: const Text('Material'),
+                ),
+                UiButton(
+                  key: const ValueKey('feather-3d-selection-recolor'),
+                  size: UiButtonSize.xs,
+                  variant: UiButtonVariant.ghost,
+                  onPressed: _recolorSelection,
+                  child: const Text('Recolor'),
+                ),
+                UiButton(
+                  key: const ValueKey('feather-3d-selection-duplicate'),
+                  size: UiButtonSize.xs,
+                  variant: UiButtonVariant.ghost,
+                  prefix: const Icon(shadcn.LucideIcons.copy, size: 12),
+                  onPressed: _duplicateSelection,
+                  child: const Text('Duplicate'),
+                ),
+                UiButton(
+                  key: const ValueKey('feather-3d-selection-delete'),
+                  size: UiButtonSize.xs,
+                  variant: UiButtonVariant.ghost,
+                  prefix: const Icon(shadcn.LucideIcons.trash2, size: 12),
+                  onPressed: _deleteSelection,
+                  child: const Text('Delete'),
+                ),
+                UiButton(
+                  key: const ValueKey('feather-3d-selection-clear'),
+                  size: UiButtonSize.xs,
+                  variant: UiButtonVariant.ghost,
+                  onPressed: () => setState(() {
+                    _selectedStrokeIds.clear();
+                    _selectedMeshIds.clear();
+                    _showMaterialPicker = false;
+                  }),
+                  child: const Text('Done'),
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (_showMaterialPicker) ...[
+          const SizedBox(height: AppSpacing.xxs),
+          UiSurface(
+            key: const ValueKey('feather-3d-material-bar'),
+            color: tokens.panelElevated.withValues(alpha: 0.96),
+            borderRadius: BorderRadius.circular(AppRadius.panel),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.xs,
+              vertical: AppSpacing.xxs,
+            ),
+            child: Wrap(
+              spacing: AppSpacing.xxs,
+              children: [
+                for (final mat in Feather3DMaterialKind.values)
+                  UiButton(
+                    key: ValueKey('feather-3d-mat-${mat.name}'),
+                    size: UiButtonSize.xs,
+                    variant: scene.activeMaterial == mat
+                        ? UiButtonVariant.primary
+                        : UiButtonVariant.ghost,
+                    onPressed: () => _applyMaterialToSelection(mat),
+                    child: Text(mat.label),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
   Widget _hudDivider(AppTokens tokens) => Padding(
     padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
     child: SizedBox(
@@ -2311,14 +2040,6 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
       height: 18,
       child: ColoredBox(color: tokens.panelBorder),
     ),
-  );
-
-  Widget _viewSnapBtn(String label, Feather3DCameraState preset) => UiButton(
-    key: ValueKey('feather-3d-view-${label.toLowerCase()}'),
-    size: UiButtonSize.xs,
-    variant: UiButtonVariant.ghost,
-    onPressed: () => _notifier.updateScene3d((s) => s.copyWith(camera: preset)),
-    child: Text(label),
   );
 
   Widget _buildGamingJoystick(AppTokens tokens) {

@@ -3477,6 +3477,86 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
     );
   }
 
+  /// Appends one or more generated 3D surface meshes (Loft, 3D Fill, Revolve).
+  void addFeather3dMeshes(
+    List<Feather3DMeshSurface> newMeshes, {
+    String historyLabel = 'Add 3D Mesh',
+  }) {
+    if (newMeshes.isEmpty) return;
+    _recordHistory(historyLabel);
+    final current = state.payload.scene3d;
+    state = state.copyWith(
+      payload: state.payload.copyWith(
+        scene3d: current.copyWith(meshes: [...current.meshes, ...newMeshes]),
+      ),
+    );
+  }
+
+  /// Replaces the 3D surface mesh list (move, recolor, material, delete).
+  void replaceFeather3dMeshes(
+    List<Feather3DMeshSurface> nextMeshes, {
+    bool recordHistory = true,
+    String historyLabel = 'Edit 3D meshes',
+  }) {
+    if (recordHistory) {
+      _recordHistory(historyLabel);
+    }
+    final current = state.payload.scene3d;
+    state = state.copyWith(
+      payload: state.payload.copyWith(
+        scene3d: current.copyWith(meshes: nextMeshes),
+      ),
+    );
+  }
+
+  /// Adds a 2D image reference plane floating in 3D space.
+  void addFeather3dReferencePlane(Feather3DReferencePlane plane) {
+    _recordHistory('Add 3D reference image');
+    final current = state.payload.scene3d;
+    state = state.copyWith(
+      payload: state.payload.copyWith(
+        scene3d: current.copyWith(
+          referencePlanes: [...current.referencePlanes, plane],
+        ),
+      ),
+    );
+  }
+
+  /// Removes a 3D reference plane by ID.
+  void removeFeather3dReferencePlane(String planeId) {
+    _recordHistory('Remove 3D reference image');
+    final current = state.payload.scene3d;
+    state = state.copyWith(
+      payload: state.payload.copyWith(
+        scene3d: current.copyWith(
+          referencePlanes: current.referencePlanes
+              .where((r) => r.id != planeId)
+              .toList(growable: false),
+        ),
+      ),
+    );
+  }
+
+  /// Reorders saved 3D camera shots in the Sequence timeline.
+  void reorderCameraShot3d(int oldIndex, int newIndex) {
+    final shots = [...state.payload.scene3d.sequenceShots];
+    if (oldIndex < 0 ||
+        oldIndex >= shots.length ||
+        newIndex < 0 ||
+        newIndex >= shots.length ||
+        oldIndex == newIndex) {
+      return;
+    }
+    _recordHistory('Reorder 3D sequence');
+    final item = shots.removeAt(oldIndex);
+    shots.insert(newIndex, item);
+    state = state.copyWith(
+      payload: state.payload.copyWith(
+        scene3d: state.payload.scene3d.copyWith(sequenceShots: shots),
+      ),
+    );
+  }
+
   /// Removes a saved camera shot from the 3D Sequence list.
   void removeCameraShot3d(String shotId) {
     _recordHistory('Remove 3D camera shot');
