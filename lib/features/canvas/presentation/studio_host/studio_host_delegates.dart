@@ -16,13 +16,11 @@ class DrawingStudioHost extends StudioHostDelegate {
   static const Set<CanvasTool> _entryAllowedTools = {
     CanvasTool.brush,
     CanvasTool.highlight,
-    CanvasTool.pen,
     CanvasTool.eraser,
   };
 
   static const Set<CanvasTool> _exitResetTools = {
     CanvasTool.brush,
-    CanvasTool.pen,
     CanvasTool.highlight,
     CanvasTool.eraser,
     CanvasTool.drawingPaper,

@@ -265,10 +265,11 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Default Canvas toolbar shows strictly the 5 default pinned tools.
+      // Default Canvas toolbar shows strictly the default pinned tools including Vector Pen.
       for (final tool in const [
         'frame',
         'rectangle',
+        'pen',
         'arrow',
         'text',
         'stickyNote',
@@ -344,25 +345,29 @@ void main() {
         findsOneWidget,
       );
 
-      // Switch to Drawing Studio via the drum menu: toolbar shows strictly 4 Drawing default pinned tools.
+      // Switch to Drawing Studio via the drum menu: toolbar shows Drawing default pinned tools without Vector Pen.
       await tester.tap(
         find.byKey(const ValueKey('workspace-studio-drum-menu')),
       );
       await tester.pumpAndSettle();
       await tester.tap(find.text('Drawing Studio').last);
       await tester.pumpAndSettle();
-      for (final tool in const ['pen', 'brush', 'highlight', 'eraser']) {
+      for (final tool in const ['brush', 'highlight', 'eraser']) {
         expect(
           find.byKey(ValueKey('canvas-toolbar-tool-$tool')),
           findsOneWidget,
         );
       }
       expect(
+        find.byKey(const ValueKey('canvas-toolbar-tool-pen')),
+        findsNothing,
+      );
+      expect(
         find.byKey(const ValueKey('canvas-toolbar-tool-mermaid')),
         findsNothing,
       );
 
-      // Open Tools & Search in Drawing Studio: shows Drawing tools including Laser, not Mermaid.
+      // Open Tools & Search in Drawing Studio: shows Drawing tools including Laser, not Vector Pen or Mermaid.
       await tester.tap(
         find.byKey(const ValueKey('canvas-toolbar-launcher-button')),
       );
@@ -375,6 +380,10 @@ void main() {
       expect(
         find.byKey(const ValueKey('tool-launcher-item-laser')),
         findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('tool-launcher-item-pen')),
+        findsNothing,
       );
       expect(
         find.byKey(const ValueKey('tool-launcher-item-mermaid')),

@@ -159,20 +159,30 @@ void main() {
       },
     );
 
-    test('onEnter keeps drawing tools untouched', () {
-      for (final tool in const [
-        CanvasTool.brush,
-        CanvasTool.highlight,
-        CanvasTool.pen,
-        CanvasTool.eraser,
-      ]) {
-        final harness = _RecordingStudioHostHarness(activeTool: tool);
-        delegate.onEnter(harness.toContext(), WorkspaceStudioMode.canvas);
-        expect(harness.inlineDrawingActivateCount, 1);
-        expect(harness.activeTool, tool);
-        expect(harness.toolChanges, isEmpty);
-      }
-    });
+    test(
+      'onEnter keeps drawing tools untouched and coerces vector pen to brush',
+      () {
+        for (final tool in const [
+          CanvasTool.brush,
+          CanvasTool.highlight,
+          CanvasTool.eraser,
+        ]) {
+          final harness = _RecordingStudioHostHarness(activeTool: tool);
+          delegate.onEnter(harness.toContext(), WorkspaceStudioMode.canvas);
+          expect(harness.inlineDrawingActivateCount, 1);
+          expect(harness.activeTool, tool);
+          expect(harness.toolChanges, isEmpty);
+        }
+
+        final penHarness = _RecordingStudioHostHarness(
+          activeTool: CanvasTool.pen,
+        );
+        delegate.onEnter(penHarness.toContext(), WorkspaceStudioMode.canvas);
+        expect(penHarness.inlineDrawingActivateCount, 1);
+        expect(penHarness.activeTool, CanvasTool.brush);
+        expect(penHarness.toolChanges, [CanvasTool.brush]);
+      },
+    );
 
     test(
       'onEnter respects creation security gate before switching to brush',
@@ -193,7 +203,6 @@ void main() {
       () {
         for (final tool in const [
           CanvasTool.brush,
-          CanvasTool.pen,
           CanvasTool.highlight,
           CanvasTool.eraser,
           CanvasTool.drawingPaper,
@@ -206,13 +215,13 @@ void main() {
           expect(harness.activeTool, CanvasTool.select);
         }
 
-        final handHarness = _RecordingStudioHostHarness(
-          activeTool: CanvasTool.hand,
-        );
-        delegate.onExit(handHarness.toContext(), WorkspaceStudioMode.canvas);
-        expect(handHarness.inlineDrawingDeactivateCount, 1);
-        expect(handHarness.activeTool, CanvasTool.hand);
-        expect(handHarness.toolChanges, isEmpty);
+        for (final keptTool in const [CanvasTool.hand, CanvasTool.pen]) {
+          final harness = _RecordingStudioHostHarness(activeTool: keptTool);
+          delegate.onExit(harness.toContext(), WorkspaceStudioMode.canvas);
+          expect(harness.inlineDrawingDeactivateCount, 1);
+          expect(harness.activeTool, keptTool);
+          expect(harness.toolChanges, isEmpty);
+        }
       },
     );
   });

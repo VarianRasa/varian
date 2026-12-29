@@ -6796,6 +6796,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         }
         final tool = _toolForShortcut(key);
         if (tool != null) {
+          if (tool == CanvasTool.pen &&
+              ref.read(workspaceStudioModeProvider) ==
+                  WorkspaceStudioMode.drawing) {
+            return true;
+          }
           ref.read(activeToolProvider.notifier).setTool(tool);
           return true;
         }

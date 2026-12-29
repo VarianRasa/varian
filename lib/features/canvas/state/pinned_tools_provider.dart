@@ -141,10 +141,34 @@ class PinnedToolsNotifier extends StateNotifier<List<CanvasTool>> {
         return;
       }
       if (decoded is Map) {
+        final rawDrawing = decoded[WorkspaceStudioMode.drawing.id];
+        final drawingHadLegacyPen =
+            rawDrawing is List && rawDrawing.contains(CanvasTool.pen.name);
         for (final mode in WorkspaceStudioMode.values) {
           final rawList = decoded[mode.id];
           if (rawList is List) {
-            _byStudio[mode] = _decodeToolList(rawList, byName);
+            var restored = _decodeToolList(rawList, byName);
+            if (mode == WorkspaceStudioMode.drawing &&
+                restored.contains(CanvasTool.pen)) {
+              restored = List<CanvasTool>.unmodifiable(
+                restored.where((tool) => tool != CanvasTool.pen),
+              );
+            }
+            _byStudio[mode] = restored;
+          }
+        }
+        if (drawingHadLegacyPen) {
+          final canvasPinned = _byStudio[WorkspaceStudioMode.canvas];
+          if (canvasPinned != null && !canvasPinned.contains(CanvasTool.pen)) {
+            final migrated = [...canvasPinned];
+            final rectIndex = migrated.indexOf(CanvasTool.rectangle);
+            if (rectIndex >= 0) {
+              migrated.insert(rectIndex + 1, CanvasTool.pen);
+            } else {
+              migrated.add(CanvasTool.pen);
+            }
+            _byStudio[WorkspaceStudioMode.canvas] =
+                List<CanvasTool>.unmodifiable(migrated);
           }
         }
         state = List<CanvasTool>.unmodifiable(

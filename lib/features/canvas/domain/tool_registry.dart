@@ -308,13 +308,15 @@ abstract final class CanvasToolRegistry {
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.pen,
-      categoryId: 'drawing_studio',
-      categoryTitle: 'Drawing Studio',
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
       icon: LucideIcons.penTool,
       label: 'Vector Pen Tool',
       description: 'Plot precision Bezier vector paths and curves.',
       shortcut: 'P',
-      keywords: ['bezier', 'path', 'curve', 'vector', 'anchor'],
+      keywords: ['bezier', 'path', 'curve', 'vector', 'anchor', 'pen'],
+      defaultPinned: true,
+      showInCompactCatalog: true,
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.sketchCard,
@@ -878,12 +880,12 @@ abstract final class CanvasToolRegistry {
         WorkspaceStudioMode.canvas => const [
           CanvasTool.frame,
           CanvasTool.rectangle,
+          CanvasTool.pen,
           CanvasTool.arrow,
           CanvasTool.text,
           CanvasTool.stickyNote,
         ],
         WorkspaceStudioMode.drawing => const [
-          CanvasTool.pen,
           CanvasTool.brush,
           CanvasTool.highlight,
           CanvasTool.eraser,
@@ -925,6 +927,7 @@ abstract final class CanvasToolRegistry {
       WorkspaceStudioMode.canvas => const <CanvasTool>[
         CanvasTool.frame,
         CanvasTool.rectangle,
+        CanvasTool.pen,
         CanvasTool.ellipse,
         CanvasTool.diamond,
         CanvasTool.cylinder,
@@ -975,7 +978,6 @@ abstract final class CanvasToolRegistry {
         CanvasTool.zoom,
       ],
       WorkspaceStudioMode.drawing => const <CanvasTool>[
-        CanvasTool.pen,
         CanvasTool.brush,
         CanvasTool.highlight,
         CanvasTool.eraser,

@@ -463,7 +463,6 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
     if (studioMode != WorkspaceStudioMode.drawing) {
       final activeTool = ref.read(activeToolProvider);
       if (activeTool == CanvasTool.brush ||
-          activeTool == CanvasTool.pen ||
           activeTool == CanvasTool.highlight ||
           activeTool == CanvasTool.eraser ||
           activeTool == CanvasTool.drawingPaper ||
@@ -531,6 +530,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
       items: [
         ToolItem(CanvasTool.frame, LucideIcons.focus, 'Frame Container (F)'),
         ToolItem(CanvasTool.rectangle, LucideIcons.square, 'Shape (R)'),
+        ToolItem(CanvasTool.pen, LucideIcons.penTool, 'Vector Pen Tool (P)'),
         ToolItem(CanvasTool.line, LucideIcons.minus, 'Line (L)'),
         ToolItem(CanvasTool.arrow, LucideIcons.arrowUpRight, 'Arrow (A)'),
         ToolItem(
@@ -578,7 +578,6 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
           'Highlighter (Shift+D)',
         ),
         ToolItem(CanvasTool.eraser, LucideIcons.eraser, 'Eraser (E)'),
-        ToolItem(CanvasTool.pen, LucideIcons.penTool, 'Vector Pen Tool (P)'),
         ToolItem(CanvasTool.sketchCard, LucideIcons.squarePen, 'Sketch Card'),
         ToolItem(CanvasTool.annotate, LucideIcons.pin, 'Annotate Image'),
       ],
@@ -703,7 +702,6 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
         CanvasTool.brush,
         CanvasTool.highlight,
         CanvasTool.eraser,
-        CanvasTool.pen,
         CanvasTool.annotate,
         CanvasTool.laser,
       ],

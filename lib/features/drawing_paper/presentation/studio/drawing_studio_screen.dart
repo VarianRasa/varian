@@ -242,9 +242,7 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
       drawingStudioProviderFamily(widget.initialPayload).notifier,
     );
     final StudioTool? mapped = switch (tool) {
-      CanvasTool.brush ||
-      CanvasTool.pen ||
-      CanvasTool.highlight => StudioTool.brush,
+      CanvasTool.brush || CanvasTool.highlight => StudioTool.brush,
       CanvasTool.eraser => StudioTool.eraser,
       CanvasTool.hand => StudioTool.hand,
       CanvasTool.select => StudioTool.itemSelection,

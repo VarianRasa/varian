@@ -265,7 +265,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Starts on unified Canvas mode with 5 default pinned tools.
+      // Starts on unified Canvas mode with default pinned tools including Vector Pen.
       expect(
         container.read(workspaceStudioModeProvider),
         WorkspaceStudioMode.canvas,
@@ -276,6 +276,10 @@ void main() {
       );
       expect(
         find.byKey(const ValueKey('canvas-toolbar-tool-frame')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('canvas-toolbar-tool-pen')),
         findsOneWidget,
       );
       expect(
@@ -293,7 +297,7 @@ void main() {
       }
 
       // Switching to Drawing keeps the live Canvas Page and dock mounted while
-      // switching dock items to Drawing/Vector tools (Figma Draw style).
+      // switching dock items to raster Drawing tools (without Vector Pen).
       await selectStudio('Drawing Studio');
       expect(
         container.read(workspaceStudioModeProvider),
@@ -305,7 +309,7 @@ void main() {
       );
       expect(
         find.byKey(const ValueKey('canvas-toolbar-tool-pen')),
-        findsOneWidget,
+        findsNothing,
       );
       expect(
         find.byKey(const ValueKey('canvas-toolbar-tool-brush')),

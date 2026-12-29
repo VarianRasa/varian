@@ -32,12 +32,13 @@ void main() {
       expect(iconCodePoints.length, equals(CanvasTool.values.length));
     });
 
-    test('exposes expected default pinned tools (4-5 per studio)', () {
+    test('exposes expected default pinned tools per studio', () {
       expect(
         CanvasToolRegistry.defaultPinnedTools,
         equals(const [
           CanvasTool.frame,
           CanvasTool.rectangle,
+          CanvasTool.pen,
           CanvasTool.arrow,
           CanvasTool.text,
           CanvasTool.stickyNote,
@@ -45,7 +46,11 @@ void main() {
       );
       expect(
         CanvasToolRegistry.defaultPinnedToolsFor(WorkspaceStudioMode.drawing),
-        hasLength(4),
+        equals(const [
+          CanvasTool.brush,
+          CanvasTool.highlight,
+          CanvasTool.eraser,
+        ]),
       );
       expect(
         CanvasToolRegistry.defaultPinnedToolsFor(WorkspaceStudioMode.motion),
@@ -66,15 +71,30 @@ void main() {
     });
 
     test('scopes studioToolsFor and searchForStudio to each studio category', () {
+      final canvasTools = CanvasToolRegistry.studioToolsFor(
+        WorkspaceStudioMode.canvas,
+      ).map((d) => d.tool).toSet();
+      expect(canvasTools, contains(CanvasTool.pen));
+
       final drawingTools = CanvasToolRegistry.studioToolsFor(
         WorkspaceStudioMode.drawing,
       ).map((d) => d.tool).toSet();
-      expect(
-        drawingTools,
-        containsAll([CanvasTool.pen, CanvasTool.brush, CanvasTool.laser]),
-      );
+      expect(drawingTools, containsAll([CanvasTool.brush, CanvasTool.laser]));
+      expect(drawingTools, isNot(contains(CanvasTool.pen)));
       expect(drawingTools, isNot(contains(CanvasTool.tableGrid)));
       expect(drawingTools, isNot(contains(CanvasTool.mermaid)));
+
+      final canvasSearchPen = CanvasToolRegistry.searchForStudio(
+        'pen',
+        studioMode: WorkspaceStudioMode.canvas,
+      );
+      expect(canvasSearchPen.any((d) => d.tool == CanvasTool.pen), isTrue);
+
+      final drawingSearchPen = CanvasToolRegistry.searchForStudio(
+        'pen',
+        studioMode: WorkspaceStudioMode.drawing,
+      );
+      expect(drawingSearchPen.any((d) => d.tool == CanvasTool.pen), isFalse);
 
       final drawingSearchLaser = CanvasToolRegistry.searchForStudio(
         'laser',
@@ -248,6 +268,30 @@ void main() {
         equals(const [CanvasTool.stickyNote, CanvasTool.chart]),
       );
     });
+
+    test(
+      'migrates legacy persisted pen pin from Drawing Studio to Canvas Studio',
+      () async {
+        SharedPreferences.setMockInitialValues({
+          pinnedToolsStorageKey: jsonEncode({
+            'canvas': ['frame', 'rectangle', 'arrow', 'text', 'stickyNote'],
+            'drawing': ['pen', 'brush', 'highlight', 'eraser'],
+          }),
+        });
+
+        final notifier = PinnedToolsNotifier();
+        await notifier.ready;
+
+        expect(
+          notifier.pinnedFor(WorkspaceStudioMode.canvas),
+          contains(CanvasTool.pen),
+        );
+        expect(
+          notifier.pinnedFor(WorkspaceStudioMode.drawing),
+          isNot(contains(CanvasTool.pen)),
+        );
+      },
+    );
 
     test(
       'disposing before async load completes does not throw or mutate state',
