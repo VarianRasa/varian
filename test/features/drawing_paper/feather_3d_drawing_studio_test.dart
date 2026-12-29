@@ -1115,7 +1115,18 @@ void main() {
         await draw.up();
         await tester.pumpAndSettle();
 
-        // 2. Enable 3D Paint mode -> choose Watercolor -> paint freely on empty canvas area!
+        // 2. Paint Brush toggle now lives cleanly inside Right Style Panel (not top HUD).
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('feather-3d-top-hud')),
+            matching: find.byKey(const ValueKey('feather-3d-paint-toggle-btn')),
+          ),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('style-panel-draw-paint-switcher')),
+          findsOneWidget,
+        );
         await tester.tap(
           find.byKey(const ValueKey('feather-3d-paint-toggle-btn')),
         );
@@ -1171,12 +1182,81 @@ void main() {
         // 1 line stroke + 1 freehand Watercolor paint brush stroke = 2 (Alpha Lock did NOT add a 3rd stroke).
         expect(savedStrokes, hasLength(2));
         expect(savedStrokes[0].points.any((pt) => pt.color != null), isTrue);
+        expect(savedStrokes[0].isFlat, isTrue);
+        expect(savedStrokes[1].isFlat, isTrue);
         expect(savedStrokes[1].paintModeName, 'watercolor');
         expect(
           savedStrokes[1].baseWidth,
           greaterThan(savedStrokes[0].baseWidth),
         );
         expect(tester.takeException(), isNull);
+      },
+    );
+
+    test(
+      'Flat ribbon vs 3D Tube stroke profiles serialize cleanly and export distinct planar vs tubular GLB meshes',
+      () {
+        const flatStroke = Feather3DStroke(
+          id: 'flat_1',
+          layerId: 'layer_1',
+          color: Color(0xFFEF4444),
+          baseWidth: 0.25,
+          isFlat: true,
+          paintModeName: 'pigment',
+          points: [
+            Feather3DStrokePoint(
+              position: Vec3(-1.0, 0.5, 0.0),
+              normal: Vec3.unitZ,
+            ),
+            Feather3DStrokePoint(
+              position: Vec3(1.0, 0.5, 0.0),
+              normal: Vec3.unitZ,
+            ),
+          ],
+        );
+        const tubeStroke = Feather3DStroke(
+          id: 'tube_1',
+          layerId: 'layer_1',
+          color: Color(0xFF2563EB),
+          baseWidth: 0.25,
+          isFlat: false,
+          brushStyle: Feather3DBrushStyle.smoothTube,
+          points: [
+            Feather3DStrokePoint(
+              position: Vec3(-1.0, 1.0, 0.0),
+              normal: Vec3.unitZ,
+            ),
+            Feather3DStrokePoint(
+              position: Vec3(1.0, 1.0, 0.0),
+              normal: Vec3.unitZ,
+            ),
+          ],
+        );
+
+        final roundTrip = Feather3DSceneData.fromJson(
+          const Feather3DSceneData(
+            flatStrokeMode: false,
+            strokes: [flatStroke, tubeStroke],
+          ).toJson(),
+        );
+        expect(roundTrip.flatStrokeMode, isFalse);
+        expect(roundTrip.strokes[0].isFlat, isTrue);
+        expect(roundTrip.strokes[1].isFlat, isFalse);
+
+        // Flat ribbon lies strictly in Z = 0 plane (zero Z thickness).
+        final flatMesh = Feather3DExporter.buildMesh(
+          const Feather3DSceneData(strokes: [flatStroke]),
+        );
+        expect(flatMesh.positions, isNotEmpty);
+        for (final p in flatMesh.positions) {
+          expect(p.z.abs(), lessThan(1e-5));
+        }
+
+        // 3D Tube extends volumetrically along Z axis (non-zero Z thickness).
+        final tubeMesh = Feather3DExporter.buildMesh(
+          const Feather3DSceneData(strokes: [tubeStroke]),
+        );
+        expect(tubeMesh.positions.any((p) => p.z.abs() > 0.02), isTrue);
       },
     );
 

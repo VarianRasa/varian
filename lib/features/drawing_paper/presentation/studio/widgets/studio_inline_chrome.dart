@@ -10,6 +10,7 @@ import 'package:uuid/uuid.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
+import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
 import 'package:varian/features/drawing_paper/domain/models/feather_3d_scene.dart';
 import 'package:varian/features/drawing_paper/domain/models/manga_frame.dart';
 import 'package:varian/features/drawing_paper/domain/models/ruler_guide.dart';
@@ -18,6 +19,7 @@ import 'package:varian/features/drawing_paper/domain/services/animation_export_s
 import 'package:varian/features/drawing_paper/domain/services/color_harmony_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
 import 'package:varian/features/drawing_paper/domain/services/feather_3d_exporter.dart';
+import 'package:varian/features/drawing_paper/domain/services/feather_3d_paint_engine.dart';
 import 'package:varian/features/drawing_paper/domain/services/psd_export_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/psd_import_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/transform_warp_service.dart';
@@ -686,6 +688,364 @@ class StudioContextualToolStrip extends ConsumerWidget {
   }
 }
 
+/// Unified Draw Brush / 3D Paint Brush section embedded inside the Right Style
+/// Panel's `Brush` tab whenever 3D Drawing Space is active.
+class StudioInline3DPaintStyleSection extends ConsumerWidget {
+  final DrawingPaperPayload initialPayload;
+
+  const StudioInline3DPaintStyleSection({
+    super.key,
+    required this.initialPayload,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(drawingStudioProviderFamily(initialPayload));
+    final scene = state.payload.scene3d;
+    if (!scene.enabled) return const SizedBox.shrink();
+
+    final notifier = ref.read(
+      drawingStudioProviderFamily(initialPayload).notifier,
+    );
+    final tokens = context.appTokens;
+    final colorScheme = shadcn.Theme.of(context).colorScheme;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+
+    final Feather3DPaintMode? effectiveMode =
+        state.activeTool == StudioTool.bucketFill
+        ? Feather3DPaintMode.bucketFill
+        : state.activeTool == StudioTool.gradient
+        ? Feather3DPaintMode.gradient
+        : state.activeTool == StudioTool.smudge
+        ? Feather3DPaintMode.wetSmudge
+        : (state.paint3DModeActive ? state.paint3DMode : null);
+    final isPaintActive = effectiveMode != null;
+
+    Widget subHeading(String label, {String? trailing}) => Padding(
+      padding: const EdgeInsets.only(bottom: AppSpacing.xxs),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: tokens.textMuted,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          if (trailing != null)
+            Text(
+              trailing,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: tokens.textMuted,
+                fontSize: 10.5,
+              ),
+            ),
+        ],
+      ),
+    );
+
+    Widget modeSegment({
+      required Key key,
+      required IconData icon,
+      required String label,
+      required bool active,
+      required VoidCallback onTap,
+    }) {
+      return Expanded(
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            key: key,
+            borderRadius: BorderRadius.circular(AppRadius.control - 2),
+            onTap: onTap,
+            child: AnimatedContainer(
+              duration: disableAnimations ? Duration.zero : AppMotion.short,
+              curve: AppMotion.smoothCurve,
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.xs,
+                vertical: AppSpacing.xs,
+              ),
+              decoration: BoxDecoration(
+                color: active ? tokens.panelElevated : Colors.transparent,
+                borderRadius: BorderRadius.circular(AppRadius.control - 2),
+                border: active
+                    ? Border.all(
+                        color: tokens.panelBorder,
+                        width: AppBorder.thin,
+                      )
+                    : null,
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    icon,
+                    size: 13,
+                    color: active ? tokens.accent : tokens.textMuted,
+                  ),
+                  const SizedBox(width: 5),
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: active ? tokens.text : tokens.textMuted,
+                        fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          key: const ValueKey('style-panel-draw-paint-switcher'),
+          padding: const EdgeInsets.all(2),
+          decoration: BoxDecoration(
+            color: colorScheme.muted,
+            borderRadius: BorderRadius.circular(AppRadius.control),
+            border: Border.all(
+              color: tokens.panelBorder,
+              width: AppBorder.thin,
+            ),
+          ),
+          child: Row(
+            children: [
+              modeSegment(
+                key: const ValueKey('feather-3d-draw-mode-btn'),
+                icon: shadcn.LucideIcons.pen,
+                label: 'Draw Brush',
+                active: !isPaintActive,
+                onTap: () => notifier.setPaint3DActive(false),
+              ),
+              modeSegment(
+                key: const ValueKey('feather-3d-paint-toggle-btn'),
+                icon: shadcn.LucideIcons.paintbrush,
+                label: 'Paint Brush',
+                active: isPaintActive,
+                onTap: () => notifier.setPaint3DActive(true),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        // Flat (thin planar ribbon) vs 3D Tube stroke profile for BOTH Draw & Paint
+        Row(
+          children: [
+            Text(
+              '3D Shape',
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: tokens.textMuted,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(width: AppSpacing.xs),
+            Expanded(
+              child: Container(
+                key: const ValueKey('style-panel-stroke-shape-switcher'),
+                padding: const EdgeInsets.all(2),
+                decoration: BoxDecoration(
+                  color: colorScheme.muted,
+                  borderRadius: BorderRadius.circular(AppRadius.control),
+                  border: Border.all(
+                    color: tokens.panelBorder,
+                    width: AppBorder.thin,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    modeSegment(
+                      key: const ValueKey('feather-3d-stroke-flat-btn'),
+                      icon: shadcn.LucideIcons.minus,
+                      label: 'Flat',
+                      active: scene.flatStrokeMode,
+                      onTap: () => notifier.updateScene3d(
+                        (s) => s.copyWith(
+                          flatStrokeMode: true,
+                          activeBrushStyle: Feather3DBrushStyle.flatRibbon,
+                        ),
+                      ),
+                    ),
+                    modeSegment(
+                      key: const ValueKey('feather-3d-stroke-tube-btn'),
+                      icon: shadcn.LucideIcons.cylinder,
+                      label: '3D Tube',
+                      active: !scene.flatStrokeMode,
+                      onTap: () => notifier.updateScene3d(
+                        (s) => s.copyWith(
+                          flatStrokeMode: false,
+                          activeBrushStyle: Feather3DBrushStyle.smoothTube,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+        if (isPaintActive) ...[
+          const SizedBox(height: AppSpacing.sm),
+          Container(
+            key: const ValueKey('feather-3d-paint-bar'),
+            padding: const EdgeInsets.all(AppSpacing.sm),
+            decoration: BoxDecoration(
+              color: colorScheme.muted.withValues(alpha: 0.45),
+              borderRadius: BorderRadius.circular(AppRadius.control),
+              border: Border.all(
+                color: tokens.panelBorder,
+                width: AppBorder.thin,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                subHeading('Paint Medium', trailing: effectiveMode.label),
+                Wrap(
+                  spacing: AppSpacing.xxs + 1,
+                  runSpacing: AppSpacing.xxs + 1,
+                  children: [
+                    for (final mode in Feather3DPaintMode.values)
+                      Tooltip(
+                        message: mode.description,
+                        child: UiButton(
+                          key: ValueKey('feather-3d-paint-mode-${mode.name}'),
+                          size: UiButtonSize.xs,
+                          variant: effectiveMode == mode
+                              ? UiButtonVariant.primary
+                              : UiButtonVariant.outline,
+                          onPressed: () => notifier.setPaint3DMode(mode),
+                          child: Text(mode.label),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                subHeading('Surface Channel & Mask'),
+                Wrap(
+                  spacing: AppSpacing.xxs + 1,
+                  runSpacing: AppSpacing.xxs + 1,
+                  children: [
+                    for (final ch in Feather3DPbrChannel.values)
+                      Tooltip(
+                        message: ch.description,
+                        child: UiButton(
+                          key: ValueKey('feather-3d-pbr-channel-${ch.name}'),
+                          size: UiButtonSize.xs,
+                          variant: state.paint3DPbrChannel == ch
+                              ? UiButtonVariant.primary
+                              : UiButtonVariant.outline,
+                          onPressed: () => notifier.setPaint3DPbrChannel(ch),
+                          child: Text(ch.label),
+                        ),
+                      ),
+                    UiButton(
+                      key: const ValueKey('feather-3d-paint-alphalock-btn'),
+                      size: UiButtonSize.xs,
+                      variant: scene.alphaLockPaint
+                          ? UiButtonVariant.primary
+                          : UiButtonVariant.outline,
+                      onPressed: () => notifier.updateScene3d(
+                        (s) => s.copyWith(alphaLockPaint: !s.alphaLockPaint),
+                      ),
+                      child: const Text('Alpha Lock'),
+                    ),
+                  ],
+                ),
+                if (scene.alphaLockPaint) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'Alpha Lock active: paints strictly onto existing strokes and 3D meshes.',
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: tokens.textMuted,
+                      fontSize: 10.5,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: AppSpacing.sm),
+                subHeading('Pigment Mix'),
+                Wrap(
+                  spacing: AppSpacing.xxs + 1,
+                  runSpacing: AppSpacing.xxs + 1,
+                  children: [
+                    for (final bm in Feather3DPaintBlendMode.values)
+                      UiButton(
+                        key: ValueKey('feather-3d-paint-blend-${bm.name}'),
+                        size: UiButtonSize.xs,
+                        variant: state.paint3DBlendMode == bm
+                            ? UiButtonVariant.primary
+                            : UiButtonVariant.outline,
+                        onPressed: () => notifier.setPaint3DBlendMode(bm),
+                        child: Text(bm.label),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                subHeading('Surface Grain'),
+                Wrap(
+                  spacing: AppSpacing.xxs + 1,
+                  runSpacing: AppSpacing.xxs + 1,
+                  children: [
+                    for (final entry in const [
+                      (CapyPaperTexture.none, 'Auto'),
+                      (CapyPaperTexture.roughWatercolor, 'Watercolor'),
+                      (CapyPaperTexture.heavyCanvas, 'Canvas'),
+                      (CapyPaperTexture.linenWeave, 'Linen'),
+                      (CapyPaperTexture.stucco, 'Stucco'),
+                    ])
+                      UiButton(
+                        key: ValueKey(
+                          'feather-3d-paint-grain-${entry.$1.name}',
+                        ),
+                        size: UiButtonSize.xs,
+                        variant: state.paint3DGrain == entry.$1
+                            ? UiButtonVariant.primary
+                            : UiButtonVariant.outline,
+                        onPressed: () => notifier.setPaint3DGrain(entry.$1),
+                        child: Text(entry.$2),
+                      ),
+                  ],
+                ),
+                if (scene.meshes.isNotEmpty) ...[
+                  const SizedBox(height: AppSpacing.xs),
+                  UiButton(
+                    key: const ValueKey('feather-3d-paint-subdivide-btn'),
+                    size: UiButtonSize.xs,
+                    variant: UiButtonVariant.outline,
+                    mainAxisSize: MainAxisSize.max,
+                    onPressed: () {
+                      notifier.subdivideFeather3dMeshes();
+                      showUiToast(
+                        context,
+                        'Subdivided 3D mesh for finer polypaint detail',
+                      );
+                    },
+                    child: const Text('Subdivide Mesh for Polypaint'),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+        const SizedBox(height: AppSpacing.sm),
+      ],
+    );
+  }
+}
+
 /// Dedicated `Studio` tab embedded directly inside Varian's Right Panel so
 /// Paper settings, Guides/Symmetry, Filters, Animation Assist, Timelapse,
 /// Export (.psd / PNG / JPEG / CMYK), and Community Publishing are 1 tap away
@@ -886,7 +1246,10 @@ class StudioInlineRightStudioTab extends ConsumerWidget {
                       : UiButtonVariant.outline,
                   onPressed: () {
                     notifier.updateScene3d(
-                      (s) => s.copyWith(activeBrushStyle: style),
+                      (s) => s.copyWith(
+                        activeBrushStyle: style,
+                        flatStrokeMode: style != Feather3DBrushStyle.smoothTube,
+                      ),
                     );
                     final linkedBrush = switch (style) {
                       Feather3DBrushStyle.smoothTube => null,

@@ -13,7 +13,6 @@ import 'package:uuid/uuid.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
-import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
 import 'package:varian/features/drawing_paper/domain/models/feather_3d_scene.dart';
 import 'package:varian/features/drawing_paper/domain/models/krita_brush_catalog.dart';
 import 'package:varian/features/drawing_paper/domain/services/feather_3d_adjustment_service.dart';
@@ -84,16 +83,10 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
   bool _drawing = false;
   bool _erasing = false;
   bool _liquifying = false;
-  bool _paintModeActive = false;
   bool _painting3D = false;
   bool _paintingBrushStroke = false;
   Feather3DPaintMode? _activePaintBrushMode;
   bool _paintMutated = false;
-  Feather3DPaintMode _paintMode = Feather3DPaintMode.pigment;
-  Feather3DPaintBlendMode _paintBlendMode = Feather3DPaintBlendMode.spectral;
-  Feather3DPbrChannel _pbrChannel = Feather3DPbrChannel.albedo;
-  double _pbrTargetValue = 0.85;
-  CapyPaperTexture _paintGrainTexture = CapyPaperTexture.none;
   final Feather3DWetPaintCarry _wetPaintCarry = Feather3DWetPaintCarry();
   Offset? _paintHoverScreen;
   Offset? _gradientStartScreen;
@@ -193,10 +186,10 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
     if (state.activeTool == StudioTool.smudge) {
       return Feather3DPaintMode.wetSmudge;
     }
-    if (_paintModeActive &&
+    if (state.paint3DModeActive &&
         !_sculptModeActive &&
         state.activeTool == StudioTool.brush) {
-      return _paintMode;
+      return state.paint3DMode;
     }
     return null;
   }
@@ -263,7 +256,7 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
         current,
         under,
         pickAmount,
-        _paintBlendMode,
+        state.paint3DBlendMode,
       );
       _wetPaintCarry.carriedColor = mixed;
       return mixed;
@@ -274,7 +267,7 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
         _wetPaintCarry.carriedColor!,
         base,
         0.16,
-        _paintBlendMode,
+        state.paint3DBlendMode,
       );
       _wetPaintCarry.carriedColor = reloaded;
       return reloaded;
@@ -643,13 +636,13 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
       screenPos: screenPos,
       paintColor: state.primaryColor,
       mode: mode,
-      blendMode: _paintBlendMode,
+      blendMode: state.paint3DBlendMode,
       radiusPx: _paintRadiusPx(state),
       flow: state.brushOpacity,
-      grainTexture: _paintGrainTexture,
+      grainTexture: state.paint3DGrain,
       wetCarry: _wetPaintCarry,
-      pbrChannel: _pbrChannel,
-      pbrValue: _pbrTargetValue,
+      pbrChannel: state.paint3DPbrChannel,
+      pbrValue: state.paint3DPbrValue,
       alphaLock:
           state.payload.scene3d.alphaLockPaint ||
           (state.activeLayer?.alphaLocked ?? false),
@@ -1565,7 +1558,7 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
           viewportSize: viewportSize,
           screenPos: event.localPosition,
           fillColor: state.primaryColor,
-          blendMode: _paintBlendMode,
+          blendMode: state.paint3DBlendMode,
           activeLayerId: state.activeLayer?.id ?? 'layer_1',
         );
         if (fillRes.changed) {
@@ -1595,7 +1588,7 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
           scene.alphaLockPaint || (state.activeLayer?.alphaLocked ?? false);
       final useFreehandPaintBrush =
           _isFreehandPaintBrushMode(activePaintMode) &&
-          _pbrChannel == Feather3DPbrChannel.albedo &&
+          state.paint3DPbrChannel == Feather3DPbrChannel.albedo &&
           !isAlphaLocked;
 
       if (useFreehandPaintBrush) {
@@ -1768,7 +1761,7 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
     }
 
     if (_paintingBrushStroke) {
-      final mode = _activePaintBrushMode ?? _paintMode;
+      final mode = _activePaintBrushMode ?? state.paint3DMode;
       final visibleLayerIds = {
         for (final layer in state.payload.layers)
           if (layer.visible) layer.id,
@@ -1910,7 +1903,7 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
     if (_paintingBrushStroke && _activePoints.isNotEmpty) {
       final state = _state;
       final scene = state.payload.scene3d;
-      final mode = _activePaintBrushMode ?? _paintMode;
+      final mode = _activePaintBrushMode ?? state.paint3DMode;
       final layerId = state.activeLayer?.id ?? 'layer_1';
       final paintStroke = Feather3DStroke(
         id: const Uuid().v4(),
@@ -1918,12 +1911,15 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
         color: _activePoints.first.color ?? state.primaryColor,
         baseWidth: _paintStrokeWidthWorld(state, mode),
         opacity: state.brushOpacity,
-        brushStyle: Feather3DBrushStyle.flatRibbon,
+        brushStyle: scene.flatStrokeMode
+            ? Feather3DBrushStyle.flatRibbon
+            : Feather3DBrushStyle.smoothTube,
         material: scene.activeMaterial,
         patternStamp: scene.activePatternStamp,
+        isFlat: scene.flatStrokeMode,
         paintModeName: mode.name,
-        paintBlendModeName: _paintBlendMode.name,
-        paintGrainName: _paintGrainTexture.name,
+        paintBlendModeName: state.paint3DBlendMode.name,
+        paintGrainName: state.paint3DGrain.name,
         points: List<Feather3DStrokePoint>.of(_activePoints),
       );
       final seedStrokes = scene.radialSymmetryCount > 1
@@ -1959,6 +1955,7 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
         brushStyle: scene.activeBrushStyle,
         material: scene.activeMaterial,
         patternStamp: scene.activePatternStamp,
+        isFlat: scene.flatStrokeMode,
         studioBrushName: state.activeBrush.name,
         engineConfigJson: state.activeEngineConfig?.toJson(),
         points: finalizedPoints,
@@ -2028,7 +2025,7 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
         startColor: state.primaryColor,
         endColor: state.secondaryColor,
         radial: state.gradientRadial,
-        blendMode: _paintBlendMode,
+        blendMode: state.paint3DBlendMode,
         opacity: state.brushOpacity,
         selectedStrokeIds: _selectedStrokeIds,
         selectedMeshIds: _selectedMeshIds,
@@ -2046,7 +2043,7 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
       _notifier.updateScene3d(
         (s) => s,
         recordHistory: true,
-        historyLabel: '3D Paint (${_paintMode.label})',
+        historyLabel: '3D Paint (${_state.paint3DMode.label})',
       );
       widget.onSceneMutated?.call();
     }
@@ -2310,7 +2307,7 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
     final liveStrokes = <Feather3DStroke>[];
     if ((_drawing || _paintingBrushStroke) && _activePoints.isNotEmpty) {
       final isLivePaint = _paintingBrushStroke;
-      final livePaintMode = _activePaintBrushMode ?? _paintMode;
+      final livePaintMode = _activePaintBrushMode ?? state.paint3DMode;
       final live = Feather3DStroke(
         id: 'live',
         layerId: state.activeLayer?.id ?? 'layer_1',
@@ -2322,13 +2319,16 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
             : _strokeWidthWorld(state),
         opacity: state.brushOpacity,
         brushStyle: isLivePaint
-            ? Feather3DBrushStyle.flatRibbon
+            ? (scene.flatStrokeMode
+                  ? Feather3DBrushStyle.flatRibbon
+                  : Feather3DBrushStyle.smoothTube)
             : scene.activeBrushStyle,
         material: scene.activeMaterial,
         patternStamp: scene.activePatternStamp,
+        isFlat: scene.flatStrokeMode,
         paintModeName: isLivePaint ? livePaintMode.name : null,
-        paintBlendModeName: isLivePaint ? _paintBlendMode.name : null,
-        paintGrainName: isLivePaint ? _paintGrainTexture.name : null,
+        paintBlendModeName: isLivePaint ? state.paint3DBlendMode.name : null,
+        paintGrainName: isLivePaint ? state.paint3DGrain.name : null,
         studioBrushName: isLivePaint ? null : state.activeBrush.name,
         engineConfigJson: isLivePaint
             ? null
@@ -2594,38 +2594,6 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
                             _hudDivider(tokens),
                             UiButton(
                               key: const ValueKey(
-                                'feather-3d-paint-toggle-btn',
-                              ),
-                              size: UiButtonSize.xs,
-                              variant: isPaintingMode
-                                  ? UiButtonVariant.primary
-                                  : UiButtonVariant.ghost,
-                              prefix: const Icon(
-                                shadcn.LucideIcons.paintbrush,
-                                size: 12,
-                              ),
-                              onPressed: () {
-                                setState(() {
-                                  _openPopover = null;
-                                  _paintModeActive = !_paintModeActive;
-                                  if (_paintModeActive) {
-                                    _sculptModeActive = false;
-                                  }
-                                });
-                                if (_paintModeActive &&
-                                    state.activeTool != StudioTool.brush) {
-                                  _notifier.setTool(StudioTool.brush);
-                                }
-                              },
-                              child: Text(
-                                isPaintingMode
-                                    ? activePaintMode.label
-                                    : 'Paint',
-                              ),
-                            ),
-                            const SizedBox(width: 2),
-                            UiButton(
-                              key: const ValueKey(
                                 'feather-3d-sculpt-toggle-btn',
                               ),
                               size: UiButtonSize.xs,
@@ -2637,16 +2605,16 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
                                 size: 12,
                               ),
                               onPressed: () {
+                                final nextSculpt = !_sculptModeActive;
                                 setState(() {
                                   _openPopover = null;
-                                  _sculptModeActive = !_sculptModeActive;
-                                  if (_sculptModeActive) {
-                                    _paintModeActive = false;
-                                  }
+                                  _sculptModeActive = nextSculpt;
                                 });
-                                if (_sculptModeActive &&
-                                    state.activeTool != StudioTool.brush) {
-                                  _notifier.setTool(StudioTool.brush);
+                                if (nextSculpt) {
+                                  _notifier.setPaint3DActive(false);
+                                  if (state.activeTool != StudioTool.brush) {
+                                    _notifier.setTool(StudioTool.brush);
+                                  }
                                 }
                               },
                               child: Text(
@@ -2764,12 +2732,6 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
                   if (_openPopover != null) ...[
                     const SizedBox(height: AppSpacing.xs),
                     _buildActivePopover(tokens, scene),
-                  ],
-
-                  // Complete 3D Paint Engine Bar when Paint mode is active
-                  if (isPaintingMode && _openPopover == null) ...[
-                    const SizedBox(height: AppSpacing.xs),
-                    _build3DPaintBar(tokens, scene, activePaintMode),
                   ],
 
                   // Complete 3D Sculpt + Extrude Shell + Lattice Warp Bar
@@ -3597,194 +3559,6 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
           ),
         ],
       ],
-    );
-  }
-
-  Widget _build3DPaintBar(
-    AppTokens tokens,
-    Feather3DSceneData scene,
-    Feather3DPaintMode activeMode,
-  ) {
-    return UiSurface(
-      key: const ValueKey('feather-3d-paint-bar'),
-      color: tokens.panelElevated.withValues(alpha: 0.96),
-      borderRadius: BorderRadius.circular(AppRadius.panel),
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.sm,
-        vertical: AppSpacing.xs,
-      ),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 720),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (final mode in Feather3DPaintMode.values)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 4),
-                      child: Tooltip(
-                        message: mode.description,
-                        child: UiButton(
-                          key: ValueKey('feather-3d-paint-mode-${mode.name}'),
-                          size: UiButtonSize.xs,
-                          variant: activeMode == mode
-                              ? UiButtonVariant.primary
-                              : UiButtonVariant.ghost,
-                          onPressed: () {
-                            setState(() {
-                              _paintMode = mode;
-                              _paintModeActive = true;
-                            });
-                            if (_state.activeTool != StudioTool.brush) {
-                              _notifier.setTool(StudioTool.brush);
-                            }
-                          },
-                          child: Text(mode.label),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            const SizedBox(height: AppSpacing.xxs),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    'PBR:',
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: tokens.textMuted,
-                      fontSize: 10.5,
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  for (final ch in Feather3DPbrChannel.values)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 3),
-                      child: Tooltip(
-                        message: ch.description,
-                        child: UiButton(
-                          key: ValueKey('feather-3d-pbr-channel-${ch.name}'),
-                          size: UiButtonSize.xs,
-                          variant: _pbrChannel == ch
-                              ? UiButtonVariant.primary
-                              : UiButtonVariant.outline,
-                          onPressed: () => setState(() {
-                            _pbrChannel = ch;
-                            _pbrTargetValue = switch (ch) {
-                              Feather3DPbrChannel.roughness => 0.12,
-                              Feather3DPbrChannel.metallic => 0.92,
-                              Feather3DPbrChannel.emissive => 0.95,
-                              Feather3DPbrChannel.albedo => 0.85,
-                            };
-                          }),
-                          child: Text(ch.label),
-                        ),
-                      ),
-                    ),
-                  _hudDivider(tokens),
-                  UiButton(
-                    key: const ValueKey('feather-3d-paint-alphalock-btn'),
-                    size: UiButtonSize.xs,
-                    variant: scene.alphaLockPaint
-                        ? UiButtonVariant.primary
-                        : UiButtonVariant.outline,
-                    onPressed: () => _notifier.updateScene3d(
-                      (s) => s.copyWith(alphaLockPaint: !s.alphaLockPaint),
-                    ),
-                    child: const Text('Alpha Lock'),
-                  ),
-                  _hudDivider(tokens),
-                  Text(
-                    'Mix:',
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: tokens.textMuted,
-                      fontSize: 10.5,
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  for (final bm in Feather3DPaintBlendMode.values)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 3),
-                      child: UiButton(
-                        key: ValueKey('feather-3d-paint-blend-${bm.name}'),
-                        size: UiButtonSize.xs,
-                        variant: _paintBlendMode == bm
-                            ? UiButtonVariant.primary
-                            : UiButtonVariant.outline,
-                        onPressed: () => setState(() => _paintBlendMode = bm),
-                        child: Text(bm.label),
-                      ),
-                    ),
-                  _hudDivider(tokens),
-                  Text(
-                    'Grain:',
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: tokens.textMuted,
-                      fontSize: 10.5,
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  for (final entry in const [
-                    (CapyPaperTexture.none, 'Auto'),
-                    (CapyPaperTexture.roughWatercolor, 'Watercolor'),
-                    (CapyPaperTexture.heavyCanvas, 'Canvas'),
-                    (CapyPaperTexture.linenWeave, 'Linen'),
-                    (CapyPaperTexture.stucco, 'Stucco'),
-                  ])
-                    Padding(
-                      padding: const EdgeInsets.only(right: 3),
-                      child: UiButton(
-                        key: ValueKey(
-                          'feather-3d-paint-grain-${entry.$1.name}',
-                        ),
-                        size: UiButtonSize.xs,
-                        variant: _paintGrainTexture == entry.$1
-                            ? UiButtonVariant.primary
-                            : UiButtonVariant.ghost,
-                        onPressed: () =>
-                            setState(() => _paintGrainTexture = entry.$1),
-                        child: Text(entry.$2),
-                      ),
-                    ),
-                  if (scene.meshes.isNotEmpty) ...[
-                    _hudDivider(tokens),
-                    UiButton(
-                      key: const ValueKey('feather-3d-paint-subdivide-btn'),
-                      size: UiButtonSize.xs,
-                      variant: UiButtonVariant.outline,
-                      onPressed: _subdivideSelectedOrAllMeshes,
-                      child: const Text('Subdivide Mesh'),
-                    ),
-                  ],
-                  _hudDivider(tokens),
-                  UiButton(
-                    key: const ValueKey('feather-3d-paint-exit-btn'),
-                    size: UiButtonSize.xs,
-                    variant: UiButtonVariant.ghost,
-                    onPressed: () {
-                      setState(() => _paintModeActive = false);
-                      if (_state.activeTool == StudioTool.bucketFill ||
-                          _state.activeTool == StudioTool.gradient ||
-                          _state.activeTool == StudioTool.smudge) {
-                        _notifier.setTool(StudioTool.brush);
-                      }
-                    },
-                    child: const Text('Done'),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 

@@ -1102,9 +1102,52 @@ class Feather3DScenePainter extends CustomPainter {
           ? BrushStudioConfig.fromStoredStroke(stroke.engineConfigJson)
           : null;
 
+      if (stroke.isFlat &&
+          (stroke.paintModeName != null ||
+              (studioBrush == null && engineConfig == null))) {
+        _collectProjectedFlatRibbons(
+          items: items,
+          stroke: stroke,
+          totalAlpha: totalAlpha,
+          size: size,
+          cam: cam,
+          lightDir: lightDir,
+          fogColor: fogColor,
+        );
+        continue;
+      }
+
       if (stroke.paintModeName != null ||
           studioBrush != null ||
           engineConfig != null) {
+        if (stroke.isFlat) {
+          // Check average viewing foreshortening: when viewed sideways (edge-on),
+          // collapse authentic Krita/Unified brushes into a razor-thin 3D flat ribbon!
+          var nx = 0.0;
+          var ny = 0.0;
+          var nz = 0.0;
+          for (final pt in stroke.points) {
+            nx += pt.normal.x;
+            ny += pt.normal.y;
+            nz += pt.normal.z;
+          }
+          final avgN = Vec3(nx, ny, nz).lengthSquared > 1e-6
+              ? Vec3(nx, ny, nz).normalized()
+              : Vec3.unitZ;
+          final edgeDot = avgN.dot(-cam.forward).abs().clamp(0.0, 1.0);
+          if (edgeDot <= 0.34) {
+            _collectProjectedFlatRibbons(
+              items: items,
+              stroke: stroke,
+              totalAlpha: totalAlpha,
+              size: size,
+              cam: cam,
+              lightDir: lightDir,
+              fogColor: fogColor,
+            );
+            continue;
+          }
+        }
         _collectProjectedBrushRuns(
           items: items,
           stroke: stroke,
@@ -1228,11 +1271,421 @@ class Feather3DScenePainter extends CustomPainter {
               ..style = PaintingStyle.stroke
               ..strokeWidth = 0.65,
           );
+        case _Projected3DFlatRibbon():
+          _paintFlatRibbon(canvas, item);
         case _Projected3DBrushRun():
           _paintProjectedBrushRun(canvas, item, fogColor);
         case _Projected3DSegment():
           _paintLegacySegment(canvas, item);
       }
+    }
+  }
+
+  /// Projects a true 3D planar flat ribbon (Paint Brush or Flat Draw Brush)
+  /// strictly inside each point's 3D drawing plane so orbiting sideways
+  /// naturally foreshortens the stroke into a razor-thin flat sheet (Feather 3D style).
+  void _collectProjectedFlatRibbons({
+    required List<_Projected3DDrawItem> items,
+    required Feather3DStroke stroke,
+    required double totalAlpha,
+    required Size size,
+    required Feather3DCameraState cam,
+    required Vec3 lightDir,
+    required Color fogColor,
+  }) {
+    final pts = stroke.points;
+    if (pts.isEmpty) return;
+
+    Vec3 orthoTo(Vec3 v) {
+      final ref = v.y.abs() < 0.9 ? Vec3.unitY : Vec3.unitX;
+      return v.cross(ref).normalized();
+    }
+
+    // Single-tap dot: build a true 3D planar flat disc in the surface plane.
+    if (pts.length == 1) {
+      final pt = pts.first;
+      final n = pt.normal.lengthSquared > 1e-6
+          ? pt.normal.normalized()
+          : Vec3.unitZ;
+      final u = orthoTo(n);
+      final v = n.cross(u).normalized();
+      final r = math.max(0.008, stroke.baseWidth * 0.5 * pt.pressure);
+      final centerProj = cam.project(pt.position, size);
+      if (centerProj == null) return;
+      final poly = <Offset>[];
+      const steps = 16;
+      for (var s = 0; s < steps; s++) {
+        final a = (s / steps) * math.pi * 2.0;
+        final wp = pt.position + u * (math.cos(a) * r) + v * (math.sin(a) * r);
+        final pr = cam.project(wp, size);
+        if (pr != null) poly.add(pr.screen);
+      }
+      if (poly.length < 3) return;
+      final edgeDot = n.dot(-cam.forward).abs().clamp(0.0, 1.0);
+      final shaded = _shadeColor3D(
+        baseColor: pt.color ?? stroke.color,
+        avgNormal: n,
+        avgDepth: centerProj.depth,
+        cam: cam,
+        lightDir: lightDir,
+        fogColor: fogColor,
+        material: stroke.material,
+        preserveVividColor: stroke.paintModeName != null,
+      );
+      items.add(
+        _Projected3DFlatRibbon(
+          polygon: poly,
+          centerLine: [centerProj.screen],
+          depth: centerProj.depth,
+          color: shaded,
+          alpha: totalAlpha,
+          edgeDot: edgeDot,
+          screenWidthHint: (r * 2.0 * centerProj.scale).clamp(2.0, 220.0),
+          paintModeName: stroke.paintModeName,
+          paintBlendModeName: stroke.paintBlendModeName,
+          material: stroke.material,
+          style: stroke.brushStyle,
+        ),
+      );
+      return;
+    }
+
+    // Build continuous planar left/right 3D ribbon edge vertices.
+    final nCount = pts.length;
+    final left3d = List<Vec3>.filled(nCount, Vec3.zero);
+    final right3d = List<Vec3>.filled(nCount, Vec3.zero);
+    final tans = List<Vec3>.filled(nCount, Vec3.unitX);
+    final sides = List<Vec3>.filled(nCount, Vec3.unitY);
+    final halfWidths = List<double>.filled(nCount, 0.02);
+    Vec3? prevSide;
+
+    for (var i = 0; i < nCount; i++) {
+      final cur = pts[i];
+      final surfN = cur.normal.lengthSquared > 1e-6
+          ? cur.normal.normalized()
+          : Vec3.unitZ;
+      final Vec3 rawTan;
+      if (i == 0) {
+        rawTan = pts[1].position - cur.position;
+      } else if (i == nCount - 1) {
+        rawTan = cur.position - pts[nCount - 2].position;
+      } else {
+        rawTan = pts[i + 1].position - pts[i - 1].position;
+      }
+      final planarTan = rawTan - surfN * rawTan.dot(surfN);
+      final tan = planarTan.lengthSquared > 1e-6
+          ? planarTan.normalized()
+          : orthoTo(surfN);
+      var side = tan.cross(surfN);
+      side = side.lengthSquared > 1e-6 ? side.normalized() : orthoTo(tan);
+      if (prevSide != null && side.dot(prevSide) < 0) side = -side;
+      prevSide = side;
+
+      final t = i / (nCount - 1);
+      final endTaper = stroke.paintModeName != null
+          ? 1.0
+          : math.min(1.0, math.min(t * 7.5 + 0.35, (1.0 - t) * 7.5 + 0.35));
+      final hw = math.max(
+        0.006,
+        stroke.baseWidth * 0.5 * cur.pressure * endTaper,
+      );
+      tans[i] = tan;
+      sides[i] = side;
+      halfWidths[i] = hw;
+      left3d[i] = cur.position - side * hw;
+      right3d[i] = cur.position + side * hw;
+    }
+
+    // Split into depth/color-consistent ribbon chunks for accurate 3D Z-sorting.
+    var startIdx = 0;
+    while (startIdx < nCount - 1) {
+      var endIdx = math.min(nCount - 1, startIdx + 10);
+      final cStart = pts[startIdx].color ?? stroke.color;
+      for (var k = startIdx + 1; k <= endIdx; k++) {
+        final ck = pts[k].color ?? stroke.color;
+        final diff =
+            (ck.r - cStart.r).abs() +
+            (ck.g - cStart.g).abs() +
+            (ck.b - cStart.b).abs();
+        if (diff > 0.05) {
+          endIdx = k;
+          break;
+        }
+      }
+
+      final leftScreen = <Offset>[];
+      final rightScreen = <Offset>[];
+      final centerScreen = <Offset>[];
+      var depthSum = 0.0;
+      var scaleSum = 0.0;
+      var nx = 0.0;
+      var ny = 0.0;
+      var nz = 0.0;
+      var cr = 0.0;
+      var cg = 0.0;
+      var cb = 0.0;
+      var validSamples = 0;
+
+      for (var i = startIdx; i <= endIdx; i++) {
+        final pl = cam.project(left3d[i], size);
+        final pr = cam.project(right3d[i], size);
+        final pc = cam.project(pts[i].position, size);
+        if (pl == null || pr == null || pc == null) continue;
+        leftScreen.add(pl.screen);
+        rightScreen.add(pr.screen);
+        centerScreen.add(pc.screen);
+        depthSum += pc.depth;
+        scaleSum += pc.scale;
+        nx += pts[i].normal.x;
+        ny += pts[i].normal.y;
+        nz += pts[i].normal.z;
+        final col = pts[i].color ?? stroke.color;
+        cr += col.r;
+        cg += col.g;
+        cb += col.b;
+        validSamples++;
+      }
+
+      if (validSamples >= 2) {
+        final poly = <Offset>[...leftScreen];
+        // Planar 3D rounded end cap at stroke end
+        if (endIdx == nCount - 1) {
+          final endPos = pts[endIdx].position;
+          final sVec = sides[endIdx];
+          final tVec = tans[endIdx];
+          final hw = halfWidths[endIdx];
+          for (var c = 1; c < 6; c++) {
+            final ang = (c / 6.0) * math.pi;
+            final wp =
+                endPos -
+                sVec * (math.cos(ang) * hw) +
+                tVec * (math.sin(ang) * hw);
+            final proj = cam.project(wp, size);
+            if (proj != null) poly.add(proj.screen);
+          }
+        }
+        poly.addAll(rightScreen.reversed);
+        // Planar 3D rounded start cap at stroke start
+        if (startIdx == 0) {
+          final startPos = pts[0].position;
+          final sVec = sides[0];
+          final tVec = tans[0];
+          final hw = halfWidths[0];
+          for (var c = 1; c < 6; c++) {
+            final ang = (c / 6.0) * math.pi;
+            final wp =
+                startPos +
+                sVec * (math.cos(ang) * hw) -
+                tVec * (math.sin(ang) * hw);
+            final proj = cam.project(wp, size);
+            if (proj != null) poly.add(proj.screen);
+          }
+        }
+
+        final avgDepth = depthSum / validSamples;
+        final avgScale = scaleSum / validSamples;
+        final avgNormal = Vec3(nx, ny, nz).lengthSquared > 1e-6
+            ? Vec3(nx, ny, nz).normalized()
+            : Vec3.unitZ;
+        final edgeDot = avgNormal.dot(-cam.forward).abs().clamp(0.0, 1.0);
+        final avgCol = Color.from(
+          alpha: 1.0,
+          red: (cr / validSamples).clamp(0.0, 1.0),
+          green: (cg / validSamples).clamp(0.0, 1.0),
+          blue: (cb / validSamples).clamp(0.0, 1.0),
+        );
+        final shaded = _shadeColor3D(
+          baseColor: avgCol,
+          avgNormal: avgNormal,
+          avgDepth: avgDepth,
+          cam: cam,
+          lightDir: lightDir,
+          fogColor: fogColor,
+          material: stroke.material,
+          preserveVividColor: stroke.paintModeName != null,
+        );
+        items.add(
+          _Projected3DFlatRibbon(
+            polygon: poly,
+            centerLine: centerScreen,
+            depth: avgDepth,
+            color: shaded,
+            alpha: totalAlpha,
+            edgeDot: edgeDot,
+            screenWidthHint: (stroke.baseWidth * avgScale).clamp(2.0, 220.0),
+            paintModeName: stroke.paintModeName,
+            paintBlendModeName: stroke.paintBlendModeName,
+            material: stroke.material,
+            style: stroke.brushStyle,
+          ),
+        );
+      }
+
+      startIdx = endIdx;
+    }
+  }
+
+  void _paintFlatRibbon(Canvas canvas, _Projected3DFlatRibbon ribbon) {
+    if (ribbon.polygon.length < 3) return;
+    final poly = Path()..addPolygon(ribbon.polygon, true);
+    final a = ribbon.alpha.clamp(0.05, 1.0);
+    final base = ribbon.color;
+    final blend = switch (ribbon.paintBlendModeName) {
+      'multiply' => BlendMode.multiply,
+      'screen' => BlendMode.screen,
+      'overlay' => BlendMode.overlay,
+      'hue' => BlendMode.hue,
+      _ => BlendMode.srcOver,
+    };
+    // Blur / bloom radius scales strictly with `edgeDot` so when orbited sideways
+    // (edge-on), the ribbon collapses cleanly into a razor-thin flat edge!
+    final flatBlurScale = ribbon.edgeDot * ribbon.edgeDot;
+
+    if (scene.postFx == Feather3DPostFx.glow ||
+        ribbon.style == Feather3DBrushStyle.neonGlow ||
+        ribbon.material == Feather3DMaterialKind.emissiveGlow) {
+      final glowBlur = (8.0 * flatBlurScale).clamp(0.5, 10.0);
+      canvas.drawPath(
+        poly,
+        Paint()
+          ..color = base.withValues(alpha: (a * 0.34).clamp(0.05, 0.55))
+          ..style = PaintingStyle.fill
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, glowBlur),
+      );
+    }
+
+    switch (ribbon.paintModeName) {
+      case 'airbrush':
+        final blurR = (ribbon.screenWidthHint * 0.32 * flatBlurScale).clamp(
+          0.6,
+          28.0,
+        );
+        canvas.drawPath(
+          poly,
+          Paint()
+            ..color = base.withValues(alpha: (a * 0.52).clamp(0.06, 0.85))
+            ..style = PaintingStyle.fill
+            ..blendMode = blend
+            ..maskFilter = MaskFilter.blur(BlurStyle.normal, blurR),
+        );
+      case 'watercolor':
+        final edgeCol = Color.lerp(base, const Color(0xFF0F172A), 0.24)!;
+        canvas.drawPath(
+          poly,
+          Paint()
+            ..color = base.withValues(alpha: (a * 0.44).clamp(0.08, 0.72))
+            ..style = PaintingStyle.fill
+            ..blendMode = blend,
+        );
+        canvas.drawPath(
+          poly,
+          Paint()
+            ..color = edgeCol.withValues(alpha: (a * 0.34).clamp(0.06, 0.6))
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = (2.2 * ribbon.edgeDot).clamp(0.6, 2.5)
+            ..blendMode = blend,
+        );
+      case 'oilWet':
+        canvas.drawPath(
+          poly,
+          Paint()
+            ..color = base.withValues(alpha: (a * 0.94).clamp(0.1, 1.0))
+            ..style = PaintingStyle.fill
+            ..blendMode = blend,
+        );
+        if (ribbon.centerLine.length >= 2 && ribbon.edgeDot > 0.2) {
+          canvas.drawPath(
+            _buildSmoothPath(ribbon.centerLine),
+            Paint()
+              ..color = Color.lerp(base, Colors.white, 0.2)!.withValues(
+                alpha: (a * 0.32 * ribbon.edgeDot).clamp(0.04, 0.45),
+              )
+              ..style = PaintingStyle.stroke
+              ..strokeCap = StrokeCap.round
+              ..strokeWidth = (ribbon.screenWidthHint * 0.16 * ribbon.edgeDot)
+                  .clamp(0.8, 12.0),
+          );
+        }
+      case 'gouache':
+        canvas.drawPath(
+          poly,
+          Paint()
+            ..color = Color.lerp(
+              base,
+              Colors.white,
+              0.04,
+            )!.withValues(alpha: (a * 0.96).clamp(0.1, 1.0))
+            ..style = PaintingStyle.fill
+            ..blendMode = blend,
+        );
+      case 'acrylic':
+        final hsl = HSLColor.fromColor(base);
+        final vivid = hsl
+            .withSaturation((hsl.saturation * 1.08).clamp(0.0, 1.0))
+            .toColor();
+        canvas.drawPath(
+          poly,
+          Paint()
+            ..color = vivid.withValues(alpha: (a * 0.94).clamp(0.1, 1.0))
+            ..style = PaintingStyle.fill
+            ..blendMode = blend,
+        );
+      case 'colorize':
+        canvas.drawPath(
+          poly,
+          Paint()
+            ..color = base.withValues(alpha: (a * 0.56).clamp(0.08, 0.85))
+            ..style = PaintingStyle.fill
+            ..blendMode = BlendMode.color,
+        );
+      case 'pigment':
+        final softEdge = (ribbon.screenWidthHint * 0.06 * flatBlurScale).clamp(
+          0.0,
+          4.0,
+        );
+        canvas.drawPath(
+          poly,
+          Paint()
+            ..color = base.withValues(alpha: (a * 0.92).clamp(0.12, 1.0))
+            ..style = PaintingStyle.fill
+            ..blendMode = blend
+            ..maskFilter = softEdge > 0.6
+                ? MaskFilter.blur(BlurStyle.normal, softEdge)
+                : null,
+        );
+      default:
+        // Flat Draw Brush ribbon
+        canvas.drawPath(
+          poly,
+          Paint()
+            ..color = base.withValues(alpha: a)
+            ..style = PaintingStyle.fill
+            ..isAntiAlias = true,
+        );
+        if (ribbon.material == Feather3DMaterialKind.toonCel ||
+            ribbon.style == Feather3DBrushStyle.toonInk ||
+            scene.postFx == Feather3DPostFx.toonOutline) {
+          canvas.drawPath(
+            poly,
+            Paint()
+              ..color = const Color(0xFF0B1222).withValues(alpha: a * 0.72)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1.2,
+          );
+        }
+    }
+
+    // Crisp 1.1px razor-thin edge hairline when viewed nearly edge-on (side view)
+    // so flat strokes visibly read as ultra-thin paper planes when orbited 90°.
+    if (ribbon.edgeDot < 0.24 && ribbon.centerLine.length >= 2) {
+      canvas.drawPath(
+        _buildSmoothPath(ribbon.centerLine),
+        Paint()
+          ..color = base.withValues(alpha: (a * 0.9).clamp(0.15, 1.0))
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round
+          ..strokeWidth = 1.2,
+      );
     }
   }
 
@@ -1298,10 +1751,14 @@ class Feather3DScenePainter extends CustomPainter {
       );
       final maxW = stroke.paintModeName != null ? 240.0 : 110.0;
       final minW = stroke.paintModeName != null ? 4.0 : 1.2;
-      final screenW = (stroke.baseWidth * avgPressure * avgScale).clamp(
-        minW,
-        maxW,
-      );
+      final avgNormal = Vec3(nx, ny, nz).lengthSquared > 1e-6
+          ? Vec3(nx, ny, nz).normalized()
+          : Vec3.unitZ;
+      final foreshorten = stroke.isFlat
+          ? (0.28 + 0.72 * avgNormal.dot(-cam.forward).abs().clamp(0.0, 1.0))
+          : 1.0;
+      final screenW = (stroke.baseWidth * avgPressure * avgScale * foreshorten)
+          .clamp(minW, maxW);
       final shaded = _shadeColor3D(
         baseColor: avgBaseColor,
         avgNormal: Vec3(nx, ny, nz),
@@ -2409,6 +2866,35 @@ class _Projected3DTriangle extends _Projected3DDrawItem {
     required this.depth,
     required this.color,
     required this.material,
+  });
+}
+
+class _Projected3DFlatRibbon extends _Projected3DDrawItem {
+  final List<Offset> polygon;
+  final List<Offset> centerLine;
+  @override
+  final double depth;
+  final Color color;
+  final double alpha;
+  final double edgeDot;
+  final double screenWidthHint;
+  final String? paintModeName;
+  final String? paintBlendModeName;
+  final Feather3DMaterialKind material;
+  final Feather3DBrushStyle style;
+
+  _Projected3DFlatRibbon({
+    required this.polygon,
+    required this.centerLine,
+    required this.depth,
+    required this.color,
+    required this.alpha,
+    required this.edgeDot,
+    required this.screenWidthHint,
+    this.paintModeName,
+    this.paintBlendModeName,
+    required this.material,
+    required this.style,
   });
 }
 

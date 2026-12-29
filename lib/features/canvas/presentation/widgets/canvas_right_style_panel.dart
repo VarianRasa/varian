@@ -841,6 +841,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
+              StudioInline3DPaintStyleSection(initialPayload: payload),
               StudioContextualToolStrip(initialPayload: payload),
               _buildBody(context, ref, tokens),
             ],
@@ -1796,6 +1797,13 @@ class CanvasRightStylePanel extends ConsumerWidget {
         enginePresets: enginePresets,
         activeEnginePreset: brush.engineConfig,
       );
+      final drawingState = activeDrawingPaperPayload != null
+          ? ref.watch(drawingStudioProviderFamily(activeDrawingPaperPayload!))
+          : null;
+      final isPaint3DActive =
+          drawingState != null &&
+          drawingState.paint3DModeActive &&
+          drawingState.payload.scene3d.enabled;
       const opacityLevels = <double>[1.0, 0.75, 0.45, 0.25];
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1844,7 +1852,11 @@ class CanvasRightStylePanel extends ConsumerWidget {
               ],
             ),
           ] else ...[
-            _sectionLabel(context, tokens, 'Ink color'),
+            _sectionLabel(
+              context,
+              tokens,
+              isPaint3DActive ? 'Paint color' : 'Ink color',
+            ),
             const SizedBox(height: AppSpacing.xs),
             _colorRow(
               context,
@@ -1861,7 +1873,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
             _sectionLabel(
               context,
               tokens,
-              'Brush size',
+              isPaint3DActive ? 'Paint size' : 'Brush size',
               trailing: '${brush.strokeWidth.round()} px',
             ),
             const SizedBox(height: AppSpacing.xs),
@@ -1887,8 +1899,9 @@ class CanvasRightStylePanel extends ConsumerWidget {
               ],
             ),
             _sectionDivider(tokens),
-            if (activeTool == CanvasTool.brush ||
-                activeTool == CanvasTool.highlight) ...[
+            if ((activeTool == CanvasTool.brush ||
+                    activeTool == CanvasTool.highlight) &&
+                !isPaint3DActive) ...[
               _sectionLabel(
                 context,
                 tokens,

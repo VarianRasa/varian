@@ -19,6 +19,7 @@ import 'package:varian/features/drawing_paper/domain/services/brush_engines/nati
 import 'package:varian/features/drawing_paper/domain/services/brush_engines/unified_brush_engine.dart';
 import 'package:varian/features/drawing_paper/domain/services/brush_engines/saier_capy_engine.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
+import 'package:varian/features/drawing_paper/domain/services/feather_3d_paint_engine.dart';
 import 'package:varian/features/drawing_paper/domain/services/flood_fill_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/layer_compositor_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/my_paint_brush_catalog.dart';
@@ -153,6 +154,12 @@ class DrawingStudioState {
   final int animationFps;
   final bool showSideSliders;
   final bool quickShapeEnabled;
+  final bool paint3DModeActive;
+  final Feather3DPaintMode paint3DMode;
+  final Feather3DPaintBlendMode paint3DBlendMode;
+  final Feather3DPbrChannel paint3DPbrChannel;
+  final double paint3DPbrValue;
+  final CapyPaperTexture paint3DGrain;
 
   const DrawingStudioState({
     required this.payload,
@@ -220,6 +227,12 @@ class DrawingStudioState {
     this.animationFps = 12,
     this.showSideSliders = true,
     this.quickShapeEnabled = true,
+    this.paint3DModeActive = false,
+    this.paint3DMode = Feather3DPaintMode.pigment,
+    this.paint3DBlendMode = Feather3DPaintBlendMode.spectral,
+    this.paint3DPbrChannel = Feather3DPbrChannel.albedo,
+    this.paint3DPbrValue = 0.85,
+    this.paint3DGrain = CapyPaperTexture.none,
   });
 
   DrawingLayer? get activeLayer {
@@ -294,6 +307,12 @@ class DrawingStudioState {
     int? animationFps,
     bool? showSideSliders,
     bool? quickShapeEnabled,
+    bool? paint3DModeActive,
+    Feather3DPaintMode? paint3DMode,
+    Feather3DPaintBlendMode? paint3DBlendMode,
+    Feather3DPbrChannel? paint3DPbrChannel,
+    double? paint3DPbrValue,
+    CapyPaperTexture? paint3DGrain,
   }) {
     return DrawingStudioState(
       payload: payload ?? this.payload,
@@ -371,6 +390,12 @@ class DrawingStudioState {
       animationFps: animationFps ?? this.animationFps,
       showSideSliders: showSideSliders ?? this.showSideSliders,
       quickShapeEnabled: quickShapeEnabled ?? this.quickShapeEnabled,
+      paint3DModeActive: paint3DModeActive ?? this.paint3DModeActive,
+      paint3DMode: paint3DMode ?? this.paint3DMode,
+      paint3DBlendMode: paint3DBlendMode ?? this.paint3DBlendMode,
+      paint3DPbrChannel: paint3DPbrChannel ?? this.paint3DPbrChannel,
+      paint3DPbrValue: paint3DPbrValue ?? this.paint3DPbrValue,
+      paint3DGrain: paint3DGrain ?? this.paint3DGrain,
     );
   }
 }
@@ -3569,6 +3594,71 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
               .toList(growable: false),
         ),
       ),
+    );
+  }
+
+  /// Toggles 3D Paint Brush mode (mounted in Right Style Panel's Brush tab).
+  void setPaint3DActive(bool active) {
+    final nextTool = active
+        ? StudioTool.brush
+        : (state.activeTool == StudioTool.bucketFill ||
+                  state.activeTool == StudioTool.gradient ||
+                  state.activeTool == StudioTool.smudge
+              ? StudioTool.brush
+              : state.activeTool);
+    state = state.copyWith(paint3DModeActive: active, activeTool: nextTool);
+  }
+
+  /// Selects a 3D Paint Brush medium and activates 3D Paint mode.
+  void setPaint3DMode(Feather3DPaintMode mode) {
+    state = state.copyWith(
+      paint3DModeActive: true,
+      paint3DMode: mode,
+      activeTool: StudioTool.brush,
+    );
+  }
+
+  /// Updates the Kubelka-Munk / pigment compositing blend mode for 3D Paint.
+  void setPaint3DBlendMode(Feather3DPaintBlendMode blendMode) {
+    state = state.copyWith(paint3DBlendMode: blendMode);
+  }
+
+  /// Selects the active PBR surface channel (`Color`, `Rough`, `Metal`, `Glow`).
+  void setPaint3DPbrChannel(Feather3DPbrChannel channel) {
+    final defaultTarget = switch (channel) {
+      Feather3DPbrChannel.roughness => 0.12,
+      Feather3DPbrChannel.metallic => 0.92,
+      Feather3DPbrChannel.emissive => 0.95,
+      Feather3DPbrChannel.albedo => 0.85,
+    };
+    state = state.copyWith(
+      paint3DModeActive: true,
+      paint3DPbrChannel: channel,
+      paint3DPbrValue: defaultTarget,
+      activeTool: StudioTool.brush,
+    );
+  }
+
+  /// Updates the physical surface grain texture for 3D Paint Brush strokes.
+  void setPaint3DGrain(CapyPaperTexture grain) {
+    state = state.copyWith(paint3DGrain: grain);
+  }
+
+  /// Subdivides all (or selected) 3D meshes 1-to-4 for higher vertex paint density.
+  void subdivideFeather3dMeshes({Set<String> selectedMeshIds = const {}}) {
+    final scene = state.payload.scene3d;
+    if (scene.meshes.isEmpty) return;
+    final scoped = selectedMeshIds.isNotEmpty;
+    final nextMeshes = [
+      for (final m in scene.meshes)
+        if (!scoped || selectedMeshIds.contains(m.id))
+          Feather3DPaintEngine.subdivideMeshForPainting(m)
+        else
+          m,
+    ];
+    replaceFeather3dMeshes(
+      nextMeshes,
+      historyLabel: 'Subdivide 3D Mesh for Polypaint',
     );
   }
 

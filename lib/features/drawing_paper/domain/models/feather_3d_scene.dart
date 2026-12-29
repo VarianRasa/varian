@@ -491,6 +491,7 @@ class Feather3DStroke {
   final Feather3DBrushStyle brushStyle;
   final Feather3DMaterialKind material;
   final Feather3DPatternStamp patternStamp;
+  final bool isFlat;
   final String? paintModeName;
   final String? paintBlendModeName;
   final String? paintGrainName;
@@ -504,9 +505,10 @@ class Feather3DStroke {
     required this.color,
     required this.baseWidth,
     this.opacity = 1.0,
-    this.brushStyle = Feather3DBrushStyle.smoothTube,
+    this.brushStyle = Feather3DBrushStyle.flatRibbon,
     this.material = Feather3DMaterialKind.matteClay,
     this.patternStamp = Feather3DPatternStamp.none,
+    this.isFlat = true,
     this.paintModeName,
     this.paintBlendModeName,
     this.paintGrainName,
@@ -536,6 +538,7 @@ class Feather3DStroke {
   };
 
   bool get exportsAsFlatRibbon =>
+      isFlat ||
       brushStyle == Feather3DBrushStyle.flatRibbon ||
       (studioBrushName != null && _flatBrushNames.contains(studioBrushName));
 
@@ -556,6 +559,7 @@ class Feather3DStroke {
       brushStyle: brushStyle,
       material: material,
       patternStamp: patternStamp,
+      isFlat: isFlat,
       paintModeName: paintModeName,
       paintBlendModeName: paintBlendModeName,
       paintGrainName: paintGrainName,
@@ -586,6 +590,7 @@ class Feather3DStroke {
     Feather3DBrushStyle? brushStyle,
     Feather3DMaterialKind? material,
     Feather3DPatternStamp? patternStamp,
+    bool? isFlat,
     String? paintModeName,
     String? paintBlendModeName,
     String? paintGrainName,
@@ -601,6 +606,7 @@ class Feather3DStroke {
     brushStyle: brushStyle ?? this.brushStyle,
     material: material ?? this.material,
     patternStamp: patternStamp ?? this.patternStamp,
+    isFlat: isFlat ?? this.isFlat,
     paintModeName: paintModeName ?? this.paintModeName,
     paintBlendModeName: paintBlendModeName ?? this.paintBlendModeName,
     paintGrainName: paintGrainName ?? this.paintGrainName,
@@ -616,6 +622,7 @@ class Feather3DStroke {
     'baseWidth': baseWidth,
     'opacity': opacity,
     'brushStyle': brushStyle.name,
+    'flat': isFlat,
     if (material != Feather3DMaterialKind.matteClay) 'material': material.name,
     if (patternStamp != Feather3DPatternStamp.none)
       'patternStamp': patternStamp.name,
@@ -639,6 +646,10 @@ class Feather3DStroke {
     }
     final rawPoints = raw['points'] as List<dynamic>? ?? const [];
     final rawEngine = raw['engineConfigJson'];
+    final brushStyle = Feather3DBrushStyle.fromName(
+      raw['brushStyle'] as String?,
+    );
+    final paintModeName = raw['paintModeName'] as String?;
     return Feather3DStroke(
       id: raw['id'] as String? ?? 'stroke',
       layerId: raw['layerId'] as String? ?? 'layer_0',
@@ -648,12 +659,16 @@ class Feather3DStroke {
         2.5,
       ),
       opacity: ((raw['opacity'] as num?)?.toDouble() ?? 1.0).clamp(0.05, 1.0),
-      brushStyle: Feather3DBrushStyle.fromName(raw['brushStyle'] as String?),
+      brushStyle: brushStyle,
       material: Feather3DMaterialKind.fromName(raw['material'] as String?),
       patternStamp: Feather3DPatternStamp.fromName(
         raw['patternStamp'] as String?,
       ),
-      paintModeName: raw['paintModeName'] as String?,
+      isFlat:
+          raw['flat'] as bool? ??
+          (brushStyle == Feather3DBrushStyle.flatRibbon ||
+              paintModeName != null),
+      paintModeName: paintModeName,
       paintBlendModeName: raw['paintBlendModeName'] as String?,
       paintGrainName: raw['paintGrainName'] as String?,
       studioBrushName: raw['studioBrushName'] as String?,
@@ -1268,6 +1283,7 @@ class Feather3DSceneData {
   final bool mirrorZ;
   final int radialSymmetryCount;
   final bool quickShapeEnabled;
+  final bool flatStrokeMode;
   final bool surfaceSnapEnabled;
   final bool alphaLockPaint;
   final bool rulerSnapEnabled;
@@ -1305,6 +1321,7 @@ class Feather3DSceneData {
     this.mirrorZ = false,
     this.radialSymmetryCount = 1,
     this.quickShapeEnabled = false,
+    this.flatStrokeMode = true,
     this.surfaceSnapEnabled = false,
     this.alphaLockPaint = false,
     this.rulerSnapEnabled = false,
@@ -1343,6 +1360,7 @@ class Feather3DSceneData {
     mirrorZ: mirrorZ,
     radialSymmetryCount: radialSymmetryCount,
     quickShapeEnabled: quickShapeEnabled,
+    flatStrokeMode: flatStrokeMode,
     surfaceSnapEnabled: surfaceSnapEnabled,
     alphaLockPaint: alphaLockPaint,
     rulerSnapEnabled: rulerSnapEnabled,
@@ -1381,6 +1399,7 @@ class Feather3DSceneData {
     bool? mirrorZ,
     int? radialSymmetryCount,
     bool? quickShapeEnabled,
+    bool? flatStrokeMode,
     bool? surfaceSnapEnabled,
     bool? alphaLockPaint,
     bool? rulerSnapEnabled,
@@ -1421,6 +1440,7 @@ class Feather3DSceneData {
     radialSymmetryCount: (radialSymmetryCount ?? this.radialSymmetryCount)
         .clamp(1, 12),
     quickShapeEnabled: quickShapeEnabled ?? this.quickShapeEnabled,
+    flatStrokeMode: flatStrokeMode ?? this.flatStrokeMode,
     surfaceSnapEnabled: surfaceSnapEnabled ?? this.surfaceSnapEnabled,
     alphaLockPaint: alphaLockPaint ?? this.alphaLockPaint,
     rulerSnapEnabled: rulerSnapEnabled ?? this.rulerSnapEnabled,
@@ -1465,6 +1485,7 @@ class Feather3DSceneData {
     'mirrorZ': mirrorZ,
     if (radialSymmetryCount > 1) 'radialSymmetryCount': radialSymmetryCount,
     if (quickShapeEnabled) 'quickShapeEnabled': true,
+    if (!flatStrokeMode) 'flatStrokeMode': false,
     if (surfaceSnapEnabled) 'surfaceSnapEnabled': true,
     if (alphaLockPaint) 'alphaLockPaint': true,
     if (rulerSnapEnabled) 'rulerSnapEnabled': true,
@@ -1533,6 +1554,7 @@ class Feather3DSceneData {
       radialSymmetryCount: ((raw['radialSymmetryCount'] as num?)?.toInt() ?? 1)
           .clamp(1, 12),
       quickShapeEnabled: raw['quickShapeEnabled'] as bool? ?? false,
+      flatStrokeMode: raw['flatStrokeMode'] as bool? ?? true,
       surfaceSnapEnabled: raw['surfaceSnapEnabled'] as bool? ?? false,
       alphaLockPaint: raw['alphaLockPaint'] as bool? ?? false,
       rulerSnapEnabled: raw['rulerSnapEnabled'] as bool? ?? false,

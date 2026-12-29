@@ -47,14 +47,42 @@ abstract final class Feather3DExporter {
     for (final stroke in activeStrokes) {
       if (stroke.points.isEmpty) continue;
       if (stroke.points.length == 1) {
-        _appendDotOctahedron(
+        if (stroke.isFlat) {
+          _appendFlatDisc(
+            positions: positions,
+            normals: normals,
+            colors: colors,
+            indices: indices,
+            center: stroke.points.first.position,
+            normal: stroke.points.first.normal,
+            radius: math.max(0.015, stroke.baseWidth * 0.5),
+            color: (stroke.points.first.color ?? stroke.color).withValues(
+              alpha: stroke.opacity,
+            ),
+          );
+        } else {
+          _appendDotOctahedron(
+            positions: positions,
+            normals: normals,
+            colors: colors,
+            indices: indices,
+            center: stroke.points.first.position,
+            radius: math.max(0.015, stroke.baseWidth * 0.5),
+            color: (stroke.points.first.color ?? stroke.color).withValues(
+              alpha: stroke.opacity,
+            ),
+          );
+        }
+        continue;
+      }
+
+      if (stroke.isFlat) {
+        _appendFlatRibbonStroke(
           positions: positions,
           normals: normals,
           colors: colors,
           indices: indices,
-          center: stroke.points.first.position,
-          radius: math.max(0.015, stroke.baseWidth * 0.5),
-          color: stroke.color.withValues(alpha: stroke.opacity),
+          stroke: stroke,
         );
         continue;
       }
@@ -558,6 +586,106 @@ abstract final class Feather3DExporter {
   static Vec3 _orthogonalTo(Vec3 v) {
     final ref = v.y.abs() < 0.9 ? Vec3.unitY : Vec3.unitX;
     return v.cross(ref).normalized();
+  }
+
+  static void _appendFlatDisc({
+    required List<Vec3> positions,
+    required List<Vec3> normals,
+    required List<Color> colors,
+    required List<int> indices,
+    required Vec3 center,
+    required Vec3 normal,
+    required double radius,
+    required Color color,
+  }) {
+    final n = normal.lengthSquared > 1e-6 ? normal.normalized() : Vec3.unitZ;
+    final u = _orthogonalTo(n);
+    final v = n.cross(u).normalized();
+    const segs = 12;
+    final centerIdx = positions.length;
+    positions.add(center);
+    normals.add(n);
+    colors.add(color);
+    for (var s = 0; s < segs; s++) {
+      final a = (s / segs) * math.pi * 2.0;
+      positions.add(
+        center + u * (math.cos(a) * radius) + v * (math.sin(a) * radius),
+      );
+      normals.add(n);
+      colors.add(color);
+    }
+    for (var s = 0; s < segs; s++) {
+      final a = centerIdx + 1 + s;
+      final b = centerIdx + 1 + ((s + 1) % segs);
+      indices.addAll([centerIdx, a, b, centerIdx, b, a]);
+    }
+  }
+
+  static void _appendFlatRibbonStroke({
+    required List<Vec3> positions,
+    required List<Vec3> normals,
+    required List<Color> colors,
+    required List<int> indices,
+    required Feather3DStroke stroke,
+  }) {
+    final pts = stroke.points;
+    final n = pts.length;
+    if (n < 2) return;
+    final leftIndices = <int>[];
+    final rightIndices = <int>[];
+    Vec3? prevSide;
+
+    for (var i = 0; i < n; i++) {
+      final cur = pts[i];
+      final surfN = cur.normal.lengthSquared > 1e-6
+          ? cur.normal.normalized()
+          : Vec3.unitZ;
+      final Vec3 rawTan;
+      if (i == 0) {
+        rawTan = pts[1].position - cur.position;
+      } else if (i == n - 1) {
+        rawTan = cur.position - pts[n - 2].position;
+      } else {
+        rawTan = pts[i + 1].position - pts[i - 1].position;
+      }
+      final planarTan = rawTan - surfN * rawTan.dot(surfN);
+      final tan = planarTan.lengthSquared > 1e-6
+          ? planarTan.normalized()
+          : _orthogonalTo(surfN);
+      var side = tan.cross(surfN);
+      side = side.lengthSquared > 1e-6 ? side.normalized() : _orthogonalTo(tan);
+      if (prevSide != null && side.dot(prevSide) < 0) side = -side;
+      prevSide = side;
+
+      final t = n <= 1 ? 0.5 : i / (n - 1);
+      final endTaper = math.min(
+        1.0,
+        math.min(t * 7.5 + 0.35, (1.0 - t) * 7.5 + 0.35),
+      );
+      final hw = math.max(
+        0.008,
+        stroke.baseWidth * 0.5 * cur.pressure * endTaper,
+      );
+      final col = (cur.color ?? stroke.color).withValues(alpha: stroke.opacity);
+      leftIndices.add(positions.length);
+      positions.add(cur.position - side * hw);
+      normals.add(surfN);
+      colors.add(col);
+      rightIndices.add(positions.length);
+      positions.add(cur.position + side * hw);
+      normals.add(surfN);
+      colors.add(col);
+    }
+
+    for (var i = 0; i < n - 1; i++) {
+      final l0 = leftIndices[i];
+      final r0 = rightIndices[i];
+      final l1 = leftIndices[i + 1];
+      final r1 = rightIndices[i + 1];
+      // Double-sided flat planar quad strip so visible from front & back
+      indices.addAll([l0, r0, r1, l0, r1, l1]);
+      indices.addAll([l0, r1, r0, l0, l1, r1]);
+    }
   }
 
   static void _appendDotOctahedron({
