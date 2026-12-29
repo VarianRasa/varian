@@ -116,7 +116,9 @@ abstract final class Feather3DExporter {
           0.006,
           stroke.baseWidth * 0.5 * cur.pressure * endTaper,
         );
-        final strokeColor = stroke.color.withValues(alpha: stroke.opacity);
+        final strokeColor = (cur.color ?? stroke.color).withValues(
+          alpha: stroke.opacity,
+        );
 
         ringStarts.add(positions.length);
         for (var s = 0; s < segs; s++) {
@@ -151,7 +153,9 @@ abstract final class Feather3DExporter {
       final startTan = (pts[0].position - pts[1].position).normalized();
       positions.add(pts.first.position);
       normals.add(startTan.lengthSquared > 1e-6 ? startTan : -Vec3.unitZ);
-      colors.add(stroke.color.withValues(alpha: stroke.opacity));
+      colors.add(
+        (pts.first.color ?? stroke.color).withValues(alpha: stroke.opacity),
+      );
       for (var s = 0; s < segs; s++) {
         final sNext = (s + 1) % segs;
         indices.addAll([startCenterIdx, firstRing + sNext, firstRing + s]);
@@ -162,7 +166,9 @@ abstract final class Feather3DExporter {
       final endTan = (pts[n - 1].position - pts[n - 2].position).normalized();
       positions.add(pts.last.position);
       normals.add(endTan.lengthSquared > 1e-6 ? endTan : Vec3.unitZ);
-      colors.add(stroke.color.withValues(alpha: stroke.opacity));
+      colors.add(
+        (pts.last.color ?? stroke.color).withValues(alpha: stroke.opacity),
+      );
       for (var s = 0; s < segs; s++) {
         final sNext = (s + 1) % segs;
         indices.addAll([endCenterIdx, lastRing + s, lastRing + sNext]);
@@ -178,13 +184,12 @@ abstract final class Feather3DExporter {
       }
       if (surface.vertices.isEmpty || surface.indices.length < 3) continue;
       final baseOffset = positions.length;
-      final meshColor = surface.color.withValues(alpha: surface.opacity);
       for (var i = 0; i < surface.vertices.length; i++) {
         positions.add(surface.vertices[i]);
         normals.add(
           i < surface.normals.length ? surface.normals[i] : Vec3.unitY,
         );
-        colors.add(meshColor);
+        colors.add(surface.colorAtVertex(i).withValues(alpha: surface.opacity));
       }
       for (var i = 0; i + 2 < surface.indices.length; i += 3) {
         final a = surface.indices[i];

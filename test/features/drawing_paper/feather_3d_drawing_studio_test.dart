@@ -22,6 +22,7 @@ import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.
 import 'package:varian/features/drawing_paper/domain/models/feather_3d_scene.dart';
 import 'package:varian/features/drawing_paper/domain/services/feather_3d_exporter.dart';
 import 'package:varian/features/drawing_paper/domain/services/feather_3d_mesh_ops.dart';
+import 'package:varian/features/drawing_paper/domain/services/feather_3d_paint_engine.dart';
 import 'package:varian/features/drawing_paper/presentation/studio/feather_3d_canvas.dart';
 
 import '../../test_app.dart';
@@ -889,6 +890,267 @@ void main() {
         expect(savedScene.strokes, hasLength(2));
         expect(savedScene.meshes, hasLength(1));
         expect(savedScene.meshes.single.kind, Feather3DMeshKind.loft);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    test(
+      'Feather3DPaintEngine paints spectral pigment, wet media, dodge/burn, bucket fill, gradient, and subdivision',
+      () {
+        final mesh = Feather3DMeshOps.loftStrokes(
+          const [
+            Feather3DStroke(
+              id: 'm1',
+              layerId: 'layer_1',
+              color: Color(0xFF1D4ED8),
+              baseWidth: 0.08,
+              points: [
+                Feather3DStrokePoint(position: Vec3(-1.0, 0.2, 0.0)),
+                Feather3DStrokePoint(position: Vec3(1.0, 0.2, 0.0)),
+              ],
+            ),
+            Feather3DStroke(
+              id: 'm2',
+              layerId: 'layer_1',
+              color: Color(0xFF1D4ED8),
+              baseWidth: 0.08,
+              points: [
+                Feather3DStrokePoint(position: Vec3(-1.0, 1.4, 0.0)),
+                Feather3DStrokePoint(position: Vec3(1.0, 1.4, 0.0)),
+              ],
+            ),
+          ],
+          layerId: 'layer_1',
+          color: const Color(0xFF1D4ED8),
+        )!;
+
+        // 1. Subdivide mesh for finer vertex polypainting.
+        final subdivided = Feather3DPaintEngine.subdivideMeshForPainting(mesh);
+        expect(subdivided.indices.length, equals(mesh.indices.length * 4));
+        expect(subdivided.vertexColors, hasLength(subdivided.vertices.length));
+
+        final baseScene = Feather3DSceneData(
+          strokes: const [
+            Feather3DStroke(
+              id: 'paint_stroke',
+              layerId: 'layer_1',
+              color: Color(0xFF1D4ED8),
+              baseWidth: 0.1,
+              points: [
+                Feather3DStrokePoint(position: Vec3(-0.8, 0.6, 0.0)),
+                Feather3DStrokePoint(position: Vec3(0.0, 0.6, 0.0)),
+                Feather3DStrokePoint(position: Vec3(0.8, 0.6, 0.0)),
+              ],
+            ),
+          ],
+          meshes: [subdivided],
+        );
+
+        // 2. Spectral pigment paint (yellow over blue -> vivid green lift).
+        final carry = Feather3DWetPaintCarry()..reset(const Color(0xFFFACC15));
+        final painted = Feather3DPaintEngine.paintAtScreen(
+          scene: baseScene,
+          visibleLayerIds: const {'layer_1'},
+          viewportSize: const Size(800, 600),
+          screenPos: const Offset(400, 300),
+          paintColor: const Color(0xFFFACC15),
+          mode: Feather3DPaintMode.pigment,
+          blendMode: Feather3DPaintBlendMode.spectral,
+          radiusPx: 220,
+          flow: 0.85,
+          grainTexture: CapyPaperTexture.none,
+          wetCarry: carry,
+        );
+        expect(painted.changed, isTrue);
+        final paintedStrokePt = painted.strokes.single.points[1].color;
+        expect(paintedStrokePt, isNotNull);
+        expect(paintedStrokePt!.g, greaterThan(0.45));
+
+        // 3. Test all remaining direct paint brush modes (wet oil, watercolor,
+        // gouache, acrylic, airbrush, wetSmudge, dodgeLight, burnShadow, colorize).
+        for (final mode in const [
+          Feather3DPaintMode.oilWet,
+          Feather3DPaintMode.watercolor,
+          Feather3DPaintMode.gouache,
+          Feather3DPaintMode.acrylic,
+          Feather3DPaintMode.airbrush,
+          Feather3DPaintMode.wetSmudge,
+          Feather3DPaintMode.dodgeLight,
+          Feather3DPaintMode.burnShadow,
+          Feather3DPaintMode.colorize,
+        ]) {
+          final modeCarry = Feather3DWetPaintCarry()
+            ..reset(const Color(0xFFEF4444));
+          final res = Feather3DPaintEngine.paintAtScreen(
+            scene: baseScene.copyWith(
+              strokes: painted.strokes,
+              meshes: painted.meshes,
+            ),
+            visibleLayerIds: const {'layer_1'},
+            viewportSize: const Size(800, 600),
+            screenPos: const Offset(400, 300),
+            paintColor: const Color(0xFFEF4444),
+            mode: mode,
+            blendMode: Feather3DPaintBlendMode.spectral,
+            radiusPx: 220,
+            flow: 0.85,
+            grainTexture: CapyPaperTexture.roughWatercolor,
+            wetCarry: modeCarry,
+          );
+          expect(res.changed, isTrue, reason: 'Expected $mode to paint 3D');
+        }
+
+        // 4. 3D Gradient paint creates smooth variation across endpoints.
+        final gradRes = Feather3DPaintEngine.applyGradient3D(
+          scene: baseScene,
+          visibleLayerIds: const {'layer_1'},
+          viewportSize: const Size(800, 600),
+          startScreen: const Offset(200, 300),
+          endScreen: const Offset(600, 300),
+          startColor: const Color(0xFFEF4444),
+          endColor: const Color(0xFF10B981),
+          radial: false,
+          blendMode: Feather3DPaintBlendMode.normal,
+          opacity: 1.0,
+        );
+        expect(gradRes.changed, isTrue);
+        final firstCol = gradRes.strokes.single.points.first.color!;
+        final lastCol = gradRes.strokes.single.points.last.color!;
+        expect(firstCol.r, greaterThan(lastCol.r));
+        expect(lastCol.g, greaterThan(firstCol.g));
+
+        // 5. 3D Bucket Fill on closed stroke loop creates a solid filled mesh.
+        final closedLoopScene = Feather3DSceneData(
+          strokes: const [
+            Feather3DStroke(
+              id: 'closed_loop',
+              layerId: 'layer_1',
+              color: Color(0xFF0F172A),
+              baseWidth: 0.08,
+              points: [
+                Feather3DStrokePoint(position: Vec3(-0.6, 0.2, 0.0)),
+                Feather3DStrokePoint(position: Vec3(0.6, 0.2, 0.0)),
+                Feather3DStrokePoint(position: Vec3(0.6, 1.2, 0.0)),
+                Feather3DStrokePoint(position: Vec3(-0.6, 1.2, 0.0)),
+                Feather3DStrokePoint(position: Vec3(-0.6, 0.2, 0.0)),
+              ],
+            ),
+          ],
+        );
+        final centerProj = Feather3DCameraState.iso.project(
+          const Vec3(0.0, 0.7, 0.0),
+          const Size(800, 600),
+        )!;
+        final bucketRes = Feather3DPaintEngine.bucketFillAtScreen(
+          scene: closedLoopScene,
+          visibleLayerIds: const {'layer_1'},
+          viewportSize: const Size(800, 600),
+          screenPos: centerProj.screen,
+          fillColor: const Color(0xFFEC4899),
+          blendMode: Feather3DPaintBlendMode.normal,
+          activeLayerId: 'layer_1',
+        );
+        expect(bucketRes.changed, isTrue);
+        expect(bucketRes.meshes, hasLength(1));
+        expect(bucketRes.meshes.single.color, const Color(0xFFEC4899));
+
+        // 6. Per-point and per-vertex paint colors persist in JSON & GLB export.
+        final persisted = Feather3DSceneData.fromJson(
+          baseScene
+              .copyWith(strokes: gradRes.strokes, meshes: gradRes.meshes)
+              .toJson(),
+        );
+        expect(persisted.strokes.single.points.first.color, isNotNull);
+        expect(persisted.meshes.single.vertexColors, isNotNull);
+        final glb = Feather3DExporter.exportGlb(persisted);
+        expect(glb.length, greaterThan(512));
+      },
+    );
+
+    testWidgets(
+      '3D Paint mode in Drawing Studio paints existing 3D strokes without drawing extra strokes',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: testApp(
+              const CanvasEditorSurface(
+                projectId: 'feather-3d-paint-mode-test',
+                services: CanvasEditorServices.embedded,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await selectWorkspaceStudio(tester, WorkspaceStudioMode.drawing);
+        await tester.pumpAndSettle();
+
+        final rect = tester.getRect(
+          find.byKey(const ValueKey('feather-3d-canvas-surface')),
+        );
+
+        // 1. Draw 1 blue 3D stroke.
+        await container
+            .read(activeBrushConfigProvider.notifier)
+            .setColor(const Color(0xFF2563EB));
+        await tester.pumpAndSettle();
+        final draw = await tester.startGesture(
+          rect.center + const Offset(-50, 0),
+        );
+        await draw.moveTo(rect.center + const Offset(50, 0));
+        await draw.up();
+        await tester.pumpAndSettle();
+
+        // 2. Enable 3D Paint mode -> verify Paint Bar opens -> paint yellow over stroke.
+        await tester.tap(
+          find.byKey(const ValueKey('feather-3d-paint-toggle-btn')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('feather-3d-paint-bar')),
+          findsOneWidget,
+        );
+        await container
+            .read(activeBrushConfigProvider.notifier)
+            .setColor(const Color(0xFFEF4444));
+        await tester.pumpAndSettle();
+
+        final paintDrag = await tester.startGesture(
+          rect.center + const Offset(-20, 0),
+        );
+        await paintDrag.moveTo(rect.center + const Offset(20, 0));
+        await paintDrag.up();
+        await tester.pumpAndSettle();
+
+        // Exit to Canvas and confirm still 1 stroke, now painted with per-point color!
+        await tester.tap(find.byKey(const ValueKey('right-studio-tab-studio')));
+        await tester.pumpAndSettle();
+        final exitBtn = find.byKey(
+          const ValueKey('inline-studio-view-on-canvas'),
+        );
+        await tester.ensureVisible(exitBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(exitBtn);
+        await tester.pumpAndSettle();
+
+        final paperNode = container
+            .read(documentNodesProvider)
+            .singleWhere((n) => n.type == NodeType.drawingPaper);
+        final savedStrokes =
+            (paperNode.payload as DrawingPaperPayload).scene3d.strokes;
+        expect(savedStrokes, hasLength(1));
+        expect(
+          savedStrokes.single.points.any((pt) => pt.color != null),
+          isTrue,
+        );
         expect(tester.takeException(), isNull);
       },
     );

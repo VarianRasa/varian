@@ -409,35 +409,43 @@ class Feather3DStrokePoint {
   final Vec3 position;
   final Vec3 normal;
   final double pressure;
+  final Color? color;
 
   const Feather3DStrokePoint({
     required this.position,
     this.normal = Vec3.unitY,
     this.pressure = 1.0,
+    this.color,
   });
 
   Feather3DStrokePoint copyWith({
     Vec3? position,
     Vec3? normal,
     double? pressure,
+    Color? color,
+    bool clearColor = false,
   }) => Feather3DStrokePoint(
     position: position ?? this.position,
     normal: normal ?? this.normal,
     pressure: pressure ?? this.pressure,
+    color: clearColor ? null : (color ?? this.color),
   );
 
   Map<String, dynamic> toJson() => {
     'p': position.toJson(),
     'n': normal.toJson(),
     'pr': pressure,
+    if (color != null) 'c': color!.toARGB32(),
   };
 
   factory Feather3DStrokePoint.fromJson(dynamic raw) {
     if (raw is! Map) return const Feather3DStrokePoint(position: Vec3.zero);
+    final rawColor = raw['c'];
     return Feather3DStrokePoint(
       position: Vec3.fromJson(raw['p']),
       normal: Vec3.fromJson(raw['n'], fallback: Vec3.unitY),
       pressure: ((raw['pr'] as num?)?.toDouble() ?? 1.0).clamp(0.1, 2.0),
+      color: rawColor is num ? Color(rawColor.toInt()) : null,
     );
   }
 }
@@ -521,6 +529,7 @@ class Feather3DStroke {
             ),
             normal: Vec3(pt.normal.x * sx, pt.normal.y, pt.normal.z * sz),
             pressure: pt.pressure,
+            color: pt.color,
           ),
       ],
     );
@@ -625,6 +634,7 @@ class Feather3DMeshSurface {
   final List<Vec3> vertices;
   final List<Vec3> normals;
   final List<int> indices;
+  final List<Color>? vertexColors;
 
   const Feather3DMeshSurface({
     required this.id,
@@ -636,7 +646,16 @@ class Feather3DMeshSurface {
     required this.vertices,
     required this.normals,
     required this.indices,
+    this.vertexColors,
   });
+
+  Color colorAtVertex(int index) {
+    final vc = vertexColors;
+    if (vc != null && index >= 0 && index < vc.length) {
+      return vc[index];
+    }
+    return color;
+  }
 
   Feather3DMeshSurface copyWith({
     String? id,
@@ -648,6 +667,8 @@ class Feather3DMeshSurface {
     List<Vec3>? vertices,
     List<Vec3>? normals,
     List<int>? indices,
+    List<Color>? vertexColors,
+    bool clearVertexColors = false,
   }) => Feather3DMeshSurface(
     id: id ?? this.id,
     layerId: layerId ?? this.layerId,
@@ -658,6 +679,9 @@ class Feather3DMeshSurface {
     vertices: vertices ?? this.vertices,
     normals: normals ?? this.normals,
     indices: indices ?? this.indices,
+    vertexColors: clearVertexColors
+        ? null
+        : (vertexColors ?? this.vertexColors),
   );
 
   Feather3DMeshSurface translated(Vec3 delta) =>
@@ -673,6 +697,8 @@ class Feather3DMeshSurface {
     'vertices': vertices.map((v) => v.toJson()).toList(growable: false),
     'normals': normals.map((n) => n.toJson()).toList(growable: false),
     'indices': indices,
+    if (vertexColors != null && vertexColors!.length == vertices.length)
+      'vertexColors': [for (final c in vertexColors!) c.toARGB32()],
   };
 
   factory Feather3DMeshSurface.fromJson(dynamic raw) {
@@ -690,6 +716,11 @@ class Feather3DMeshSurface {
     final rawVerts = raw['vertices'] as List<dynamic>? ?? const [];
     final rawNorms = raw['normals'] as List<dynamic>? ?? const [];
     final rawIdx = raw['indices'] as List<dynamic>? ?? const [];
+    final rawVc = raw['vertexColors'] as List<dynamic>?;
+    final verts = rawVerts.map(Vec3.fromJson).toList(growable: false);
+    final vc = rawVc != null && rawVc.length == verts.length
+        ? [for (final c in rawVc) Color((c as num).toInt())]
+        : null;
     return Feather3DMeshSurface(
       id: raw['id'] as String? ?? 'mesh',
       layerId: raw['layerId'] as String? ?? 'layer_1',
@@ -697,11 +728,12 @@ class Feather3DMeshSurface {
       color: Color((raw['color'] as num?)?.toInt() ?? 0xFF4F6EF7),
       opacity: ((raw['opacity'] as num?)?.toDouble() ?? 0.96).clamp(0.05, 1.0),
       material: Feather3DMaterialKind.fromName(raw['material'] as String?),
-      vertices: rawVerts.map(Vec3.fromJson).toList(growable: false),
+      vertices: verts,
       normals: rawNorms
           .map((n) => Vec3.fromJson(n, fallback: Vec3.unitY))
           .toList(growable: false),
       indices: [for (final i in rawIdx) (i as num).toInt()],
+      vertexColors: vc,
     );
   }
 }

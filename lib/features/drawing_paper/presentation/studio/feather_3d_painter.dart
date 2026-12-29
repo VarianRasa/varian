@@ -26,6 +26,13 @@ class Feather3DScenePainter extends CustomPainter {
   final Vec3? hoverPoint3d;
   final Vec3? gizmoOrigin3d;
   final Feather3DGizmoAxis? activeGizmoAxis;
+  final Offset? paintCursorScreen;
+  final double? paintRadiusPx;
+  final Color? paintCursorColor;
+  final Offset? gradientStartScreen;
+  final Offset? gradientEndScreen;
+  final Color? gradientStartColor;
+  final Color? gradientEndColor;
   final Map<String, ui.Image> referenceImages;
   final bool isDark;
   final Color accentColor;
@@ -45,6 +52,13 @@ class Feather3DScenePainter extends CustomPainter {
     this.hoverPoint3d,
     this.gizmoOrigin3d,
     this.activeGizmoAxis,
+    this.paintCursorScreen,
+    this.paintRadiusPx,
+    this.paintCursorColor,
+    this.gradientStartScreen,
+    this.gradientEndScreen,
+    this.gradientStartColor,
+    this.gradientEndColor,
     this.referenceImages = const {},
     required this.isDark,
     required this.accentColor,
@@ -224,6 +238,63 @@ class Feather3DScenePainter extends CustomPainter {
             ..color = accentColor
             ..style = PaintingStyle.stroke
             ..strokeWidth = 1.4,
+        );
+      }
+    }
+
+    // 9b. Live 3D Paint Brush ring cursor & 3D Gradient guide line
+    if (!compactCardPreview &&
+        paintCursorScreen != null &&
+        paintRadiusPx != null) {
+      final r = paintRadiusPx!.clamp(8.0, 180.0);
+      canvas.drawCircle(
+        paintCursorScreen!,
+        r,
+        Paint()
+          ..color = (paintCursorColor ?? accentColor).withValues(alpha: 0.14)
+          ..style = PaintingStyle.fill,
+      );
+      canvas.drawCircle(
+        paintCursorScreen!,
+        r,
+        Paint()
+          ..color = (paintCursorColor ?? accentColor).withValues(alpha: 0.85)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.4,
+      );
+      canvas.drawCircle(
+        paintCursorScreen!,
+        2.5,
+        Paint()..color = paintCursorColor ?? accentColor,
+      );
+    }
+    if (!compactCardPreview &&
+        gradientStartScreen != null &&
+        gradientEndScreen != null) {
+      final sCol = gradientStartColor ?? accentColor;
+      final eCol = gradientEndColor ?? Colors.white;
+      canvas.drawLine(
+        gradientStartScreen!,
+        gradientEndScreen!,
+        Paint()
+          ..shader = LinearGradient(colors: [sCol, eCol]).createShader(
+            Rect.fromPoints(gradientStartScreen!, gradientEndScreen!),
+          )
+          ..strokeWidth = 3.0
+          ..strokeCap = StrokeCap.round,
+      );
+      for (final handle in [
+        (gradientStartScreen!, sCol),
+        (gradientEndScreen!, eCol),
+      ]) {
+        canvas.drawCircle(handle.$1, 6.5, Paint()..color = handle.$2);
+        canvas.drawCircle(
+          handle.$1,
+          6.5,
+          Paint()
+            ..color = Colors.white
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.8,
         );
       }
     }
@@ -872,8 +943,19 @@ class Feather3DScenePainter extends CustomPainter {
             .cross(mesh.vertices[ic] - mesh.vertices[ia])
             .normalized();
         final faceNormal = n.dot(-cam.forward) < 0 ? -n : n;
+        final ca = mesh.colorAtVertex(ia);
+        final cb = mesh.colorAtVertex(ib);
+        final cc = mesh.colorAtVertex(ic);
+        final baseTriColor = mesh.vertexColors == null
+            ? mesh.color
+            : Color.from(
+                alpha: ((ca.a + cb.a + cc.a) / 3.0).clamp(0.0, 1.0),
+                red: ((ca.r + cb.r + cc.r) / 3.0).clamp(0.0, 1.0),
+                green: ((ca.g + cb.g + cc.g) / 3.0).clamp(0.0, 1.0),
+                blue: ((ca.b + cb.b + cc.b) / 3.0).clamp(0.0, 1.0),
+              );
         final shaded = _shadeColor3D(
-          baseColor: mesh.color,
+          baseColor: baseTriColor,
           avgNormal: faceNormal,
           avgDepth: avgDepth,
           cam: cam,
@@ -970,8 +1052,13 @@ class Feather3DScenePainter extends CustomPainter {
           1.0,
           96.0,
         );
+        final segBase = Color.lerp(
+          p0.color ?? stroke.color,
+          p1.color ?? stroke.color,
+          0.5,
+        )!;
         final segColor = _shadeColor3D(
-          baseColor: stroke.color,
+          baseColor: segBase,
           avgNormal: p0.normal + p1.normal,
           avgDepth: avgDepth,
           cam: cam,
@@ -1072,6 +1159,9 @@ class Feather3DScenePainter extends CustomPainter {
       var nx = 0.0;
       var ny = 0.0;
       var nz = 0.0;
+      var cr = 0.0;
+      var cg = 0.0;
+      var cb = 0.0;
       for (final (proj, src) in current) {
         depthSum += proj.depth;
         scaleSum += proj.scale;
@@ -1079,17 +1169,27 @@ class Feather3DScenePainter extends CustomPainter {
         nx += src.normal.x;
         ny += src.normal.y;
         nz += src.normal.z;
+        final ptCol = src.color ?? stroke.color;
+        cr += ptCol.r;
+        cg += ptCol.g;
+        cb += ptCol.b;
       }
       final n = current.length;
       final avgDepth = depthSum / n;
       final avgScale = scaleSum / n;
       final avgPressure = pressureSum / n;
+      final avgBaseColor = Color.from(
+        alpha: 1.0,
+        red: (cr / n).clamp(0.0, 1.0),
+        green: (cg / n).clamp(0.0, 1.0),
+        blue: (cb / n).clamp(0.0, 1.0),
+      );
       final screenW = (stroke.baseWidth * avgPressure * avgScale).clamp(
         1.2,
         110.0,
       );
       final shaded = _shadeColor3D(
-        baseColor: stroke.color,
+        baseColor: avgBaseColor,
         avgNormal: Vec3(nx, ny, nz),
         avgDepth: avgDepth,
         cam: cam,
@@ -1125,11 +1225,21 @@ class Feather3DScenePainter extends CustomPainter {
         continue;
       }
       final d = entry.$1.depth;
+      final entryColor = entry.$2.color ?? stroke.color;
+      final prevColor = current.isNotEmpty
+          ? (current.last.$2.color ?? stroke.color)
+          : entryColor;
+      final colorShift =
+          (entryColor.r - prevColor.r).abs() +
+          (entryColor.g - prevColor.g).abs() +
+          (entryColor.b - prevColor.b).abs();
+
       current.add(entry);
       if (d < minRunDepth) minRunDepth = d;
       if (d > maxRunDepth) maxRunDepth = d;
 
-      if (current.length >= 18 && (maxRunDepth - minRunDepth) > 0.4) {
+      if ((current.length >= 18 && (maxRunDepth - minRunDepth) > 0.4) ||
+          (current.length >= 2 && colorShift > 0.045)) {
         flushRun();
         current = [entry];
         minRunDepth = d;
@@ -1676,6 +1786,11 @@ class Feather3DScenePainter extends CustomPainter {
       oldDelegate.hoverPoint3d != hoverPoint3d ||
       oldDelegate.gizmoOrigin3d != gizmoOrigin3d ||
       oldDelegate.activeGizmoAxis != activeGizmoAxis ||
+      oldDelegate.paintCursorScreen != paintCursorScreen ||
+      oldDelegate.paintRadiusPx != paintRadiusPx ||
+      oldDelegate.paintCursorColor != paintCursorColor ||
+      oldDelegate.gradientStartScreen != gradientStartScreen ||
+      oldDelegate.gradientEndScreen != gradientEndScreen ||
       oldDelegate.referenceImages != referenceImages ||
       oldDelegate.isDark != isDark ||
       oldDelegate.accentColor != accentColor ||

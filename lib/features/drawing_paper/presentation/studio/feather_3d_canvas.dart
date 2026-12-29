@@ -12,10 +12,12 @@ import 'package:uuid/uuid.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
+import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
 import 'package:varian/features/drawing_paper/domain/models/feather_3d_scene.dart';
 import 'package:varian/features/drawing_paper/domain/models/krita_brush_catalog.dart';
 import 'package:varian/features/drawing_paper/domain/services/feather_3d_exporter.dart';
 import 'package:varian/features/drawing_paper/domain/services/feather_3d_mesh_ops.dart';
+import 'package:varian/features/drawing_paper/domain/services/feather_3d_paint_engine.dart';
 import 'package:varian/features/drawing_paper/domain/services/transform_warp_service.dart';
 import 'package:varian/features/drawing_paper/presentation/studio/feather_3d_painter.dart';
 import 'package:varian/features/drawing_paper/presentation/studio/feather_3d_pbr_preview_dialog.dart';
@@ -73,6 +75,16 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
   bool _drawing = false;
   bool _erasing = false;
   bool _liquifying = false;
+  bool _paintModeActive = false;
+  bool _painting3D = false;
+  bool _paintMutated = false;
+  Feather3DPaintMode _paintMode = Feather3DPaintMode.pigment;
+  Feather3DPaintBlendMode _paintBlendMode = Feather3DPaintBlendMode.spectral;
+  CapyPaperTexture _paintGrainTexture = CapyPaperTexture.none;
+  final Feather3DWetPaintCarry _wetPaintCarry = Feather3DWetPaintCarry();
+  Offset? _paintHoverScreen;
+  Offset? _gradientStartScreen;
+  Offset? _gradientEndScreen;
   bool _draggingSelection = false;
   bool _selectionMoved = false;
   Feather3DGizmoAxis? _activeGizmoAxis;
@@ -130,6 +142,82 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
       tool == StudioTool.itemSelection ||
       tool == StudioTool.selection ||
       tool == StudioTool.transform;
+
+  Feather3DPaintMode? _effectivePaintMode(DrawingStudioState state) {
+    if (state.activeTool == StudioTool.bucketFill) {
+      return Feather3DPaintMode.bucketFill;
+    }
+    if (state.activeTool == StudioTool.gradient) {
+      return Feather3DPaintMode.gradient;
+    }
+    if (state.activeTool == StudioTool.smudge) {
+      return Feather3DPaintMode.wetSmudge;
+    }
+    if (_paintModeActive && state.activeTool == StudioTool.brush) {
+      return _paintMode;
+    }
+    return null;
+  }
+
+  double _paintRadiusPx(DrawingStudioState state) =>
+      (state.brushSize * 2.2 + 12.0).clamp(14.0, 140.0);
+
+  void _subdivideSelectedOrAllMeshes() {
+    final scene = _state.payload.scene3d;
+    if (scene.meshes.isEmpty) {
+      showUiToast(context, 'Create a Loft, 3D Fill, or Revolve mesh first.');
+      return;
+    }
+    final scoped = _selectedMeshIds.isNotEmpty;
+    final nextMeshes = [
+      for (final m in scene.meshes)
+        if (!scoped || _selectedMeshIds.contains(m.id))
+          Feather3DPaintEngine.subdivideMeshForPainting(m)
+        else
+          m,
+    ];
+    _notifier.replaceFeather3dMeshes(
+      nextMeshes,
+      historyLabel: 'Subdivide 3D Mesh for Polypaint',
+    );
+    widget.onSceneMutated?.call();
+    showUiToast(context, 'Subdivided mesh for finer 3D vertex paint');
+  }
+
+  void _applyPaintDab(
+    Offset screenPos,
+    Size viewportSize,
+    DrawingStudioState state,
+    Feather3DPaintMode mode,
+  ) {
+    final visibleLayerIds = {
+      for (final layer in state.payload.layers)
+        if (layer.visible) layer.id,
+    };
+    final res = Feather3DPaintEngine.paintAtScreen(
+      scene: state.payload.scene3d,
+      visibleLayerIds: visibleLayerIds,
+      viewportSize: viewportSize,
+      screenPos: screenPos,
+      paintColor: state.primaryColor,
+      mode: mode,
+      blendMode: _paintBlendMode,
+      radiusPx: _paintRadiusPx(state),
+      flow: state.brushOpacity,
+      grainTexture: _paintGrainTexture,
+      wetCarry: _wetPaintCarry,
+      selectedStrokeIds: _selectedStrokeIds,
+      selectedMeshIds: _selectedMeshIds,
+    );
+    if (res.changed) {
+      _paintMutated = true;
+      _notifier.updateScene3d(
+        (s) => s.copyWith(strokes: res.strokes, meshes: res.meshes),
+        recordHistory: false,
+      );
+      widget.onSceneMutated?.call();
+    }
+  }
 
   void _syncReferenceImages(List<Feather3DReferencePlane> planes) {
     final activeIds = {for (final p in planes) p.id};
@@ -850,6 +938,54 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
       return;
     }
 
+    // Complete 3D Paint Engine routing (Direct Paint, Bucket Fill, Gradient, Wet Smudge)
+    final activePaintMode = _effectivePaintMode(state);
+    if (activePaintMode != null) {
+      final visibleLayerIds = {
+        for (final layer in state.payload.layers)
+          if (layer.visible) layer.id,
+      };
+      if (activePaintMode == Feather3DPaintMode.bucketFill) {
+        final fillRes = Feather3DPaintEngine.bucketFillAtScreen(
+          scene: scene,
+          visibleLayerIds: visibleLayerIds,
+          viewportSize: viewportSize,
+          screenPos: event.localPosition,
+          fillColor: state.primaryColor,
+          blendMode: _paintBlendMode,
+          activeLayerId: state.activeLayer?.id ?? 'layer_1',
+        );
+        if (fillRes.changed) {
+          _notifier.updateScene3d(
+            (s) => s.copyWith(strokes: fillRes.strokes, meshes: fillRes.meshes),
+            recordHistory: true,
+            historyLabel: '3D Bucket Fill',
+          );
+          widget.onSceneMutated?.call();
+          if (fillRes.actionSummary.isNotEmpty) {
+            showUiToast(context, fillRes.actionSummary);
+          }
+        }
+        return;
+      }
+      if (activePaintMode == Feather3DPaintMode.gradient) {
+        setState(() {
+          _gradientStartScreen = event.localPosition;
+          _gradientEndScreen = event.localPosition;
+        });
+        return;
+      }
+
+      _wetPaintCarry.reset(state.primaryColor);
+      _paintMutated = false;
+      setState(() {
+        _painting3D = true;
+        _paintHoverScreen = event.localPosition;
+      });
+      _applyPaintDab(event.localPosition, viewportSize, state, activePaintMode);
+      return;
+    }
+
     // Primary draw stroke on active 3D guide surface!
     final ray = scene.camera.unprojectRay(event.localPosition, viewportSize);
     final hit = Feather3DRaycaster.intersectGuide(ray, scene);
@@ -957,6 +1093,25 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
       return;
     }
 
+    if (_gradientStartScreen != null) {
+      setState(() => _gradientEndScreen = event.localPosition);
+      return;
+    }
+
+    if (_painting3D) {
+      final activePaintMode = _effectivePaintMode(state);
+      if (activePaintMode != null) {
+        setState(() => _paintHoverScreen = event.localPosition);
+        _applyPaintDab(
+          event.localPosition,
+          viewportSize,
+          state,
+          activePaintMode,
+        );
+      }
+      return;
+    }
+
     if (_drawing) {
       final ray = scene.camera.unprojectRay(event.localPosition, viewportSize);
       final hit = Feather3DRaycaster.intersectGuide(ray, scene);
@@ -1020,6 +1175,45 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
       _notifier.addFeather3dStrokes(toAdd);
       widget.onSceneMutated?.call();
     }
+    if (_gradientStartScreen != null && _gradientEndScreen != null) {
+      final state = _state;
+      final visibleLayerIds = {
+        for (final layer in state.payload.layers)
+          if (layer.visible) layer.id,
+      };
+      final renderBox = context.findRenderObject() as RenderBox?;
+      final viewportSize = renderBox?.size ?? const Size(800, 600);
+      final gradRes = Feather3DPaintEngine.applyGradient3D(
+        scene: state.payload.scene3d,
+        visibleLayerIds: visibleLayerIds,
+        viewportSize: viewportSize,
+        startScreen: _gradientStartScreen!,
+        endScreen: _gradientEndScreen!,
+        startColor: state.primaryColor,
+        endColor: state.secondaryColor,
+        radial: state.gradientRadial,
+        blendMode: _paintBlendMode,
+        opacity: state.brushOpacity,
+        selectedStrokeIds: _selectedStrokeIds,
+        selectedMeshIds: _selectedMeshIds,
+      );
+      if (gradRes.changed) {
+        _notifier.updateScene3d(
+          (s) => s.copyWith(strokes: gradRes.strokes, meshes: gradRes.meshes),
+          recordHistory: true,
+          historyLabel: '3D Gradient Paint',
+        );
+        widget.onSceneMutated?.call();
+      }
+    }
+    if (_painting3D && _paintMutated) {
+      _notifier.updateScene3d(
+        (s) => s,
+        recordHistory: true,
+        historyLabel: '3D Paint (${_paintMode.label})',
+      );
+      widget.onSceneMutated?.call();
+    }
     if (_draggingSelection && _selectionMoved) {
       _notifier.updateScene3d(
         (s) => s,
@@ -1034,6 +1228,10 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
       _panDragging = false;
       _erasing = false;
       _liquifying = false;
+      _painting3D = false;
+      _paintMutated = false;
+      _gradientStartScreen = null;
+      _gradientEndScreen = null;
       _draggingSelection = false;
       _selectionMoved = false;
       _activeGizmoAxis = null;
@@ -1297,6 +1495,8 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
         ? Rect.fromPoints(_marqueeStart!, _marqueeCurrent!)
         : null;
     final isSelectTool = _isSelectionTool(state.activeTool);
+    final activePaintMode = _effectivePaintMode(state);
+    final isPaintingMode = activePaintMode != null;
 
     final cursor = _orbitDragging || _panDragging
         ? SystemMouseCursors.grabbing
@@ -1342,6 +1542,10 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
                 cursor: cursor,
                 onHover: (event) {
                   if (_orbitDragging || _panDragging || isSelectTool) return;
+                  if (isPaintingMode) {
+                    setState(() => _paintHoverScreen = event.localPosition);
+                    return;
+                  }
                   final ray = scene.camera.unprojectRay(
                     event.localPosition,
                     viewportSize,
@@ -1349,7 +1553,10 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
                   final hit = Feather3DRaycaster.intersectGuide(ray, scene);
                   setState(() => _hoverPoint3d = hit?.point);
                 },
-                onExit: (_) => setState(() => _hoverPoint3d = null),
+                onExit: (_) => setState(() {
+                  _hoverPoint3d = null;
+                  _paintHoverScreen = null;
+                }),
                 child: CustomPaint(
                   key: const ValueKey('drawing-studio-canvas'),
                   size: Size.infinite,
@@ -1361,11 +1568,24 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
                     selectedStrokeIds: activeSelectionStrokeIds,
                     selectedMeshIds: activeSelectionMeshIds,
                     marqueeRect: marqueeRect,
-                    hoverPoint3d: (isSelectTool || _orbitModeLocked)
+                    hoverPoint3d:
+                        (isSelectTool || _orbitModeLocked || isPaintingMode)
                         ? null
                         : _hoverPoint3d,
                     gizmoOrigin3d: gizmoOrigin3d,
                     activeGizmoAxis: _activeGizmoAxis,
+                    paintCursorScreen:
+                        (isPaintingMode &&
+                            activePaintMode != Feather3DPaintMode.bucketFill &&
+                            activePaintMode != Feather3DPaintMode.gradient)
+                        ? _paintHoverScreen
+                        : null,
+                    paintRadiusPx: _paintRadiusPx(state),
+                    paintCursorColor: state.primaryColor,
+                    gradientStartScreen: _gradientStartScreen,
+                    gradientEndScreen: _gradientEndScreen,
+                    gradientStartColor: state.primaryColor,
+                    gradientEndColor: state.secondaryColor,
                     referenceImages: _decodedRefImages,
                     isDark: isDark,
                     accentColor: tokens.accent,
@@ -1416,6 +1636,35 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
                                     : _TopHudPopover.guide,
                               ),
                               child: Text('Guide: ${scene.activeGuide.label}'),
+                            ),
+                            _hudDivider(tokens),
+                            UiButton(
+                              key: const ValueKey(
+                                'feather-3d-paint-toggle-btn',
+                              ),
+                              size: UiButtonSize.xs,
+                              variant: isPaintingMode
+                                  ? UiButtonVariant.primary
+                                  : UiButtonVariant.ghost,
+                              prefix: const Icon(
+                                shadcn.LucideIcons.paintbrush,
+                                size: 12,
+                              ),
+                              onPressed: () {
+                                setState(() {
+                                  _openPopover = null;
+                                  _paintModeActive = !_paintModeActive;
+                                });
+                                if (_paintModeActive &&
+                                    state.activeTool != StudioTool.brush) {
+                                  _notifier.setTool(StudioTool.brush);
+                                }
+                              },
+                              child: Text(
+                                isPaintingMode
+                                    ? 'Paint: ${activePaintMode.label}'
+                                    : '3D Paint',
+                              ),
                             ),
                             _hudDivider(tokens),
                             UiButton(
@@ -1489,6 +1738,12 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
                     _buildActivePopover(tokens, scene),
                   ],
 
+                  // Complete 3D Paint Engine Bar when Paint mode is active
+                  if (isPaintingMode && _openPopover == null) ...[
+                    const SizedBox(height: AppSpacing.xs),
+                    _build3DPaintBar(tokens, scene, activePaintMode),
+                  ],
+
                   // Compact 3D Selection Action Bar when 1+ stroke/mesh selected
                   if (totalSelectedCount > 0 && _openPopover == null) ...[
                     const SizedBox(height: AppSpacing.xs),
@@ -1538,6 +1793,8 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
                       Text(
                         _orbitModeLocked
                             ? 'Orbit Mode · Drag to rotate · Scroll: Zoom'
+                            : isPaintingMode
+                            ? '3D Paint (${activePaintMode.label}) · Drag over 3D strokes/meshes to color · Scroll: Zoom'
                             : isSelectTool
                             ? 'Select · Click/Marquee · Drag X/Y/Z gizmo to move'
                             : 'Draw on ${scene.activeGuide.label} · Right/Alt+Drag or ViewCube: Orbit',
@@ -2030,6 +2287,149 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
           ),
         ],
       ],
+    );
+  }
+
+  Widget _build3DPaintBar(
+    AppTokens tokens,
+    Feather3DSceneData scene,
+    Feather3DPaintMode activeMode,
+  ) {
+    return UiSurface(
+      key: const ValueKey('feather-3d-paint-bar'),
+      color: tokens.panelElevated.withValues(alpha: 0.96),
+      borderRadius: BorderRadius.circular(AppRadius.panel),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.sm,
+        vertical: AppSpacing.xs,
+      ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 720),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final mode in Feather3DPaintMode.values)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 4),
+                      child: Tooltip(
+                        message: mode.description,
+                        child: UiButton(
+                          key: ValueKey('feather-3d-paint-mode-${mode.name}'),
+                          size: UiButtonSize.xs,
+                          variant: activeMode == mode
+                              ? UiButtonVariant.primary
+                              : UiButtonVariant.ghost,
+                          onPressed: () {
+                            setState(() {
+                              _paintMode = mode;
+                              _paintModeActive = true;
+                            });
+                            if (_state.activeTool != StudioTool.brush) {
+                              _notifier.setTool(StudioTool.brush);
+                            }
+                          },
+                          child: Text(mode.label),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: AppSpacing.xxs),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'Mix:',
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: tokens.textMuted,
+                      fontSize: 10.5,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  for (final bm in Feather3DPaintBlendMode.values)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 3),
+                      child: UiButton(
+                        key: ValueKey('feather-3d-paint-blend-${bm.name}'),
+                        size: UiButtonSize.xs,
+                        variant: _paintBlendMode == bm
+                            ? UiButtonVariant.primary
+                            : UiButtonVariant.outline,
+                        onPressed: () => setState(() => _paintBlendMode = bm),
+                        child: Text(bm.label),
+                      ),
+                    ),
+                  _hudDivider(tokens),
+                  Text(
+                    'Grain:',
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: tokens.textMuted,
+                      fontSize: 10.5,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  for (final entry in const [
+                    (CapyPaperTexture.none, 'Auto'),
+                    (CapyPaperTexture.roughWatercolor, 'Watercolor'),
+                    (CapyPaperTexture.heavyCanvas, 'Canvas'),
+                    (CapyPaperTexture.linenWeave, 'Linen'),
+                    (CapyPaperTexture.stucco, 'Stucco'),
+                  ])
+                    Padding(
+                      padding: const EdgeInsets.only(right: 3),
+                      child: UiButton(
+                        key: ValueKey(
+                          'feather-3d-paint-grain-${entry.$1.name}',
+                        ),
+                        size: UiButtonSize.xs,
+                        variant: _paintGrainTexture == entry.$1
+                            ? UiButtonVariant.primary
+                            : UiButtonVariant.ghost,
+                        onPressed: () =>
+                            setState(() => _paintGrainTexture = entry.$1),
+                        child: Text(entry.$2),
+                      ),
+                    ),
+                  if (scene.meshes.isNotEmpty) ...[
+                    _hudDivider(tokens),
+                    UiButton(
+                      key: const ValueKey('feather-3d-paint-subdivide-btn'),
+                      size: UiButtonSize.xs,
+                      variant: UiButtonVariant.outline,
+                      onPressed: _subdivideSelectedOrAllMeshes,
+                      child: const Text('Subdivide Mesh'),
+                    ),
+                  ],
+                  _hudDivider(tokens),
+                  UiButton(
+                    key: const ValueKey('feather-3d-paint-exit-btn'),
+                    size: UiButtonSize.xs,
+                    variant: UiButtonVariant.ghost,
+                    onPressed: () {
+                      setState(() => _paintModeActive = false);
+                      if (_state.activeTool == StudioTool.bucketFill ||
+                          _state.activeTool == StudioTool.gradient ||
+                          _state.activeTool == StudioTool.smudge) {
+                        _notifier.setTool(StudioTool.brush);
+                      }
+                    },
+                    child: const Text('Done'),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
