@@ -13,6 +13,7 @@ import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/domain/models/drawing_payload.dart';
+import 'package:varian/features/canvas/presentation/widgets/canvas_tool_cursor.dart';
 import 'package:varian/features/canvas/presentation/widgets/workspace_studio_switcher.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
 import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
@@ -1906,7 +1907,9 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                       return;
                     }
                     if (_spacePressed || state.activeTool == StudioTool.hand) {
-                      _isPanning = true;
+                      if (!_isPanning) {
+                        setState(() => _isPanning = true);
+                      }
                       return;
                     }
                     if (_isInkTool(state.activeTool)) return;
@@ -2147,7 +2150,9 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                     setState(() => _activePoints.add(stabilized));
                   },
                   onPanEnd: (details) {
-                    _isPanning = false;
+                    if (_isPanning) {
+                      setState(() => _isPanning = false);
+                    }
                     final currentState = ref.read(provider);
 
                     if (currentState.activeTool == StudioTool.itemSelection) {
@@ -2453,9 +2458,16 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                       _handleTapUp(details, viewportSize, state, notifier),
                   child: MouseRegion(
                     key: const ValueKey('drawing-studio-pointer-surface'),
-                    cursor: _usesCustomBrushCursor(state.activeTool)
-                        ? SystemMouseCursors.none
-                        : MouseCursor.defer,
+                    cursor: CanvasCursorResolver.resolveDrawingStudio(
+                      activeTool: state.activeTool,
+                      transformMode: state.transformMode,
+                      usesCustomBrushCursor: _usesCustomBrushCursor(
+                        state.activeTool,
+                      ),
+                      isPanning: _isPanning,
+                      isSpacePressed: _spacePressed,
+                      isTransforming: _isTransforming,
+                    ),
                     onHover: (event) {
                       if (_brushPointer != null) return;
                       if (event.kind == PointerDeviceKind.mouse ||

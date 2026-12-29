@@ -26,6 +26,7 @@ import 'atelier_heading_settings.dart';
 import 'atelier_link_settings.dart';
 import 'canvas_node_context_menu.dart';
 import 'canvas_right_style_panel.dart';
+import 'canvas_tool_cursor.dart';
 import 'universal_caption_overlay.dart';
 import 'made_with_varian_badge.dart';
 import 'package:uuid/uuid.dart';
@@ -571,6 +572,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     debugLabel: 'stacki-style-panel-shared',
   );
   MouseCursor? _hoverHandleCursor;
+  ResizeHandle? _hoverHandle;
+  double _hoverHandleRotation = 0.0;
+  bool _isHandPanning = false;
+  bool _isPenHoveringCloseAnchor = false;
   double? _rotationStartPointerAngle;
   double? _rotationStartNodeRotation;
   int? _activeDrawingPointIndex;
@@ -3437,50 +3442,46 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
   }
 
-  MouseCursor _resolveCanvasMouseCursor(
+  CanvasCursorSpec _resolveCanvasCursorSpec(
     CanvasTool activeTool,
     List<CanvasNode> nodes,
   ) {
-    if (_isMousePanning) return SystemMouseCursors.grabbing;
-    if (activeTool == CanvasTool.hand) return SystemMouseCursors.grab;
-    if (activeTool == CanvasTool.brush ||
-        activeTool == CanvasTool.highlight ||
-        activeTool == CanvasTool.eraser) {
-      return SystemMouseCursors.none;
-    }
-    if (activeTool == CanvasTool.laser || activeTool == CanvasTool.zoom) {
-      return SystemMouseCursors.precise;
-    }
-    if (activeTool == CanvasTool.colorSwatch) return SystemMouseCursors.precise;
     final activeHandle = _activeResizeHandle;
+    double activeResizeRotation = 0.0;
     if (activeHandle != null) {
       final resizingId = _resizingNodeId;
       final resizingNode = resizingId == null
           ? null
           : nodes.where((candidate) => candidate.id == resizingId).firstOrNull;
-      return CanvasHitTester.cursorForResizeHandle(
-        activeHandle,
-        rotationRadians: resizingNode?.rotation ?? 0.0,
-        dragging: true,
-      );
+      activeResizeRotation = resizingNode?.rotation ?? 0.0;
     }
-    if (activeTool == CanvasTool.select && _hoverHandleCursor != null) {
-      return _hoverHandleCursor!;
-    }
-    return MouseCursor.defer;
+    return CanvasCursorResolver.resolveCanvas(
+      activeTool: activeTool,
+      isMousePanning: _isMousePanning,
+      isHandPanning: _isHandPanning,
+      activeResizeHandle: activeHandle,
+      activeResizeRotation: activeResizeRotation,
+      hoverHandle: _hoverHandle,
+      hoverHandleCursor: _hoverHandleCursor,
+      hoverHandleRotation: _hoverHandleRotation,
+      isDraggingNodes: _isDraggingNodes,
+      isMarqueeSelecting: _selectionMarquee != null,
+      isAltPressed: _altPressed,
+      isPenClosingPath: _isPenHoveringCloseAnchor,
+    );
   }
 
-  MouseCursor? _computeHoverHandleCursor(
-    Offset worldPos,
-    CanvasTool activeTool,
-  ) {
+  ({MouseCursor? cursor, ResizeHandle? handle, double rotation})
+  _computeHoverHandleState(Offset worldPos, CanvasTool activeTool) {
     if (activeTool != CanvasTool.select ||
         _isMousePanning ||
         _collaborationReadOnly) {
-      return null;
+      return (cursor: null, handle: null, rotation: 0.0);
     }
     final selectedIds = ref.read(selectionProvider);
-    if (selectedIds.isEmpty) return null;
+    if (selectedIds.isEmpty) {
+      return (cursor: null, handle: null, rotation: 0.0);
+    }
     final nodes = ref.read(documentNodesProvider);
     final zoom = ref.read(viewportProvider).zoom;
     final edges = ref.read(documentEdgesProvider);
@@ -3493,7 +3494,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       zoom: zoom,
     );
     if (controlHit != null) {
-      return SystemMouseCursors.grab;
+      return (cursor: SystemMouseCursors.grab, handle: null, rotation: 0.0);
     }
     final handleHit = CanvasHitTester.hitTestHandle(
       nodes,
@@ -3506,9 +3507,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       final targetNode = nodes
           .where((candidate) => candidate.id == handleHit.$1)
           .firstOrNull;
-      return CanvasHitTester.cursorForResizeHandle(
-        handleHit.$2,
-        rotationRadians: targetNode?.rotation ?? 0.0,
+      final rotation = targetNode?.rotation ?? 0.0;
+      return (
+        cursor: CanvasHitTester.cursorForResizeHandle(
+          handleHit.$2,
+          rotationRadians: rotation,
+        ),
+        handle: handleHit.$2,
+        rotation: rotation,
       );
     }
     final edgeHit = CanvasHitTester.hitTestEdge(
@@ -3518,9 +3524,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       tolerance: 10.0 / zoom,
     );
     if (edgeHit != null && selectedIds.contains(edgeHit.id)) {
-      return SystemMouseCursors.move;
+      return (cursor: SystemMouseCursors.move, handle: null, rotation: 0.0);
     }
-    return null;
+    return (cursor: null, handle: null, rotation: 0.0);
   }
 
   void _handleCanvasPointerSignal(PointerSignalEvent pointerSignal) {
@@ -15672,6 +15678,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                             ? _moodboardPeekState
                                                             : null,
                                                       );
+                                                      final canvasCursorSpec =
+                                                          _resolveCanvasCursorSpec(
+                                                            activeTool,
+                                                            nodes,
+                                                          );
                                                       final canvasStack = Stack(
                                                         clipBehavior: Clip.none,
                                                         children: [
@@ -15680,10 +15691,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                               'canvas-mouse-region',
                                                             ),
                                                             cursor:
-                                                                _resolveCanvasMouseCursor(
-                                                                  activeTool,
-                                                                  nodes,
-                                                                ),
+                                                                canvasCursorSpec
+                                                                    .systemCursor,
                                                             onExit: (_) {
                                                               _cursorScreenNotifier
                                                                       .value =
@@ -15729,6 +15738,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                               }
                                                               if (_hoverHandleCursor !=
                                                                       null ||
+                                                                  _hoverHandle !=
+                                                                      null ||
+                                                                  _isPenHoveringCloseAnchor ||
                                                                   _hoveredNodeId !=
                                                                       null ||
                                                                   _hoveredContainerId !=
@@ -15736,6 +15748,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                                 setState(() {
                                                                   _hoverHandleCursor =
                                                                       null;
+                                                                  _hoverHandle =
+                                                                      null;
+                                                                  _hoverHandleRotation =
+                                                                      0.0;
+                                                                  _isPenHoveringCloseAnchor =
+                                                                      false;
                                                                   _hoveredNodeId =
                                                                       null;
                                                                   _hoveredContainerId =
@@ -15787,11 +15805,31 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                                       )
                                                                     : null;
                                                               }
-                                                              final nextHoverCursor =
-                                                                  _computeHoverHandleCursor(
+                                                              final nextHoverState =
+                                                                  _computeHoverHandleState(
                                                                     world,
                                                                     activeTool,
                                                                   );
+                                                              final nextHoverCursor =
+                                                                  nextHoverState
+                                                                      .cursor;
+                                                              final nextHoverHandle =
+                                                                  nextHoverState
+                                                                      .handle;
+                                                              final nextHoverRotation =
+                                                                  nextHoverState
+                                                                      .rotation;
+                                                              final nextPenClose =
+                                                                  activeTool ==
+                                                                      CanvasTool
+                                                                          .pen &&
+                                                                  _activePenPoints
+                                                                          .length >=
+                                                                      2 &&
+                                                                  (world -
+                                                                              _activePenPoints.first.point)
+                                                                          .distance <
+                                                                      14.0;
                                                               final needsArrowHoverSnap =
                                                                   activeTool ==
                                                                       CanvasTool
@@ -16013,7 +16051,15 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                                   nextContainer !=
                                                                       _hoveredContainerId ||
                                                                   nextHoverCursor !=
-                                                                      _hoverHandleCursor) {
+                                                                      _hoverHandleCursor ||
+                                                                  nextHoverHandle !=
+                                                                      _hoverHandle ||
+                                                                  (nextHoverRotation -
+                                                                              _hoverHandleRotation)
+                                                                          .abs() >
+                                                                      0.001 ||
+                                                                  nextPenClose !=
+                                                                      _isPenHoveringCloseAnchor) {
                                                                 if (ref.read(
                                                                       atelierHoveredNodeIdProvider,
                                                                     ) !=
@@ -16039,6 +16085,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                                   }
                                                                   _hoverHandleCursor =
                                                                       nextHoverCursor;
+                                                                  _hoverHandle =
+                                                                      nextHoverHandle;
+                                                                  _hoverHandleRotation =
+                                                                      nextHoverRotation;
+                                                                  _isPenHoveringCloseAnchor =
+                                                                      nextPenClose;
                                                                   _hoveredNodeId =
                                                                       nextStackiHover;
                                                                   _hoveredContainerId =
@@ -18361,6 +18413,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                                           .atelier,
                                                             ),
                                                           ..._buildInlineEditor(),
+                                                          if (canvasCursorSpec
+                                                              .usesCustomOverlay)
+                                                            CanvasToolCursorOverlay(
+                                                              positionListenable:
+                                                                  _cursorScreenNotifier,
+                                                              spec:
+                                                                  canvasCursorSpec,
+                                                            ),
                                                         ],
                                                       );
                                                       return MouseRegion(
@@ -37005,6 +37065,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final startLocalPosition =
         _pointerDownLocalPosition ?? details.localPosition;
     _dragStart = startLocalPosition;
+    if (activeTool == CanvasTool.hand && !_isHandPanning) {
+      setState(() => _isHandPanning = true);
+    }
     final worldPos = ref
         .read(viewportProvider.notifier)
         .toWorld(startLocalPosition);
@@ -37502,7 +37565,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                 hit;
           }
         }
-        _isDraggingNodes = true;
+        setState(() {
+          _isDraggingNodes = true;
+        });
         _beginMotionRecordTransform(dragNodes, effectiveSelection);
         ref
             .read(documentNodesProvider.notifier)
@@ -37591,7 +37656,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               nodeIds: movingNodeIds.toList(growable: false),
               movingNodeIds: movingNodeIds,
             );
-        _isDraggingNodes = true;
+        setState(() {
+          _isDraggingNodes = true;
+        });
         _dragOriginBounds = null;
         _dragAccum = Offset.zero;
       } else {
@@ -38990,6 +39057,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     setState(() {
       _selectionMarquee = null;
       _dragStart = null;
+      _isHandPanning = false;
       _isDraggingNodes = false;
       _resizingNodeId = null;
       _activeResizeHandle = null;
