@@ -37814,7 +37814,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             _shapeDragStart!.dy + (dy >= 0 ? side : -side),
           );
         }
-        final Rect rect;
+        Rect rect;
         if (_altPressed) {
           final halfW = (endPt.dx - _shapeDragStart!.dx).abs();
           final halfH = (endPt.dy - _shapeDragStart!.dy).abs();
@@ -37825,6 +37825,35 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           );
         } else {
           rect = Rect.fromPoints(_shapeDragStart!, endPt);
+        }
+        final precision = ref.read(canvasPrecisionProvider(widget.projectId));
+        final objectSnapping =
+            precision.snapMode == CanvasSnapMode.objects ||
+            precision.snapMode == CanvasSnapMode.all;
+        if (objectSnapping &&
+            precision.smartGuidesEnabled &&
+            !_isShiftPressed &&
+            !_altPressed) {
+          final movingRight = endPt.dx >= _shapeDragStart!.dx;
+          final movingDown = endPt.dy >= _shapeDragStart!.dy;
+          final handle = movingRight
+              ? (movingDown ? ResizeHandle.bottomRight : ResizeHandle.topRight)
+              : (movingDown ? ResizeHandle.bottomLeft : ResizeHandle.topLeft);
+          final safeZoom = viewport.zoom <= 0 ? 1.0 : viewport.zoom;
+          final createSnap = SnapEngine.calculateResizeSnap(
+            rect: rect,
+            handle: handle,
+            otherNodes: ref.read(documentNodesProvider),
+            threshold: SnapEngine.snapThreshold / safeZoom,
+            minimumSize: 4.0,
+          );
+          rect = createSnap.rect;
+          if (_activeSnapGuides.length != createSnap.guides.length ||
+              createSnap.guides.isNotEmpty) {
+            setState(() => _activeSnapGuides = createSnap.guides);
+          }
+        } else if (_activeSnapGuides.isNotEmpty) {
+          setState(() => _activeSnapGuides = const []);
         }
         _creationPreviewRect = rect;
         _creationPreviewLine = null;
@@ -38386,7 +38415,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             final totalDelta = _resizeDragStartWorld != null
                 ? (worldPos - _resizeDragStartWorld!)
                 : Offset(deltaX, deltaY);
-            final resized = CanvasTransformEngine.resizeRect(
+            var resized = CanvasTransformEngine.resizeRect(
               original: baseRect,
               handle: _activeResizeHandle!,
               delta: totalDelta,
@@ -38394,6 +38423,31 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               fromCenter: _altPressed,
               minimumSize: 10.0,
             );
+            final precision = ref.read(
+              canvasPrecisionProvider(widget.projectId),
+            );
+            final objectSnapping =
+                precision.snapMode == CanvasSnapMode.objects ||
+                precision.snapMode == CanvasSnapMode.all;
+            if (objectSnapping &&
+                precision.smartGuidesEnabled &&
+                !_isShiftPressed &&
+                !_altPressed) {
+              final safeZoom = zoom <= 0 ? 1.0 : zoom;
+              final snap = SnapEngine.calculateResizeSnap(
+                rect: resized,
+                handle: _activeResizeHandle!,
+                otherNodes: nodes
+                    .where((n) => n.visible && n.id != node.id)
+                    .toList(growable: false),
+                threshold: SnapEngine.snapThreshold / safeZoom,
+                minimumSize: 10.0,
+              );
+              resized = snap.rect;
+              _activeSnapGuides = snap.guides;
+            } else {
+              _activeSnapGuides = const [];
+            }
             newX = resized.left;
             newY = resized.top;
             newW = resized.width;
@@ -38497,10 +38551,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           final objectSnapping =
               precision.snapMode == CanvasSnapMode.objects ||
               precision.snapMode == CanvasSnapMode.all;
+          final safeZoom = zoom <= 0 ? 1.0 : zoom;
           final edgeSnap = objectSnapping && precision.smartGuidesEnabled
               ? SnapEngine.calculateSnap(
                   targetRect: desiredRect,
                   otherNodes: otherNodes,
+                  threshold: SnapEngine.snapThreshold / safeZoom,
                 )
               : const SnapResult(dx: 0, dy: 0);
           final spacingSnap = objectSnapping && precision.smartGuidesEnabled
@@ -38877,6 +38933,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         ..creationPreviewLine = null
         ..arrowHoverPosition = null
         ..notify();
+      _activeSnapGuides = [];
       setState(() {
         _shapeDragStart = null;
         _creationPreviewRect = null;

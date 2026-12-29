@@ -1750,23 +1750,46 @@ class CanvasPainter extends CustomPainter {
 
   void _paintSnapGuides(Canvas canvas, Rect bounds) {
     final palette = renderTokens ?? CanvasRenderTokens.dark;
+    final safeZoom = viewport.zoom <= 0 ? 1.0 : viewport.zoom;
     final guidePaint = Paint()
       ..color = palette.info
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.0 / viewport.zoom;
+      ..strokeWidth = 1.0 / safeZoom;
+    final markerPaint = Paint()
+      ..color = palette.info
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.3 / safeZoom
+      ..strokeCap = StrokeCap.round;
+    final crossArm = 3.2 / safeZoom;
 
     for (final guide in snapGuides) {
       if (guide.isVertical) {
+        final yStart = guide.start ?? bounds.top;
+        final yEnd = guide.end ?? bounds.bottom;
         canvas.drawLine(
-          Offset(guide.position, bounds.top),
-          Offset(guide.position, bounds.bottom),
+          Offset(guide.position, yStart),
+          Offset(guide.position, yEnd),
           guidePaint,
         );
       } else {
+        final xStart = guide.start ?? bounds.left;
+        final xEnd = guide.end ?? bounds.right;
         canvas.drawLine(
-          Offset(bounds.left, guide.position),
-          Offset(bounds.right, guide.position),
+          Offset(xStart, guide.position),
+          Offset(xEnd, guide.position),
           guidePaint,
+        );
+      }
+      for (final pt in guide.markers) {
+        canvas.drawLine(
+          Offset(pt.dx - crossArm, pt.dy - crossArm),
+          Offset(pt.dx + crossArm, pt.dy + crossArm),
+          markerPaint,
+        );
+        canvas.drawLine(
+          Offset(pt.dx + crossArm, pt.dy - crossArm),
+          Offset(pt.dx - crossArm, pt.dy + crossArm),
+          markerPaint,
         );
       }
     }

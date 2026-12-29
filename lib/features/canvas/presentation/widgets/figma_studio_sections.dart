@@ -9,6 +9,7 @@ import '../../../../domain/models/node_payload.dart';
 import '../../domain/canvas_precision.dart';
 import '../../domain/vector_path_editing.dart';
 import '../../utils/frame_presets.dart';
+import 'frame_preset_thumbnail.dart';
 
 /// Compact Figma-style clickable Frame Presets panel shown in the Right Style
 /// Panel when the Frame tool (F) is active and nothing is selected.
@@ -137,7 +138,15 @@ class _FigmaFramePresetsPanelState extends State<FigmaFramePresetsPanel> {
                 ),
                 child: Row(
                   children: [
-                    Icon(preset.icon, size: 13, color: tokens.textMuted),
+                    SizedBox(
+                      width: 24,
+                      height: 20,
+                      child: FramePresetThumbnail(
+                        preset: preset,
+                        isLandscape: _landscape,
+                        compact: true,
+                      ),
+                    ),
                     const SizedBox(width: AppSpacing.xs),
                     Expanded(
                       child: Text(
