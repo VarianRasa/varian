@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:varian/app/theme.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/domain/models/drawing_payload.dart';
 import 'package:varian/domain/models/node.dart';
@@ -30,6 +31,7 @@ import 'package:varian/features/drawing_paper/domain/services/feather_3d_primiti
 import 'package:varian/features/drawing_paper/domain/services/feather_3d_sculpt_engine.dart';
 import 'package:varian/features/drawing_paper/domain/services/feather_3d_transform_service.dart';
 import 'package:varian/features/drawing_paper/presentation/studio/feather_3d_canvas.dart';
+import 'package:varian/features/drawing_paper/presentation/studio/widgets/feather_3d_paint_brush_picker.dart';
 
 import '../../test_app.dart';
 import '../canvas/select_workspace_studio.dart';
@@ -1586,6 +1588,247 @@ void main() {
           findsNothing,
         );
         expect(tester.takeException(), isNull);
+      },
+    );
+
+    test(
+      'Feather3DPaintStrokePreviewPainter and grain swatches render visibly distinct visuals',
+      () async {
+        Future<Uint8List> renderPaintPreview(
+          Feather3DPaintMode mode, {
+          bool flatStrokeMode = true,
+          Feather3DPbrChannel pbrChannel = Feather3DPbrChannel.albedo,
+          CapyPaperTexture grain = CapyPaperTexture.none,
+        }) async {
+          final recorder = ui.PictureRecorder();
+          final canvas = Canvas(recorder);
+          const size = Size(120, 44);
+          Feather3DPaintStrokePreviewPainter(
+            mode: mode,
+            paintColor: const Color(0xFF2563EB),
+            surfaceColor: const Color(0xFFFFFFFF),
+            fallbackInkColor: const Color(0xFF0F172A),
+            strokeWidth: 6.5,
+            flatStrokeMode: flatStrokeMode,
+            pbrChannel: pbrChannel,
+            grain: grain,
+          ).paint(canvas, size);
+          final picture = recorder.endRecording();
+          final image = await picture.toImage(
+            size.width.toInt(),
+            size.height.toInt(),
+          );
+          final bytes = await image.toByteData(
+            format: ui.ImageByteFormat.rawRgba,
+          );
+          image.dispose();
+          picture.dispose();
+          return bytes!.buffer.asUint8List();
+        }
+
+        Future<Uint8List> renderGrainPreview(CapyPaperTexture texture) async {
+          final recorder = ui.PictureRecorder();
+          final canvas = Canvas(recorder);
+          const size = Size(64, 24);
+          Feather3DSurfaceGrainPreviewPainter(
+            texture: texture,
+            inkColor: const Color(0xFF0F172A),
+            surfaceColor: const Color(0xFFFFFFFF),
+          ).paint(canvas, size);
+          final picture = recorder.endRecording();
+          final image = await picture.toImage(
+            size.width.toInt(),
+            size.height.toInt(),
+          );
+          final bytes = await image.toByteData(
+            format: ui.ImageByteFormat.rawRgba,
+          );
+          image.dispose();
+          picture.dispose();
+          return bytes!.buffer.asUint8List();
+        }
+
+        int diffPixels(Uint8List a, Uint8List b) {
+          var diffs = 0;
+          for (var i = 0; i < a.length; i += 4) {
+            if ((a[i] - b[i]).abs() > 4 ||
+                (a[i + 1] - b[i + 1]).abs() > 4 ||
+                (a[i + 2] - b[i + 2]).abs() > 4 ||
+                (a[i + 3] - b[i + 3]).abs() > 4) {
+              diffs++;
+            }
+          }
+          return diffs;
+        }
+
+        final pigmentFlat = await renderPaintPreview(
+          Feather3DPaintMode.pigment,
+        );
+        final pigmentTube = await renderPaintPreview(
+          Feather3DPaintMode.pigment,
+          flatStrokeMode: false,
+        );
+        final pigmentMetal = await renderPaintPreview(
+          Feather3DPaintMode.pigment,
+          pbrChannel: Feather3DPbrChannel.metallic,
+        );
+        final watercolor = await renderPaintPreview(
+          Feather3DPaintMode.watercolor,
+        );
+        final oilWet = await renderPaintPreview(Feather3DPaintMode.oilWet);
+        final airbrush = await renderPaintPreview(Feather3DPaintMode.airbrush);
+        final wetMix = await renderPaintPreview(Feather3DPaintMode.wetSmudge);
+        final highlight = await renderPaintPreview(
+          Feather3DPaintMode.dodgeLight,
+        );
+        final shadow = await renderPaintPreview(Feather3DPaintMode.burnShadow);
+        final colorize = await renderPaintPreview(Feather3DPaintMode.colorize);
+        final bucket = await renderPaintPreview(Feather3DPaintMode.bucketFill);
+        final gradient = await renderPaintPreview(Feather3DPaintMode.gradient);
+
+        expect(diffPixels(pigmentFlat, pigmentTube), greaterThan(40));
+        expect(diffPixels(pigmentFlat, pigmentMetal), greaterThan(40));
+        expect(diffPixels(pigmentFlat, watercolor), greaterThan(60));
+        expect(diffPixels(pigmentFlat, oilWet), greaterThan(40));
+        expect(diffPixels(pigmentFlat, airbrush), greaterThan(60));
+        expect(diffPixels(pigmentFlat, wetMix), greaterThan(100));
+        expect(diffPixels(highlight, shadow), greaterThan(100));
+        expect(diffPixels(colorize, bucket), greaterThan(100));
+        expect(diffPixels(bucket, gradient), greaterThan(100));
+
+        final autoGrain = await renderGrainPreview(CapyPaperTexture.none);
+        final canvasGrain = await renderGrainPreview(
+          CapyPaperTexture.heavyCanvas,
+        );
+        final linenGrain = await renderGrainPreview(
+          CapyPaperTexture.linenWeave,
+        );
+        expect(diffPixels(autoGrain, canvasGrain), greaterThan(40));
+        expect(diffPixels(canvasGrain, linenGrain), greaterThan(20));
+      },
+    );
+
+    testWidgets(
+      'Visual Paint Brush picker filters categories, selects mediums/channels/grains/blends, and renders cleanly in light & dark themes',
+      (tester) async {
+        for (final brightness in [Brightness.light, Brightness.dark]) {
+          Feather3DPaintMode activeMode = Feather3DPaintMode.pigment;
+          Feather3DPbrChannel activeChannel = Feather3DPbrChannel.albedo;
+          Feather3DPaintBlendMode activeBlend =
+              Feather3DPaintBlendMode.spectral;
+          CapyPaperTexture activeGrain = CapyPaperTexture.none;
+          bool alphaLock = false;
+
+          await tester.pumpWidget(
+            testApp(
+              materialTheme: AppTheme.themeForPalette(
+                AppColorTheme.slate,
+                brightness: brightness,
+              ),
+              SizedBox(
+                width: 260,
+                child: SingleChildScrollView(
+                  key: ValueKey('paint-picker-scroll-${brightness.name}'),
+                  child: StatefulBuilder(
+                    builder: (context, setState) => Feather3DPaintBrushPicker(
+                      activeMode: activeMode,
+                      activePbrChannel: activeChannel,
+                      activeBlendMode: activeBlend,
+                      activeGrain: activeGrain,
+                      paintColor: const Color(0xFF2563EB),
+                      strokeWidth: 14,
+                      opacity: 1.0,
+                      flatStrokeMode: true,
+                      alphaLock: alphaLock,
+                      hasMeshes: false,
+                      onSelectMode: (m) => setState(() => activeMode = m),
+                      onSelectPbrChannel: (c) =>
+                          setState(() => activeChannel = c),
+                      onSelectBlendMode: (b) => setState(() => activeBlend = b),
+                      onSelectGrain: (g) => setState(() => activeGrain = g),
+                      onToggleAlphaLock: () =>
+                          setState(() => alphaLock = !alphaLock),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(
+            find.byKey(const ValueKey('feather-3d-paint-live-preview')),
+            findsOneWidget,
+          );
+          expect(
+            find.byKey(const ValueKey('feather-3d-paint-brush-grid')),
+            findsOneWidget,
+          );
+
+          // Category tab filtering works
+          await tester.tap(
+            find.byKey(const ValueKey('feather-3d-paint-cat-tone')),
+          );
+          await tester.pumpAndSettle();
+          expect(
+            find.byKey(const ValueKey('feather-3d-paint-mode-dodgeLight')),
+            findsOneWidget,
+          );
+          expect(
+            find.byKey(const ValueKey('feather-3d-paint-mode-pigment')),
+            findsNothing,
+          );
+          await tester.tap(
+            find.byKey(const ValueKey('feather-3d-paint-mode-dodgeLight')),
+          );
+          await tester.pumpAndSettle();
+          expect(activeMode, Feather3DPaintMode.dodgeLight);
+
+          // Restore All category
+          await tester.tap(
+            find.byKey(const ValueKey('feather-3d-paint-cat-all')),
+          );
+          await tester.pumpAndSettle();
+          expect(
+            find.byKey(const ValueKey('feather-3d-paint-mode-watercolor')),
+            findsOneWidget,
+          );
+
+          // PBR channel, Alpha Lock, Grain, and Pigment Mix update state
+          final metalBtn = find.byKey(
+            const ValueKey('feather-3d-pbr-channel-metallic'),
+          );
+          await tester.ensureVisible(metalBtn);
+          await tester.tap(metalBtn);
+          await tester.pumpAndSettle();
+          expect(activeChannel, Feather3DPbrChannel.metallic);
+
+          final alphaLockBtn = find.byKey(
+            const ValueKey('feather-3d-paint-alphalock-btn'),
+          );
+          await tester.ensureVisible(alphaLockBtn);
+          await tester.tap(alphaLockBtn);
+          await tester.pumpAndSettle();
+          expect(alphaLock, isTrue);
+
+          final canvasGrainBtn = find.byKey(
+            const ValueKey('feather-3d-paint-grain-heavyCanvas'),
+          );
+          await tester.ensureVisible(canvasGrainBtn);
+          await tester.tap(canvasGrainBtn);
+          await tester.pumpAndSettle();
+          expect(activeGrain, CapyPaperTexture.heavyCanvas);
+
+          final multiplyBtn = find.byKey(
+            const ValueKey('feather-3d-paint-blend-multiply'),
+          );
+          await tester.ensureVisible(multiplyBtn);
+          await tester.tap(multiplyBtn);
+          await tester.pumpAndSettle();
+          expect(activeBlend, Feather3DPaintBlendMode.multiply);
+
+          expect(tester.takeException(), isNull);
+        }
       },
     );
   });

@@ -1898,7 +1898,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
                 ),
               ],
             ),
-            _sectionDivider(tokens),
+            if (!isPaint3DActive) _sectionDivider(tokens),
             if ((activeTool == CanvasTool.brush ||
                     activeTool == CanvasTool.highlight) &&
                 !isPaint3DActive) ...[
@@ -2013,7 +2013,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
                   ).textTheme.labelSmall?.copyWith(color: tokens.danger),
                 ),
               ],
-            ] else ...[
+            ] else if (!isPaint3DActive) ...[
               _sectionLabel(
                 context,
                 tokens,
