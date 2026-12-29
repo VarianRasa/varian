@@ -197,8 +197,8 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
     return switch (type) {
       BrushType.ink => StudioBrushCategory.inkPen,
       BrushType.pencil => StudioBrushCategory.pencilRough,
-      BrushType.highlighter => StudioBrushCategory.marker,
-      BrushType.calligraphy => StudioBrushCategory.fudeBrush,
+      BrushType.highlighter => StudioBrushCategory.highlighter,
+      BrushType.calligraphy => StudioBrushCategory.calligraphyNib,
       BrushType.screentone => StudioBrushCategory.screentoneBrush,
       BrushType.eraser => StudioBrushCategory.eraserHard,
       _ => StudioBrushCategory.gPen,
@@ -252,6 +252,9 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
     };
     if (mapped != null) {
       notifier.setTool(mapped);
+    }
+    if (tool == CanvasTool.highlight) {
+      notifier.setBrush(StudioBrushCategory.highlighter);
     }
   }
 

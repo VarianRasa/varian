@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
+import 'package:varian/domain/models/drawing_payload.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/canvas/presentation/painters/node_painter.dart';
@@ -14,8 +15,10 @@ import 'package:varian/features/canvas/presentation/widgets/canvas_editor_servic
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_surface.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 import 'package:varian/features/canvas/state/selection_provider.dart';
+import 'package:varian/features/canvas/state/tool_provider.dart';
 import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
 import 'package:varian/features/canvas/utils/canvas_image_cache.dart';
+import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
 import 'package:varian/features/drawing_paper/domain/models/feather_3d_scene.dart';
 import 'package:varian/features/drawing_paper/domain/services/feather_3d_exporter.dart';
 import 'package:varian/features/drawing_paper/presentation/studio/feather_3d_canvas.dart';
@@ -287,6 +290,243 @@ void main() {
           );
           expect(find.byType(Feather3DCanvasWidget), findsOneWidget);
         }
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    test(
+      'preserves studioBrushName and engineConfigJson through JSON and mirror',
+      () {
+        final preset = BrushStudioConfig.builtInPresets.first;
+        final stroke = Feather3DStroke(
+          id: 'brush_meta_1',
+          layerId: 'layer_1',
+          color: const Color(0xFFE11D48),
+          baseWidth: 0.14,
+          studioBrushName: StudioBrushCategory.calligraphyNib.name,
+          engineConfigJson: preset.toJson(),
+          points: const [
+            Feather3DStrokePoint(position: Vec3(-0.5, 0.8, 0.0)),
+            Feather3DStrokePoint(position: Vec3(0.6, 1.2, 0.2)),
+          ],
+        );
+
+        expect(stroke.exportsAsCalligraphyRibbon, isTrue);
+        final mirrored = stroke.mirrored(mirrorX: true);
+        expect(mirrored.studioBrushName, stroke.studioBrushName);
+        expect(mirrored.engineConfigJson?['id'], preset.id);
+
+        final roundTrip = Feather3DStroke.fromJson(stroke.toJson());
+        expect(roundTrip.studioBrushName, stroke.studioBrushName);
+        expect(roundTrip.engineConfigJson?['id'], preset.id);
+      },
+    );
+
+    test(
+      'renders visibly distinct 3D ink across different Krita and engine brush types',
+      () async {
+        Future<Uint8List> renderStrokePixels(Feather3DStroke stroke) async {
+          final scene = Feather3DSceneData(
+            showFloorGrid: false,
+            showGuideWireframe: false,
+            floorShadowEnabled: false,
+            strokes: [stroke],
+          );
+          final recorder = ui.PictureRecorder();
+          final canvas = Canvas(recorder);
+          const size = Size(240, 180);
+          Feather3DScenePainter(
+            scene: scene,
+            isDark: false,
+            accentColor: const Color(0xFF4F6EF7),
+            textColor: const Color(0xFF0F172A),
+            mutedColor: const Color(0xFF64748B),
+            compactCardPreview: true,
+          ).paint(canvas, size);
+          final picture = recorder.endRecording();
+          final image = await picture.toImage(
+            size.width.toInt(),
+            size.height.toInt(),
+          );
+          final bytes = await image.toByteData(
+            format: ui.ImageByteFormat.rawRgba,
+          );
+          image.dispose();
+          picture.dispose();
+          return bytes!.buffer.asUint8List();
+        }
+
+        const pts = [
+          Feather3DStrokePoint(position: Vec3(-1.2, 0.3, 0.0)),
+          Feather3DStrokePoint(position: Vec3(-0.4, 0.9, 0.2)),
+          Feather3DStrokePoint(position: Vec3(0.4, 0.5, -0.1)),
+          Feather3DStrokePoint(position: Vec3(1.2, 1.1, 0.1)),
+        ];
+
+        final inkBytes = await renderStrokePixels(
+          Feather3DStroke(
+            id: 'cmp_ink',
+            layerId: 'layer_1',
+            color: const Color(0xFF1D4ED8),
+            baseWidth: 0.16,
+            studioBrushName: StudioBrushCategory.inkPen.name,
+            points: pts,
+          ),
+        );
+        final rainbowBytes = await renderStrokePixels(
+          Feather3DStroke(
+            id: 'cmp_rainbow',
+            layerId: 'layer_1',
+            color: const Color(0xFF1D4ED8),
+            baseWidth: 0.16,
+            studioBrushName: StudioBrushCategory.fxRainbow.name,
+            points: pts,
+          ),
+        );
+        final watercolorBytes = await renderStrokePixels(
+          Feather3DStroke(
+            id: 'cmp_watercolor',
+            layerId: 'layer_1',
+            color: const Color(0xFF1D4ED8),
+            baseWidth: 0.16,
+            studioBrushName: StudioBrushCategory.watercolor.name,
+            points: pts,
+          ),
+        );
+        final sparkleBytes = await renderStrokePixels(
+          Feather3DStroke(
+            id: 'cmp_sparkles',
+            layerId: 'layer_1',
+            color: const Color(0xFF1D4ED8),
+            baseWidth: 0.16,
+            studioBrushName: StudioBrushCategory.stampSparkles.name,
+            points: pts,
+          ),
+        );
+        final enginePreset = BrushStudioConfig.builtInPresets.first;
+        final engineBytes = await renderStrokePixels(
+          Feather3DStroke(
+            id: 'cmp_engine',
+            layerId: 'layer_1',
+            color: const Color(0xFF1D4ED8),
+            baseWidth: 0.16,
+            studioBrushName: StudioBrushCategory.gPen.name,
+            engineConfigJson: enginePreset.toJson(),
+            points: pts,
+          ),
+        );
+
+        int diffPixels(Uint8List a, Uint8List b) {
+          var diffs = 0;
+          for (var i = 0; i < a.length; i += 4) {
+            if ((a[i] - b[i]).abs() > 4 ||
+                (a[i + 1] - b[i + 1]).abs() > 4 ||
+                (a[i + 2] - b[i + 2]).abs() > 4) {
+              diffs++;
+            }
+          }
+          return diffs;
+        }
+
+        expect(diffPixels(inkBytes, rainbowBytes), greaterThan(80));
+        expect(diffPixels(inkBytes, watercolorBytes), greaterThan(80));
+        expect(diffPixels(inkBytes, sparkleBytes), greaterThan(80));
+        expect(diffPixels(inkBytes, engineBytes), greaterThan(40));
+      },
+    );
+
+    testWidgets(
+      'switching brush types in Drawing Studio records each distinct brush on 3D strokes',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: testApp(
+              const CanvasEditorSurface(
+                projectId: 'feather-3d-brush-switch-test',
+                services: CanvasEditorServices.embedded,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await selectWorkspaceStudio(tester, WorkspaceStudioMode.drawing);
+        await tester.pumpAndSettle();
+
+        final surfaceRect = tester.getRect(
+          find.byKey(const ValueKey('feather-3d-canvas-surface')),
+        );
+
+        // Draw stroke 1 with Watercolor Wash.
+        container
+            .read(activeBrushConfigProvider.notifier)
+            .setBrushType(BrushType.watercolor);
+        await tester.pumpAndSettle();
+        final g1 = await tester.startGesture(
+          surfaceRect.center + const Offset(-60, -20),
+        );
+        await g1.moveTo(surfaceRect.center + const Offset(20, -20));
+        await g1.up();
+        await tester.pumpAndSettle();
+
+        // Draw stroke 2 with Charcoal Rock Soft.
+        container
+            .read(activeBrushConfigProvider.notifier)
+            .setBrushType(BrushType.charcoalSoft);
+        await tester.pumpAndSettle();
+        final g2 = await tester.startGesture(
+          surfaceRect.center + const Offset(-60, 20),
+        );
+        await g2.moveTo(surfaceRect.center + const Offset(20, 20));
+        await g2.up();
+        await tester.pumpAndSettle();
+
+        // Draw stroke 3 with a Brush Studio engine preset.
+        final enginePreset = BrushStudioConfig.builtInPresets.first;
+        container
+            .read(activeBrushConfigProvider.notifier)
+            .setBrushEngineConfig(enginePreset);
+        await tester.pumpAndSettle();
+        final g3 = await tester.startGesture(
+          surfaceRect.center + const Offset(-60, 60),
+        );
+        await g3.moveTo(surfaceRect.center + const Offset(20, 60));
+        await g3.up();
+        await tester.pumpAndSettle();
+
+        // Exit to Canvas to inspect persisted strokes on the Paper Studio card.
+        await tester.tap(find.byKey(const ValueKey('right-studio-tab-studio')));
+        await tester.pumpAndSettle();
+        final exitBtn = find.byKey(
+          const ValueKey('inline-studio-view-on-canvas'),
+        );
+        await tester.ensureVisible(exitBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(exitBtn);
+        await tester.pumpAndSettle();
+
+        final paperNode = container
+            .read(documentNodesProvider)
+            .singleWhere((n) => n.type == NodeType.drawingPaper);
+        final strokes =
+            (paperNode.payload as DrawingPaperPayload).scene3d.strokes;
+        expect(strokes, hasLength(3));
+        expect(strokes[0].studioBrushName, StudioBrushCategory.watercolor.name);
+        expect(strokes[0].engineConfigJson, isNull);
+        expect(
+          strokes[1].studioBrushName,
+          StudioBrushCategory.charcoalSoft.name,
+        );
+        expect(strokes[1].engineConfigJson, isNull);
+        expect(strokes[2].engineConfigJson?['id'], enginePreset.id);
         expect(tester.takeException(), isNull);
       },
     );

@@ -411,6 +411,8 @@ class Feather3DStroke {
   final double baseWidth;
   final double opacity;
   final Feather3DBrushStyle brushStyle;
+  final String? studioBrushName;
+  final Map<String, dynamic>? engineConfigJson;
   final List<Feather3DStrokePoint> points;
 
   const Feather3DStroke({
@@ -420,8 +422,39 @@ class Feather3DStroke {
     required this.baseWidth,
     this.opacity = 1.0,
     this.brushStyle = Feather3DBrushStyle.smoothTube,
+    this.studioBrushName,
+    this.engineConfigJson,
     required this.points,
   });
+
+  static const Set<String> _flatBrushNames = {
+    'marker',
+    'markerDry',
+    'highlighter',
+    'bristlesFlat',
+    'bristlesFlatRough',
+    'bristlesGlaze',
+    'dryRoller',
+    'waxCrayon',
+    'oilPastel',
+  };
+
+  static const Set<String> _calligraphyBrushNames = {
+    'calligraphyNib',
+    'quillFeather',
+    'wetKnife',
+    'blenderKnife',
+    'pencilTilted',
+  };
+
+  bool get exportsAsFlatRibbon =>
+      brushStyle == Feather3DBrushStyle.flatRibbon ||
+      (studioBrushName != null && _flatBrushNames.contains(studioBrushName));
+
+  bool get exportsAsCalligraphyRibbon =>
+      brushStyle == Feather3DBrushStyle.calligraphy ||
+      (studioBrushName != null &&
+          _calligraphyBrushNames.contains(studioBrushName));
 
   Feather3DStroke mirrored({bool mirrorX = false, bool mirrorZ = false}) {
     final sx = mirrorX ? -1.0 : 1.0;
@@ -433,6 +466,8 @@ class Feather3DStroke {
       baseWidth: baseWidth,
       opacity: opacity,
       brushStyle: brushStyle,
+      studioBrushName: studioBrushName,
+      engineConfigJson: engineConfigJson,
       points: [
         for (final pt in points)
           Feather3DStrokePoint(
@@ -455,6 +490,8 @@ class Feather3DStroke {
     double? baseWidth,
     double? opacity,
     Feather3DBrushStyle? brushStyle,
+    String? studioBrushName,
+    Map<String, dynamic>? engineConfigJson,
     List<Feather3DStrokePoint>? points,
   }) => Feather3DStroke(
     id: id ?? this.id,
@@ -463,6 +500,8 @@ class Feather3DStroke {
     baseWidth: baseWidth ?? this.baseWidth,
     opacity: opacity ?? this.opacity,
     brushStyle: brushStyle ?? this.brushStyle,
+    studioBrushName: studioBrushName ?? this.studioBrushName,
+    engineConfigJson: engineConfigJson ?? this.engineConfigJson,
     points: points ?? this.points,
   );
 
@@ -473,6 +512,8 @@ class Feather3DStroke {
     'baseWidth': baseWidth,
     'opacity': opacity,
     'brushStyle': brushStyle.name,
+    if (studioBrushName != null) 'studioBrushName': studioBrushName,
+    if (engineConfigJson != null) 'engineConfigJson': engineConfigJson,
     'points': points.map((p) => p.toJson()).toList(growable: false),
   };
 
@@ -487,6 +528,7 @@ class Feather3DStroke {
       );
     }
     final rawPoints = raw['points'] as List<dynamic>? ?? const [];
+    final rawEngine = raw['engineConfigJson'];
     return Feather3DStroke(
       id: raw['id'] as String? ?? 'stroke',
       layerId: raw['layerId'] as String? ?? 'layer_0',
@@ -497,6 +539,10 @@ class Feather3DStroke {
       ),
       opacity: ((raw['opacity'] as num?)?.toDouble() ?? 1.0).clamp(0.05, 1.0),
       brushStyle: Feather3DBrushStyle.fromName(raw['brushStyle'] as String?),
+      studioBrushName: raw['studioBrushName'] as String?,
+      engineConfigJson: rawEngine is Map
+          ? Map<String, dynamic>.from(rawEngine)
+          : null,
       points: rawPoints
           .map(Feather3DStrokePoint.fromJson)
           .toList(growable: false),

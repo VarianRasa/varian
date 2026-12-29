@@ -10,8 +10,12 @@ import 'package:uuid/uuid.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
+import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
 import 'package:varian/features/drawing_paper/domain/models/feather_3d_scene.dart';
+import 'package:varian/features/drawing_paper/domain/models/krita_brush_catalog.dart';
+import 'package:varian/features/drawing_paper/domain/services/brush_engines/unified_brush_engine.dart';
 import 'package:varian/features/drawing_paper/domain/services/feather_3d_exporter.dart';
+import 'package:varian/features/drawing_paper/domain/services/krita_brush_engine.dart';
 import 'package:varian/features/drawing_paper/state/drawing_paper_provider.dart';
 import 'package:varian/features/export/data/export_file_saver.dart';
 
@@ -431,6 +435,60 @@ class Feather3DScenePainter extends CustomPainter {
     }
   }
 
+  static final Map<String, StudioBrushCategory> _studioBrushByName = {
+    for (final brush in StudioBrushCategory.values) brush.name: brush,
+  };
+
+  static const Set<StudioBrushCategory> _glossyTubeBrushes = {
+    StudioBrushCategory.inkPen,
+    StudioBrushCategory.basicSize,
+    StudioBrushCategory.gPen,
+    StudioBrushCategory.maruPen,
+    StudioBrushCategory.inkPrecision,
+  };
+
+  static const Set<StudioBrushCategory> _unshadedVividBrushes = {
+    StudioBrushCategory.fxRainbow,
+    StudioBrushCategory.fxGlow,
+    StudioBrushCategory.highlighter,
+  };
+
+  Color _shadeColor3D({
+    required Color baseColor,
+    required Vec3 avgNormal,
+    required double avgDepth,
+    required Feather3DCameraState cam,
+    required Vec3 lightDir,
+    required Color fogColor,
+    bool preserveVividColor = false,
+  }) {
+    var segColor = baseColor;
+    if (scene.lightingEnabled && !preserveVividColor) {
+      final n = avgNormal.normalized();
+      final ndl = n.lengthSquared > 0.1
+          ? (n.dot(lightDir) * 0.5 + 0.5).clamp(0.0, 1.0)
+          : 0.72;
+      if (ndl > 0.6) {
+        segColor = Color.lerp(segColor, Colors.white, (ndl - 0.6) * 0.24)!;
+      } else {
+        segColor = Color.lerp(
+          segColor,
+          const Color(0xFF08124F),
+          (0.6 - ndl) * 0.28,
+        )!;
+      }
+    }
+    if (scene.postFx == Feather3DPostFx.depthFog) {
+      final fogFactor =
+          ((avgDepth - cam.distance * 0.75) / (cam.distance * 1.35)).clamp(
+            0.0,
+            0.72,
+          );
+      segColor = Color.lerp(segColor, fogColor, fogFactor)!;
+    }
+    return segColor;
+  }
+
   void _paintStrokes3D(
     Canvas canvas,
     Size size,
@@ -439,7 +497,7 @@ class Feather3DScenePainter extends CustomPainter {
   ) {
     final lightDir = const Vec3(0.45, 0.78, 0.42).normalized();
     final fogColor = isDark ? const Color(0xFF15203C) : const Color(0xFFE7EEF9);
-    final segments = <_Projected3DSegment>[];
+    final items = <_Projected3DDrawItem>[];
 
     for (final stroke in strokes) {
       final layerAlpha = (layerOpacities?[stroke.layerId] ?? 1.0).clamp(
@@ -449,6 +507,31 @@ class Feather3DScenePainter extends CustomPainter {
       final totalAlpha = (stroke.opacity * layerAlpha).clamp(0.0, 1.0);
       if (totalAlpha <= 0.01 || stroke.points.isEmpty) continue;
 
+      final studioBrush = stroke.studioBrushName != null
+          ? _studioBrushByName[stroke.studioBrushName!]
+          : null;
+      final engineConfig = stroke.engineConfigJson != null
+          ? BrushStudioConfig.fromStoredStroke(stroke.engineConfigJson)
+          : null;
+
+      // Authentic per-brush ink rendering using Drawing Studio's Krita 5 and
+      // Unified (libmypaint / Hokusai / Saier / CapyCanvas / p5.brush) engines.
+      if (studioBrush != null || engineConfig != null) {
+        _collectProjectedBrushRuns(
+          items: items,
+          stroke: stroke,
+          studioBrush: studioBrush,
+          engineConfig: engineConfig,
+          totalAlpha: totalAlpha,
+          size: size,
+          cam: cam,
+          lightDir: lightDir,
+          fogColor: fogColor,
+        );
+        continue;
+      }
+
+      // Fallback for legacy 3D strokes without studio brush metadata.
       if (stroke.points.length == 1) {
         final p = stroke.points.first;
         final proj = cam.project(p.position, size);
@@ -457,7 +540,7 @@ class Feather3DScenePainter extends CustomPainter {
             1.5,
             80.0,
           );
-          segments.add(
+          items.add(
             _Projected3DSegment(
               a: proj.screen,
               b: proj.screen,
@@ -493,34 +576,16 @@ class Feather3DScenePainter extends CustomPainter {
           1.0,
           96.0,
         );
+        final segColor = _shadeColor3D(
+          baseColor: stroke.color,
+          avgNormal: p0.normal + p1.normal,
+          avgDepth: avgDepth,
+          cam: cam,
+          lightDir: lightDir,
+          fogColor: fogColor,
+        );
 
-        var segColor = stroke.color;
-        if (scene.lightingEnabled) {
-          final n = (p0.normal + p1.normal).normalized();
-          final ndl = n.lengthSquared > 0.1
-              ? (n.dot(lightDir) * 0.5 + 0.5).clamp(0.0, 1.0)
-              : 0.72;
-          if (ndl > 0.6) {
-            segColor = Color.lerp(segColor, Colors.white, (ndl - 0.6) * 0.28)!;
-          } else {
-            segColor = Color.lerp(
-              segColor,
-              const Color(0xFF08124F),
-              (0.6 - ndl) * 0.34,
-            )!;
-          }
-        }
-
-        if (scene.postFx == Feather3DPostFx.depthFog) {
-          final fogFactor =
-              ((avgDepth - cam.distance * 0.75) / (cam.distance * 1.35)).clamp(
-                0.0,
-                0.72,
-              );
-          segColor = Color.lerp(segColor, fogColor, fogFactor)!;
-        }
-
-        segments.add(
+        items.add(
           _Projected3DSegment(
             a: pr0.screen,
             b: pr1.screen,
@@ -535,69 +600,372 @@ class Feather3DScenePainter extends CustomPainter {
     }
 
     // Painter's algorithm: far -> near
-    segments.sort((x, y) => y.depth.compareTo(x.depth));
+    items.sort((x, y) => y.depth.compareTo(x.depth));
 
-    for (final seg in segments) {
-      if (scene.postFx == Feather3DPostFx.glow ||
-          seg.style == Feather3DBrushStyle.neonGlow) {
-        canvas.drawLine(
-          seg.a,
-          seg.b,
-          Paint()
-            ..color = seg.color.withValues(alpha: seg.color.a * 0.32)
-            ..strokeWidth = seg.width * 2.1
-            ..strokeCap = StrokeCap.round
-            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5.0),
-        );
+    for (final item in items) {
+      if (item is _Projected3DBrushRun) {
+        _paintProjectedBrushRun(canvas, item, fogColor);
+      } else if (item is _Projected3DSegment) {
+        _paintLegacySegment(canvas, item);
       }
+    }
+  }
 
-      if (scene.postFx == Feather3DPostFx.toonOutline ||
-          seg.style == Feather3DBrushStyle.toonInk) {
-        canvas.drawLine(
-          seg.a,
-          seg.b,
-          Paint()
-            ..color = const Color(
-              0xFF0B1222,
-            ).withValues(alpha: seg.color.a * 0.85)
-            ..strokeWidth = seg.width + 2.4
-            ..strokeCap = StrokeCap.round,
-        );
+  void _collectProjectedBrushRuns({
+    required List<_Projected3DDrawItem> items,
+    required Feather3DStroke stroke,
+    required StudioBrushCategory? studioBrush,
+    required BrushStudioConfig? engineConfig,
+    required double totalAlpha,
+    required Size size,
+    required Feather3DCameraState cam,
+    required Vec3 lightDir,
+    required Color fogColor,
+  }) {
+    final projectedPts = <(Projected3DPoint, Feather3DStrokePoint)?>[
+      for (final pt in stroke.points)
+        if (cam.project(pt.position, size) case final proj?)
+          (proj, pt)
+        else
+          null,
+    ];
+
+    final preserveVivid =
+        studioBrush != null && _unshadedVividBrushes.contains(studioBrush);
+
+    var runIndex = 0;
+    var current = <(Projected3DPoint, Feather3DStrokePoint)>[];
+    var minRunDepth = double.infinity;
+    var maxRunDepth = double.negativeInfinity;
+
+    void flushRun() {
+      if (current.isEmpty) return;
+      var depthSum = 0.0;
+      var scaleSum = 0.0;
+      var pressureSum = 0.0;
+      var nx = 0.0;
+      var ny = 0.0;
+      var nz = 0.0;
+      for (final (proj, src) in current) {
+        depthSum += proj.depth;
+        scaleSum += proj.scale;
+        pressureSum += src.pressure;
+        nx += src.normal.x;
+        ny += src.normal.y;
+        nz += src.normal.z;
       }
+      final n = current.length;
+      final avgDepth = depthSum / n;
+      final avgScale = scaleSum / n;
+      final avgPressure = pressureSum / n;
+      final screenW = (stroke.baseWidth * avgPressure * avgScale).clamp(
+        1.2,
+        110.0,
+      );
+      final shaded = _shadeColor3D(
+        baseColor: stroke.color,
+        avgNormal: Vec3(nx, ny, nz),
+        avgDepth: avgDepth,
+        cam: cam,
+        lightDir: lightDir,
+        fogColor: fogColor,
+        preserveVividColor: preserveVivid,
+      );
+      items.add(
+        _Projected3DBrushRun(
+          strokeId: '${stroke.id}_r$runIndex',
+          points: [for (final (proj, _) in current) proj.screen],
+          pressures: [for (final (_, src) in current) src.pressure],
+          depth: avgDepth,
+          width: screenW,
+          color: shaded,
+          alpha: totalAlpha,
+          style: stroke.brushStyle,
+          studioBrush: studioBrush,
+          engineConfig: engineConfig,
+        ),
+      );
+      runIndex++;
+    }
 
-      if (seg.isDot) {
-        canvas.drawCircle(seg.a, seg.width * 0.5, Paint()..color = seg.color);
+    for (final entry in projectedPts) {
+      if (entry == null) {
+        flushRun();
+        current = [];
+        minRunDepth = double.infinity;
+        maxRunDepth = double.negativeInfinity;
         continue;
       }
+      final d = entry.$1.depth;
+      current.add(entry);
+      if (d < minRunDepth) minRunDepth = d;
+      if (d > maxRunDepth) maxRunDepth = d;
 
-      final strokeCap =
-          seg.style == Feather3DBrushStyle.flatRibbon ||
-              seg.style == Feather3DBrushStyle.calligraphy
-          ? StrokeCap.square
-          : StrokeCap.round;
+      // Split long strokes that curve across 3D depth (e.g. wrapped on a sphere)
+      // so far and near arcs sort accurately without breaking brush continuity.
+      if (current.length >= 18 && (maxRunDepth - minRunDepth) > 0.4) {
+        flushRun();
+        current = [entry];
+        minRunDepth = d;
+        maxRunDepth = d;
+      }
+    }
+    flushRun();
+  }
 
+  Path _buildSmoothPath(List<Offset> points) {
+    final path = Path()..moveTo(points.first.dx, points.first.dy);
+    if (points.length == 2) {
+      path.lineTo(points.last.dx, points.last.dy);
+    } else {
+      for (var i = 0; i < points.length - 1; i++) {
+        final p0 = points[i];
+        final p1 = points[i + 1];
+        path.quadraticBezierTo(
+          p0.dx,
+          p0.dy,
+          (p0.dx + p1.dx) * 0.5,
+          (p0.dy + p1.dy) * 0.5,
+        );
+      }
+      path.lineTo(points.last.dx, points.last.dy);
+    }
+    return path;
+  }
+
+  void _paintProjectedBrushRun(
+    Canvas canvas,
+    _Projected3DBrushRun run,
+    Color paperBg,
+  ) {
+    final pts = run.points;
+    if (pts.isEmpty) return;
+
+    final effectiveColor = run.color.withValues(alpha: run.alpha);
+    final isSingleDot =
+        pts.length == 1 || pts.every((p) => (p - pts.first).distance < 0.5);
+
+    if (isSingleDot) {
+      if (run.engineConfig != null) {
+        final drawingStroke = DrawingStroke(
+          id: run.strokeId,
+          brush: run.studioBrush ?? StudioBrushCategory.gPen,
+          color: run.color,
+          size: run.width,
+          opacity: run.alpha,
+          points: [
+            DrawingStrokePoint(
+              x: pts.first.dx,
+              y: pts.first.dy,
+              pressure: run.pressures.first.clamp(0.1, 1.0),
+              timestamp: 0,
+            ),
+          ],
+        );
+        UnifiedBrushEngine.paintStroke(
+          canvas,
+          drawingStroke,
+          run.engineConfig!,
+          paperColor: paperBg,
+          layerOpacity: 1.0,
+        );
+      } else if (run.studioBrush != null) {
+        KritaBrushEngine.paintDot(
+          canvas,
+          center: pts.first,
+          brush: run.studioBrush!,
+          color: effectiveColor,
+          size: run.width,
+        );
+      }
+      return;
+    }
+
+    final path = _buildSmoothPath(pts);
+
+    // Optional 3D Post-FX glow / toon outline under-passes.
+    if (scene.postFx == Feather3DPostFx.glow ||
+        run.style == Feather3DBrushStyle.neonGlow) {
+      canvas.drawPath(
+        path,
+        Paint()
+          ..isAntiAlias = true
+          ..style = PaintingStyle.stroke
+          ..color = effectiveColor.withValues(alpha: effectiveColor.a * 0.34)
+          ..strokeWidth = run.width * 2.1
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5.0),
+      );
+    }
+
+    if (scene.postFx == Feather3DPostFx.toonOutline ||
+        run.style == Feather3DBrushStyle.toonInk) {
+      canvas.drawPath(
+        path,
+        Paint()
+          ..isAntiAlias = true
+          ..style = PaintingStyle.stroke
+          ..color = const Color(
+            0xFF0B1222,
+          ).withValues(alpha: effectiveColor.a * 0.85)
+          ..strokeWidth = run.width + 2.4
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
+      );
+    }
+
+    if (run.engineConfig != null) {
+      final strokePts = <DrawingStrokePoint>[];
+      for (var i = 0; i < pts.length; i++) {
+        final p = pts[i];
+        final prev = i > 0 ? pts[i - 1] : p;
+        final next = i + 1 < pts.length ? pts[i + 1] : p;
+        final dir = next - prev;
+        final azimuth = dir.distanceSquared > 1e-4
+            ? math.atan2(dir.dy, dir.dx)
+            : 0.0;
+        strokePts.add(
+          DrawingStrokePoint(
+            x: p.dx,
+            y: p.dy,
+            pressure: run.pressures[i].clamp(0.08, 1.0),
+            tilt: 0.25,
+            azimuth: azimuth,
+            timestamp: i * 16,
+          ),
+        );
+      }
+      final drawingStroke = DrawingStroke(
+        id: run.strokeId,
+        brush: run.studioBrush ?? StudioBrushCategory.gPen,
+        color: run.color,
+        size: run.width,
+        opacity: run.alpha,
+        points: strokePts,
+      );
+      final isolateBlend =
+          run.engineConfig!.engine == BrushEngineKind.p5brush &&
+          run.engineConfig!.p5.tipType == P5TipType.marker &&
+          run.engineConfig!.p5.blend;
+      if (isolateBlend) {
+        final bounds = DrawingStroke.boundsOf(pts).inflate(run.width * 2.5);
+        canvas.saveLayer(bounds, Paint());
+      }
+      UnifiedBrushEngine.paintStroke(
+        canvas,
+        drawingStroke,
+        run.engineConfig!,
+        paperColor: paperBg,
+        layerOpacity: 1.0,
+      );
+      if (isolateBlend) {
+        canvas.restore();
+      }
+      return;
+    }
+
+    if (run.style == Feather3DBrushStyle.dotted) {
+      for (final pt in pts) {
+        KritaBrushEngine.paintDot(
+          canvas,
+          center: pt,
+          brush: run.studioBrush!,
+          color: effectiveColor,
+          size: run.width * 0.9,
+        );
+      }
+      return;
+    }
+
+    KritaBrushEngine.paintPath(
+      canvas,
+      path,
+      brush: run.studioBrush!,
+      color: effectiveColor,
+      strokeWidth: run.width,
+    );
+
+    // Subtle tubular 3D specular highlight only for smooth round ink pens so
+    // textured, watercolor, charcoal, bristle, stamp, and pixel brushes keep
+    // their exact authentic ink surface.
+    if (run.style == Feather3DBrushStyle.smoothTube &&
+        scene.lightingEnabled &&
+        run.width >= 4.0 &&
+        _glossyTubeBrushes.contains(run.studioBrush)) {
+      final offset = Offset(-run.width * 0.12, -run.width * 0.12);
+      canvas.drawPath(
+        path.shift(offset),
+        Paint()
+          ..isAntiAlias = true
+          ..style = PaintingStyle.stroke
+          ..color = Colors.white.withValues(alpha: effectiveColor.a * 0.22)
+          ..strokeWidth = (run.width * 0.26).clamp(0.8, 10.0)
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
+      );
+    }
+  }
+
+  void _paintLegacySegment(Canvas canvas, _Projected3DSegment seg) {
+    if (scene.postFx == Feather3DPostFx.glow ||
+        seg.style == Feather3DBrushStyle.neonGlow) {
       canvas.drawLine(
         seg.a,
         seg.b,
         Paint()
-          ..color = seg.color
-          ..strokeWidth = seg.width
-          ..strokeCap = strokeCap,
+          ..color = seg.color.withValues(alpha: seg.color.a * 0.32)
+          ..strokeWidth = seg.width * 2.1
+          ..strokeCap = StrokeCap.round
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5.0),
       );
+    }
 
-      // Subtle tubular studio catchlight core for smoothTube brushes.
-      if (seg.style == Feather3DBrushStyle.smoothTube &&
-          scene.lightingEnabled &&
-          seg.width >= 3.5) {
-        canvas.drawLine(
-          seg.a - Offset(seg.width * 0.12, seg.width * 0.12),
-          seg.b - Offset(seg.width * 0.12, seg.width * 0.12),
-          Paint()
-            ..color = Colors.white.withValues(alpha: seg.color.a * 0.24)
-            ..strokeWidth = (seg.width * 0.28).clamp(0.8, 12.0)
-            ..strokeCap = StrokeCap.round,
-        );
-      }
+    if (scene.postFx == Feather3DPostFx.toonOutline ||
+        seg.style == Feather3DBrushStyle.toonInk) {
+      canvas.drawLine(
+        seg.a,
+        seg.b,
+        Paint()
+          ..color = const Color(
+            0xFF0B1222,
+          ).withValues(alpha: seg.color.a * 0.85)
+          ..strokeWidth = seg.width + 2.4
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+
+    if (seg.isDot) {
+      canvas.drawCircle(seg.a, seg.width * 0.5, Paint()..color = seg.color);
+      return;
+    }
+
+    final strokeCap =
+        seg.style == Feather3DBrushStyle.flatRibbon ||
+            seg.style == Feather3DBrushStyle.calligraphy
+        ? StrokeCap.square
+        : StrokeCap.round;
+
+    canvas.drawLine(
+      seg.a,
+      seg.b,
+      Paint()
+        ..color = seg.color
+        ..strokeWidth = seg.width
+        ..strokeCap = strokeCap,
+    );
+
+    if (seg.style == Feather3DBrushStyle.smoothTube &&
+        scene.lightingEnabled &&
+        seg.width >= 3.5) {
+      canvas.drawLine(
+        seg.a - Offset(seg.width * 0.12, seg.width * 0.12),
+        seg.b - Offset(seg.width * 0.12, seg.width * 0.12),
+        Paint()
+          ..color = Colors.white.withValues(alpha: seg.color.a * 0.24)
+          ..strokeWidth = (seg.width * 0.28).clamp(0.8, 12.0)
+          ..strokeCap = StrokeCap.round,
+      );
     }
   }
 
@@ -727,16 +1095,48 @@ class Feather3DScenePainter extends CustomPainter {
       oldDelegate.visibleLayerIds != visibleLayerIds;
 }
 
-class _Projected3DSegment {
+sealed class _Projected3DDrawItem {
+  double get depth;
+}
+
+class _Projected3DBrushRun extends _Projected3DDrawItem {
+  final String strokeId;
+  final List<Offset> points;
+  final List<double> pressures;
+  @override
+  final double depth;
+  final double width;
+  final Color color;
+  final double alpha;
+  final Feather3DBrushStyle style;
+  final StudioBrushCategory? studioBrush;
+  final BrushStudioConfig? engineConfig;
+
+  _Projected3DBrushRun({
+    required this.strokeId,
+    required this.points,
+    required this.pressures,
+    required this.depth,
+    required this.width,
+    required this.color,
+    required this.alpha,
+    required this.style,
+    this.studioBrush,
+    this.engineConfig,
+  });
+}
+
+class _Projected3DSegment extends _Projected3DDrawItem {
   final Offset a;
   final Offset b;
+  @override
   final double depth;
   final double width;
   final Color color;
   final Feather3DBrushStyle style;
   final bool isDot;
 
-  const _Projected3DSegment({
+  _Projected3DSegment({
     required this.a,
     required this.b,
     required this.depth,
@@ -864,7 +1264,7 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
   }
 
   double _strokeWidthWorld(DrawingStudioState state) =>
-      (state.brushSize / 180.0).clamp(0.015, 0.55);
+      (state.brushSize / 100.0).clamp(0.015, 0.85);
 
   void _handlePointerDown(PointerDownEvent event, Size viewportSize) {
     _stopSequence();
@@ -890,7 +1290,8 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
       return;
     }
 
-    if (state.activeTool == StudioTool.eraser) {
+    if (state.activeTool == StudioTool.eraser ||
+        KritaBrushCatalog.isStudioEraser(state.activeBrush)) {
       setState(() => _erasing = true);
       _eraseNearScreen(event.localPosition, viewportSize);
       return;
@@ -1003,6 +1404,8 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
         baseWidth: _strokeWidthWorld(state),
         opacity: state.brushOpacity,
         brushStyle: scene.activeBrushStyle,
+        studioBrushName: state.activeBrush.name,
+        engineConfigJson: state.activeEngineConfig?.toJson(),
         points: List<Feather3DStrokePoint>.of(_activePoints),
       );
       final toAdd = <Feather3DStroke>[baseStroke];
@@ -1217,6 +1620,8 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
         baseWidth: _strokeWidthWorld(state),
         opacity: state.brushOpacity,
         brushStyle: scene.activeBrushStyle,
+        studioBrushName: state.activeBrush.name,
+        engineConfigJson: state.activeEngineConfig?.toJson(),
         points: _activePoints,
       );
       liveStrokes.add(live);

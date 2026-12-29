@@ -858,9 +858,26 @@ class StudioInlineRightStudioTab extends ConsumerWidget {
                   variant: scene3d.activeBrushStyle == style
                       ? UiButtonVariant.primary
                       : UiButtonVariant.outline,
-                  onPressed: () => notifier.updateScene3d(
-                    (s) => s.copyWith(activeBrushStyle: style),
-                  ),
+                  onPressed: () {
+                    notifier.updateScene3d(
+                      (s) => s.copyWith(activeBrushStyle: style),
+                    );
+                    final linkedBrush = switch (style) {
+                      Feather3DBrushStyle.smoothTube => null,
+                      Feather3DBrushStyle.flatRibbon =>
+                        StudioBrushCategory.marker,
+                      Feather3DBrushStyle.calligraphy =>
+                        StudioBrushCategory.calligraphyNib,
+                      Feather3DBrushStyle.toonInk => StudioBrushCategory.gPen,
+                      Feather3DBrushStyle.neonGlow =>
+                        StudioBrushCategory.fxGlow,
+                      Feather3DBrushStyle.dotted =>
+                        StudioBrushCategory.screentoneBrush,
+                    };
+                    if (linkedBrush != null) {
+                      notifier.setBrush(linkedBrush);
+                    }
+                  },
                   child: Text(style.label),
                 ),
             ],

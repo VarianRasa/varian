@@ -59,12 +59,10 @@ abstract final class Feather3DExporter {
         continue;
       }
 
-      final segs = stroke.brushStyle == Feather3DBrushStyle.flatRibbon
-          ? 4
-          : radialSegments.clamp(4, 16);
-      final flatScale = stroke.brushStyle == Feather3DBrushStyle.flatRibbon
+      final segs = stroke.exportsAsFlatRibbon ? 4 : radialSegments.clamp(4, 16);
+      final flatScale = stroke.exportsAsFlatRibbon
           ? 0.28
-          : stroke.brushStyle == Feather3DBrushStyle.calligraphy
+          : stroke.exportsAsCalligraphyRibbon
           ? 0.42
           : 1.0;
 
