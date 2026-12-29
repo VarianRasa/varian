@@ -17,6 +17,8 @@ import 'document_edges_provider.dart';
 import '../../history/history_provider.dart';
 import '../commands/editor_commands.dart';
 import '../commands/command_replay.dart';
+import '../domain/shape_boolean_engine.dart';
+import '../domain/vector_path_editing.dart';
 import '../utils/align_engine.dart';
 import '../utils/auto_layout_engine.dart';
 import '../utils/connector_router.dart';
@@ -1610,17 +1612,24 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
             .where((node) => node.parentId == frame.id)
             .toList();
         if (children.isEmpty) continue;
-        final (_, updatedChildren) = AutoLayoutEngine.applyLayout(
+        final (updatedFrame, updatedChildren) = AutoLayoutEngine.applyLayout(
           frameNode: currentFrame,
           children: children,
         );
+        if (updatedFrame.width != currentFrame.width ||
+            updatedFrame.height != currentFrame.height ||
+            updatedFrame.x != currentFrame.x ||
+            updatedFrame.y != currentFrame.y) {
+          working[currentFrame.id] = updatedFrame;
+          changed = true;
+        }
         for (final updated in updatedChildren) {
           final original = working[updated.id];
           if (original == null ||
               (original.x == updated.x &&
                   original.y == updated.y &&
-                  (original.payload.effectiveStackiStyle.widthCss != '100%' ||
-                      original.width == updated.width))) {
+                  original.width == updated.width &&
+                  original.height == updated.height)) {
             continue;
           }
           working[updated.id] = updated;
@@ -2348,6 +2357,312 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
         childrenWithoutParent: updatedChildren,
       ),
     );
+  }
+
+  /// Wraps [nodeIds] in a new Figma-style Frame (optionally enabling Auto
+  /// Layout with inferred flow direction and gap). Used by Ctrl+Alt+G and
+  /// Shift+A.
+  String? wrapSelectionInFrame(
+    List<String> nodeIds, {
+    bool autoLayout = false,
+    Color? background,
+    Color? borderColor,
+  }) {
+    final targets = state
+        .where((n) => nodeIds.contains(n.id) && !n.locked)
+        .toList(growable: false);
+    if (targets.isEmpty) return null;
+
+    final sharedParents = targets.map((n) => n.parentId).toSet();
+    final sharedParentId = sharedParents.length == 1
+        ? sharedParents.first
+        : null;
+    final sharedPages = targets.map((n) => n.pageId).toSet();
+    final sharedPageId = sharedPages.length == 1 ? sharedPages.first : null;
+    final minZ = targets.map((n) => n.zIndex).reduce(math.min);
+
+    final inferred = AutoLayoutEngine.inferFromSelection(targets);
+    final rawBounds = AlignEngine.getSelectionBounds(targets);
+    final frameBounds = autoLayout ? inferred.bounds : rawBounds;
+    final frameId = const Uuid().v4();
+
+    final framePayload = autoLayout
+        ? FramePayload(
+            name: 'Frame',
+            background: background ?? const Color(0x00000000),
+            borderColor: borderColor ?? const Color(0xFF6366F1),
+            borderWidth: 0.0,
+            clipContent: false,
+            layoutDirection: inferred.direction,
+            flow: inferred.direction == AutoLayoutDirection.horizontal
+                ? FrameFlow.horizontal
+                : FrameFlow.vertical,
+            hasExplicitFlow: true,
+            itemSpacing: inferred.itemSpacing,
+            paddingLeft: inferred.paddingHorizontal,
+            paddingRight: inferred.paddingHorizontal,
+            paddingTop: inferred.paddingVertical,
+            paddingBottom: inferred.paddingVertical,
+            primaryAxisSizingMode: AutoLayoutSizingMode.hug,
+            counterAxisSizingMode: AutoLayoutSizingMode.hug,
+          )
+        : FramePayload(
+            name: 'Frame',
+            background: background ?? const Color(0xFFFFFFFF),
+            borderColor: borderColor ?? const Color(0xFFCBD5E1),
+            borderWidth: 1.0,
+            clipContent: true,
+          );
+
+    final frameNode = CanvasNode(
+      id: frameId,
+      type: NodeType.frame,
+      name: 'Frame',
+      x: frameBounds.left,
+      y: frameBounds.top,
+      width: math.max(24.0, frameBounds.width),
+      height: math.max(24.0, frameBounds.height),
+      zIndex: minZ - 1,
+      parentId: sharedParentId,
+      pageId: sharedPageId,
+      payload: framePayload,
+    );
+
+    final reparentedChildren = targets
+        .map((n) => n.copyWith(parentId: frameId))
+        .toList(growable: false);
+
+    final proposed = <CanvasNode>[
+      for (final n in state)
+        if (nodeIds.contains(n.id) && !n.locked)
+          n.copyWith(parentId: frameId)
+        else
+          n,
+      frameNode,
+    ];
+    final reflowed = autoLayout ? _reflowAutoLayoutState(proposed) : proposed;
+    final reflowedById = {for (final n in reflowed) n.id: n};
+    final finalFrame = reflowedById[frameId] ?? frameNode;
+    final finalChildren = reparentedChildren
+        .map((c) => reflowedById[c.id] ?? c)
+        .toList(growable: false);
+
+    final commands = <EditorCommand>[
+      CreateNodesCommand(nodes: [finalFrame]),
+      ReplaceNodesCommand(
+        label: autoLayout ? 'Add auto layout' : 'Frame selection',
+        beforeNodes: targets,
+        afterNodes: finalChildren,
+        beforeEdges: _ref.read(documentEdgesProvider),
+        afterEdges: _ref.read(documentEdgesProvider),
+      ),
+    ];
+    executeCommand(
+      CompositeEditorCommand(
+        label: autoLayout ? 'Add auto layout' : 'Frame selection',
+        commands: commands,
+      ),
+    );
+    return frameId;
+  }
+
+  /// Ungroups a Frame (Ctrl+Shift+G on a Frame), lifting its direct children
+  /// out to the Frame's parent and removing the Frame wrapper in one undo step.
+  List<String> ungroupFrame(String frameId) {
+    final frameNode = state
+        .where((n) => n.id == frameId && n.type == NodeType.frame && !n.locked)
+        .firstOrNull;
+    if (frameNode == null) return const [];
+
+    final children = state
+        .where((n) => n.parentId == frameId)
+        .toList(growable: false);
+    final lifted = children
+        .map((c) => c.copyWith(parentId: frameNode.parentId))
+        .toList(growable: false);
+    final connectedEdges = _ref
+        .read(documentEdgesProvider)
+        .where((e) => e.sourceNodeId == frameId || e.targetNodeId == frameId)
+        .toList(growable: false);
+
+    executeCommand(
+      DeleteNodeCommand(
+        [frameNode],
+        deletedEdges: connectedEdges,
+        updatedNodes: lifted,
+        originalUpdatedNodes: children,
+      ),
+    );
+    return lifted.map((c) => c.id).toList(growable: false);
+  }
+
+  /// Figma Shift+A behavior:
+  /// - Single Frame with Auto Layout active -> disable Auto Layout (Freeform).
+  /// - Single Frame in Freeform -> enable Auto Layout (inferred from children).
+  /// - Any non-Frame or multi-selection -> wrap in a new Auto Layout Frame.
+  List<String> toggleAutoLayoutOnSelection(List<String> nodeIds) {
+    final targets = state
+        .where((n) => nodeIds.contains(n.id) && !n.locked)
+        .toList(growable: false);
+    if (targets.isEmpty) return const [];
+
+    if (targets.length == 1 &&
+        targets.first.type == NodeType.frame &&
+        targets.first.payload is FramePayload) {
+      final frame = targets.first;
+      final payload = frame.payload as FramePayload;
+      final isActive = payload.effectiveFlow != FrameFlow.freeform;
+      if (isActive) {
+        updateNode(
+          frame.copyWith(
+            payload: payload.copyWith(
+              layoutDirection: AutoLayoutDirection.none,
+              flow: FrameFlow.freeform,
+              hasExplicitFlow: true,
+              layoutWrap: false,
+            ),
+          ),
+        );
+        return [frame.id];
+      }
+
+      final children = state
+          .where((n) => n.parentId == frame.id)
+          .toList(growable: false);
+      final inferred = AutoLayoutEngine.inferFromSelection(children);
+      final nextPayload = payload.copyWith(
+        layoutDirection: inferred.direction,
+        flow: inferred.direction == AutoLayoutDirection.horizontal
+            ? FrameFlow.horizontal
+            : FrameFlow.vertical,
+        hasExplicitFlow: true,
+        itemSpacing: children.length > 1 ? inferred.itemSpacing : 12.0,
+        paddingLeft: payload.paddingLeft == 0 ? 16.0 : payload.paddingLeft,
+        paddingRight: payload.paddingRight == 0 ? 16.0 : payload.paddingRight,
+        paddingTop: payload.paddingTop == 0 ? 16.0 : payload.paddingTop,
+        paddingBottom: payload.paddingBottom == 0
+            ? 16.0
+            : payload.paddingBottom,
+      );
+      final updatedFrame = frame.copyWith(payload: nextPayload);
+      final proposed = state
+          .map((n) => n.id == frame.id ? updatedFrame : n)
+          .toList(growable: false);
+      final reflowed = _reflowAutoLayoutState(proposed);
+      final changes = _nodeChanges(state, reflowed);
+      if (changes.isNotEmpty) {
+        executeCommand(
+          ReplaceNodesCommand(
+            label: 'Add auto layout',
+            beforeNodes: changes.map((c) => c.$1).toList(),
+            afterNodes: changes.map((c) => c.$2).toList(),
+            beforeEdges: _ref.read(documentEdgesProvider),
+            afterEdges: _ref.read(documentEdgesProvider),
+          ),
+        );
+      }
+      return [frame.id];
+    }
+
+    final wrappedId = wrapSelectionInFrame(nodeIds, autoLayout: true);
+    return wrappedId != null ? [wrappedId] : nodeIds;
+  }
+
+  /// Figma Resize to Fit: shrinks or expands [frameId] tightly around its
+  /// direct children (plus Auto Layout padding when active).
+  void resizeFrameToFit(String frameId) {
+    final frame = state
+        .where((n) => n.id == frameId && n.type == NodeType.frame && !n.locked)
+        .firstOrNull;
+    if (frame == null) return;
+    final children = state
+        .where((n) => n.parentId == frameId)
+        .toList(growable: false);
+    if (children.isEmpty) return;
+
+    final resized = AutoLayoutEngine.resizeFrameToFit(
+      frame: frame,
+      children: children,
+    );
+    if (resized.x == frame.x &&
+        resized.y == frame.y &&
+        resized.width == frame.width &&
+        resized.height == frame.height) {
+      return;
+    }
+    executeCommand(UpdateNodeCommand(oldNode: frame, newNode: resized));
+  }
+
+  /// Combines 2 or more selected closed Shapes or VectorPaths with Figma
+  /// Boolean Operations (Union, Subtract, Intersect, Exclude) in one undo step.
+  String? booleanCombineShapeNodes(
+    List<String> nodeIds,
+    VectorBooleanOperation operation,
+  ) {
+    final targets = state
+        .where((n) => nodeIds.contains(n.id))
+        .toList(growable: false);
+    final combined = ShapeBooleanEngine.booleanCombineNodes(targets, operation);
+    if (combined == null) return null;
+
+    final targetIdSet = targets.map((n) => n.id).toSet();
+    final connectedEdges = _ref
+        .read(documentEdgesProvider)
+        .where(
+          (e) =>
+              targetIdSet.contains(e.sourceNodeId) ||
+              targetIdSet.contains(e.targetNodeId),
+        )
+        .toList(growable: false);
+
+    executeCommand(
+      CompositeEditorCommand(
+        label: 'Boolean ${operation.name}',
+        commands: [
+          DeleteNodeCommand(targets, deletedEdges: connectedEdges),
+          CreateNodesCommand(nodes: [combined]),
+        ],
+      ),
+    );
+    return combined.id;
+  }
+
+  /// Flattens one or more selected closed Shapes into editable VectorPath nodes.
+  List<String> flattenShapesToVector(List<String> nodeIds) {
+    final targets = state
+        .where(
+          (n) =>
+              nodeIds.contains(n.id) &&
+              ShapeBooleanEngine.supportsBooleanNode(n) &&
+              n.type != NodeType.vectorPath,
+        )
+        .toList(growable: false);
+    if (targets.isEmpty) return const [];
+
+    final flattened = <CanvasNode>[];
+    final originals = <CanvasNode>[];
+    for (final node in targets) {
+      final vectorNode = ShapeBooleanEngine.flattenToVectorNode(
+        node,
+        newId: node.id,
+      );
+      if (vectorNode != null) {
+        originals.add(node);
+        flattened.add(vectorNode);
+      }
+    }
+    if (flattened.isEmpty) return const [];
+
+    executeCommand(
+      ReplaceNodesCommand(
+        label: 'Flatten to vector',
+        beforeNodes: originals,
+        afterNodes: flattened,
+        beforeEdges: _ref.read(documentEdgesProvider),
+        afterEdges: _ref.read(documentEdgesProvider),
+      ),
+    );
+    return flattened.map((n) => n.id).toList(growable: false);
   }
 
   List<String> duplicateNodes(List<String> ids) =>

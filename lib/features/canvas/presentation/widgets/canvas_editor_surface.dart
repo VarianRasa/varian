@@ -159,7 +159,11 @@ import 'package:varian/features/canvas/presentation/widgets/design_token_manager
 import 'package:varian/features/canvas/presentation/widgets/inline_file_card_widget.dart';
 import 'package:varian/features/media/inline_embed_card_widget.dart';
 import 'package:varian/features/media/media_size_presets.dart';
+import 'package:varian/features/canvas/domain/shape_boolean_engine.dart';
+import 'package:varian/features/canvas/presentation/widgets/floating_appearance_popover.dart'
+    show NodeAppearanceAdapter;
 import 'package:varian/features/canvas/utils/frame_presets.dart';
+import 'package:varian/features/canvas/utils/transform_engine.dart';
 import 'package:varian/features/components/domain/component_library.dart';
 import 'package:varian/features/components/presentation/component_library_dialog.dart';
 import 'package:varian/features/canvas/presentation/painters/canvas_painter.dart';
@@ -577,6 +581,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   CanvasNode? _vectorDragLatestNode;
   final CanvasNodePictureCache _nodePictureCache = CanvasNodePictureCache();
   Rect? _initialNodeBounds;
+  Offset? _resizeDragStartWorld;
   Offset? _fixedLineAnchor;
   Offset? _fixedCurveMidpointWorld;
   late CanvasEditorPanelController _panelController;
@@ -1473,13 +1478,19 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     );
   }
 
-  CanvasNode? _hitTestForSelection(Offset worldPosition) {
+  CanvasNode? _hitTestForSelection(
+    Offset worldPosition, {
+    bool forceDeepSelect = false,
+  }) {
     final nodes = _effectiveMotionNodes(
       _nodesOnActivePage(ref.read(documentNodesProvider)),
     );
     final preferences = ref.read(
       canvasSelectionPreferencesProvider(widget.projectId),
     );
+    final effectiveMode = forceDeepSelect
+        ? CanvasSelectionMode.deep
+        : preferences.mode;
     final isolateNodeId =
         preferences.isolateNodeId != null &&
             nodes.any((node) => node.id == preferences.isolateNodeId)
@@ -1489,13 +1500,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         _lastSelectionWorldPosition != null &&
         (_lastSelectionWorldPosition! - worldPosition).distance <= 6.0;
     final cycleIndex =
-        preferences.mode == CanvasSelectionMode.selectThrough && isSamePoint
+        effectiveMode == CanvasSelectionMode.selectThrough && isSamePoint
         ? _selectionCycleIndex + 1
         : 0;
     final hit = CanvasSelectionMath.pickAt(
       nodes,
       worldPosition,
-      mode: preferences.mode,
+      mode: effectiveMode,
       cycleIndex: cycleIndex,
       includeLocked: preferences.showLocked,
       includeHidden: preferences.showHidden,
@@ -1504,7 +1515,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       zoom: ref.read(viewportProvider).zoom,
     );
     _lastSelectionWorldPosition = worldPosition;
-    _selectionCycleIndex = preferences.mode == CanvasSelectionMode.selectThrough
+    _selectionCycleIndex = effectiveMode == CanvasSelectionMode.selectThrough
         ? cycleIndex
         : 0;
     _pointerDownSelectionNodeId = hit?.id;
@@ -6791,6 +6802,81 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       }
     }
 
+    // Figma Studio shortcuts (Shift+A Auto Layout, Shift+L Arrow, Shift+1/2/0
+    // Zoom, Shift+H/V Flip, Shift+Enter Parent, Tab/Shift+Tab Sibling,
+    // Ctrl+Alt+G Frame Selection, Ctrl+Alt+B Detach Instance,
+    // Ctrl+Shift+H/L Visibility/Lock, Ctrl+Alt+Shift+R Resize to Fit).
+    if (!primaryModifier && shift && !alt) {
+      if (key == LogicalKeyboardKey.keyA) {
+        _toggleAutoLayoutSelection();
+        return true;
+      }
+      if (key == LogicalKeyboardKey.keyL) {
+        ref.read(activeToolProvider.notifier).setTool(CanvasTool.arrow);
+        return true;
+      }
+      if (key == LogicalKeyboardKey.digit1 ||
+          key == LogicalKeyboardKey.numpad1) {
+        _zoomToCanvasContent();
+        return true;
+      }
+      if (key == LogicalKeyboardKey.digit2 ||
+          key == LogicalKeyboardKey.numpad2) {
+        _zoomToSelectionBounds();
+        return true;
+      }
+      if (key == LogicalKeyboardKey.digit0 ||
+          key == LogicalKeyboardKey.numpad0) {
+        _resetCanvasZoom();
+        return true;
+      }
+      if (key == LogicalKeyboardKey.keyH) {
+        _flipSelectedNodes(horizontal: true);
+        return true;
+      }
+      if (key == LogicalKeyboardKey.keyV) {
+        _flipSelectedNodes(vertical: true);
+        return true;
+      }
+      if (key == LogicalKeyboardKey.enter ||
+          key == LogicalKeyboardKey.numpadEnter) {
+        _selectParentOfSelection();
+        return true;
+      }
+      if (key == LogicalKeyboardKey.tab) {
+        if (_cycleSiblingSelection(reverse: true)) return true;
+      }
+    }
+    if (!primaryModifier && !shift && !alt && key == LogicalKeyboardKey.tab) {
+      if (_cycleSiblingSelection(reverse: false)) return true;
+    }
+    if (primaryModifier && alt && !shift && key == LogicalKeyboardKey.keyG) {
+      _frameSelection();
+      return true;
+    }
+    if (primaryModifier && alt && !shift && key == LogicalKeyboardKey.keyB) {
+      _detachSelectedComponentInstances();
+      return true;
+    }
+    if (primaryModifier && alt && shift && key == LogicalKeyboardKey.keyR) {
+      _resizeSelectedFrameToFit();
+      return true;
+    }
+    if (primaryModifier && shift && !alt && key == LogicalKeyboardKey.keyH) {
+      final ids = ref.read(selectionProvider).toList();
+      if (ids.isNotEmpty && _canMutateCanvas && !_stackiInspectBlocksMutation) {
+        ref.read(documentNodesProvider.notifier).toggleVisibility(ids);
+      }
+      return true;
+    }
+    if (primaryModifier && shift && !alt && key == LogicalKeyboardKey.keyL) {
+      final ids = ref.read(selectionProvider).toList();
+      if (ids.isNotEmpty && _canMutateCanvas && !_stackiInspectBlocksMutation) {
+        ref.read(documentNodesProvider.notifier).toggleLock(ids);
+      }
+      return true;
+    }
+
     if (primaryModifier && key == LogicalKeyboardKey.keyC) {
       if (ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.motion) {
         final motionState = ref.read(motionTimelineProvider);
@@ -6975,12 +7061,23 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       final nodes = ref.read(documentNodesProvider);
       for (final id in ids) {
         final match = nodes
-            .where((n) => n.id == id && n.type == NodeType.group)
+            .where(
+              (n) =>
+                  n.id == id &&
+                  (n.type == NodeType.group || n.type == NodeType.frame),
+            )
             .toList();
         if (match.isNotEmpty) {
-          final payload = match.first.payload as GroupPayload;
-          ref.read(documentNodesProvider.notifier).ungroupNodes(match.first.id);
-          ref.read(selectionProvider.notifier).selectAll(payload.childNodeIds);
+          final target = match.first;
+          if (target.type == NodeType.group) {
+            final payload = target.payload as GroupPayload;
+            ref.read(documentNodesProvider.notifier).ungroupNodes(target.id);
+            ref
+                .read(selectionProvider.notifier)
+                .selectAll(payload.childNodeIds);
+          } else {
+            _ungroupFrameNode(target);
+          }
           break;
         }
       }
@@ -7046,6 +7143,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (key == LogicalKeyboardKey.enter && _activePenPoints.isNotEmpty) {
       _finalizePenPath(isClosed: false);
       return true;
+    }
+    if (!primaryModifier &&
+        !shift &&
+        !alt &&
+        (key == LogicalKeyboardKey.enter ||
+            key == LogicalKeyboardKey.numpadEnter)) {
+      if (_drillIntoOrEditSelection()) return true;
     }
     if (ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.motion &&
         !_hasEditableFocus()) {
@@ -7339,7 +7443,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (key == LogicalKeyboardKey.keyF) return CanvasTool.frame;
     if (key == LogicalKeyboardKey.keyR) return CanvasTool.rectangle;
     if (key == LogicalKeyboardKey.keyO) return CanvasTool.ellipse;
-    if (key == LogicalKeyboardKey.keyL) return CanvasTool.arrow;
+    if (key == LogicalKeyboardKey.keyL) return CanvasTool.line;
     if (key == LogicalKeyboardKey.keyA) return CanvasTool.arrow;
     if (key == LogicalKeyboardKey.keyC) return CanvasTool.arrow;
     if (key == LogicalKeyboardKey.keyB || key == LogicalKeyboardKey.keyD) {
@@ -22070,6 +22174,34 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   _executeActionButton(node.payload as ActionButtonPayload);
                 }
               },
+              onCreateComponentInstance: _createInstanceFromNode,
+              onGoToMainComponent: _goToMainComponentNode,
+              onDetachComponentInstance: _detachComponentInstanceNode,
+              onResetComponentOverrides: (node) =>
+                  _resetSelectedComponentProps(node.id),
+              onPushComponentOverridesToMain: _pushComponentOverridesToMain,
+              onSpawnFramePreset:
+                  _canMutateCanvas && !_stackiInspectBlocksMutation
+                  ? _spawnFrameFromPreset
+                  : null,
+              onFrameSelection:
+                  _canMutateCanvas && !_stackiInspectBlocksMutation
+                  ? _frameSelection
+                  : null,
+              onToggleAutoLayout:
+                  _canMutateCanvas && !_stackiInspectBlocksMutation
+                  ? _toggleAutoLayoutSelection
+                  : null,
+              onCreateComponent:
+                  _canMutateCanvas && !_stackiInspectBlocksMutation
+                  ? () => _createComponentFromSelection(
+                      selectedNodes.map((n) => n.id).toList(),
+                    )
+                  : null,
+              onResizeFrameToFit: _resizeFrameToFitNode,
+              onUngroupFrame: _ungroupFrameNode,
+              onBooleanOperation: _applyBooleanOperation,
+              onFlattenToVector: _flattenSelectionToVector,
               onOpenDrawingStudio: _collaborationReadOnly
                   ? null
                   : _openOrCreateDrawingPaperStudio,
@@ -23391,6 +23523,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         mermaidConversionInFlight: mermaidConversionInFlight,
         canSendToNote: _canMutateCanvas && !_stackiInspectBlocksMutation,
         canComment: !widget.readOnly && _collaborationCanComment,
+        supportsBoolean:
+            isMulti &&
+            targetNodes.length >= 2 &&
+            targetNodes.every(ShapeBooleanEngine.supportsBooleanNode),
       ),
     ).then((result) {
       if (!mounted || result == null) return;
@@ -23866,8 +24002,58 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         }
         return;
       case CanvasNodeContextAction.createComponentInstance:
+        _createInstanceFromNode(node);
+        return;
       case CanvasNodeContextAction.goToMainComponent:
-        _triggerPrimaryEditForNode(node);
+        _goToMainComponentNode(node);
+        return;
+      case CanvasNodeContextAction.detachComponentInstance:
+        _detachComponentInstanceNode(node);
+        return;
+      case CanvasNodeContextAction.resetComponentOverrides:
+        _resetSelectedComponentProps(node.id);
+        return;
+      case CanvasNodeContextAction.pushOverridesToMain:
+        _pushComponentOverridesToMain(node);
+        return;
+      case CanvasNodeContextAction.frameSelection:
+        _frameSelection(overrideIds: targetIds);
+        return;
+      case CanvasNodeContextAction.toggleAutoLayout:
+        _toggleAutoLayoutSelection(overrideIds: targetIds);
+        return;
+      case CanvasNodeContextAction.ungroupFrame:
+        _ungroupFrameNode(node);
+        return;
+      case CanvasNodeContextAction.resizeFrameToFit:
+        _resizeFrameToFitNode(node);
+        return;
+      case CanvasNodeContextAction.booleanUnion:
+        _applyBooleanOperation(
+          VectorBooleanOperation.union,
+          overrideIds: targetIds,
+        );
+        return;
+      case CanvasNodeContextAction.booleanSubtract:
+        _applyBooleanOperation(
+          VectorBooleanOperation.difference,
+          overrideIds: targetIds,
+        );
+        return;
+      case CanvasNodeContextAction.booleanIntersect:
+        _applyBooleanOperation(
+          VectorBooleanOperation.intersect,
+          overrideIds: targetIds,
+        );
+        return;
+      case CanvasNodeContextAction.booleanExclude:
+        _applyBooleanOperation(
+          VectorBooleanOperation.xor,
+          overrideIds: targetIds,
+        );
+        return;
+      case CanvasNodeContextAction.flattenToVector:
+        _flattenSelectionToVector(overrideIds: targetIds);
         return;
     }
   }
@@ -24094,6 +24280,399 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       variant: UiToastVariant.success,
       duration: const Duration(seconds: 2),
     );
+  }
+
+  void _createInstanceFromNode(CanvasNode node) {
+    if (_stackiInspectBlocksMutation || !_canMutateCanvas) return;
+    if (node.type != NodeType.component) return;
+    final instance = ref
+        .read(documentNodesProvider.notifier)
+        .createComponentInstance(node.id);
+    if (instance != null) {
+      ref.read(selectionProvider.notifier).select(instance.id);
+      showUiToast(
+        context,
+        'Created Component Instance',
+        variant: UiToastVariant.success,
+      );
+    }
+  }
+
+  void _goToMainComponentNode(CanvasNode node) {
+    final payload = node.payload;
+    if (payload is! ComponentPayload || payload.isMaster) return;
+    final allNodes = ref.read(documentNodesProvider);
+    final master = allNodes
+        .where(
+          (c) =>
+              c.type == NodeType.component &&
+              c.payload is ComponentPayload &&
+              (c.payload as ComponentPayload).isMaster &&
+              (c.id == payload.masterComponentId ||
+                  (c.payload as ComponentPayload).masterComponentId ==
+                      payload.masterComponentId),
+        )
+        .firstOrNull;
+    if (master == null) {
+      showUiToast(
+        context,
+        'Main Component not found on this board',
+        variant: UiToastVariant.info,
+      );
+      return;
+    }
+    ref.read(selectionProvider.notifier).select(master.id);
+    _zoomToWorldRect(master.bounds.inflate(140));
+  }
+
+  void _detachComponentInstanceNode(CanvasNode node) {
+    if (_stackiInspectBlocksMutation || !_canMutateCanvas || node.locked) {
+      return;
+    }
+    final payload = node.payload;
+    if (node.type != NodeType.component ||
+        payload is! ComponentPayload ||
+        payload.isMaster) {
+      return;
+    }
+    ref.read(documentNodesProvider.notifier).detachComponentInstance(node.id);
+    ref.read(selectionProvider.notifier).select(node.id);
+    showUiToast(
+      context,
+      'Detached instance into Frame',
+      variant: UiToastVariant.info,
+    );
+  }
+
+  void _detachSelectedComponentInstances() {
+    if (_stackiInspectBlocksMutation || !_canMutateCanvas) return;
+    final ids = ref.read(selectionProvider).toList();
+    final nodes = ref.read(documentNodesProvider);
+    var detached = 0;
+    for (final id in ids) {
+      final node = nodes.where((n) => n.id == id).firstOrNull;
+      if (node != null &&
+          !node.locked &&
+          node.type == NodeType.component &&
+          node.payload is ComponentPayload &&
+          !(node.payload as ComponentPayload).isMaster) {
+        ref.read(documentNodesProvider.notifier).detachComponentInstance(id);
+        detached++;
+      }
+    }
+    if (detached > 0) {
+      showUiToast(
+        context,
+        detached == 1
+            ? 'Detached instance into Frame'
+            : 'Detached $detached instances',
+        variant: UiToastVariant.info,
+      );
+    }
+  }
+
+  void _pushComponentOverridesToMain(CanvasNode node) {
+    if (_stackiInspectBlocksMutation || !_canMutateCanvas || node.locked) {
+      return;
+    }
+    final payload = node.payload;
+    if (node.type != NodeType.component ||
+        payload is! ComponentPayload ||
+        payload.isMaster) {
+      return;
+    }
+    ref
+        .read(documentNodesProvider.notifier)
+        .pushComponentInstanceChangesToMaster(node.id);
+    showUiToast(
+      context,
+      'Pushed changes to Main Component',
+      variant: UiToastVariant.success,
+    );
+  }
+
+  void _spawnFrameFromPreset(FramePreset preset) {
+    if (_stackiInspectBlocksMutation || !_canMutateCanvas) return;
+    final size = context.size ?? const Size(1280, 800);
+    final centerWorld = ref
+        .read(viewportProvider.notifier)
+        .toWorld(Offset(size.width / 2, size.height / 2));
+    final w = preset.width;
+    final h = preset.height;
+    final newFrame = CanvasNode(
+      id: const Uuid().v4(),
+      type: NodeType.frame,
+      name: preset.name,
+      x: centerWorld.dx - w / 2,
+      y: centerWorld.dy - h / 2,
+      width: w,
+      height: h,
+      pageId: _navigationState.activePageId,
+      payload: FramePayload(
+        name: preset.name,
+        presetId: preset.id,
+        isLandscape: w > h,
+        background: _canvasObjectDefaults.frameBackground,
+        borderColor: _canvasObjectDefaults.frameBorder,
+        clipContent: true,
+      ),
+    );
+    ref.read(documentNodesProvider.notifier).addNode(newFrame);
+    ref.read(selectionProvider.notifier).select(newFrame.id);
+    ref.read(activeToolProvider.notifier).setTool(CanvasTool.select);
+    _zoomToWorldRect(newFrame.bounds.inflate(120));
+  }
+
+  void _frameSelection({List<String>? overrideIds}) {
+    if (_stackiInspectBlocksMutation || !_canMutateCanvas) return;
+    final ids = overrideIds ?? ref.read(selectionProvider).toList();
+    if (ids.isEmpty) return;
+    final frameId = ref
+        .read(documentNodesProvider.notifier)
+        .wrapSelectionInFrame(
+          ids,
+          autoLayout: false,
+          background: _canvasObjectDefaults.frameBackground,
+          borderColor: _canvasObjectDefaults.frameBorder,
+        );
+    if (frameId != null) {
+      ref.read(selectionProvider.notifier).select(frameId);
+    }
+  }
+
+  void _toggleAutoLayoutSelection({List<String>? overrideIds}) {
+    if (_stackiInspectBlocksMutation || !_canMutateCanvas) return;
+    final ids = overrideIds ?? ref.read(selectionProvider).toList();
+    if (ids.isEmpty) return;
+    final nextSelected = ref
+        .read(documentNodesProvider.notifier)
+        .toggleAutoLayoutOnSelection(ids);
+    if (nextSelected.isNotEmpty) {
+      ref.read(selectionProvider.notifier).selectAll(nextSelected);
+    }
+  }
+
+  void _ungroupFrameNode(CanvasNode node) {
+    if (_stackiInspectBlocksMutation || !_canMutateCanvas || node.locked) {
+      return;
+    }
+    if (node.type != NodeType.frame) return;
+    final lifted = ref
+        .read(documentNodesProvider.notifier)
+        .ungroupFrame(node.id);
+    if (lifted.isNotEmpty) {
+      ref.read(selectionProvider.notifier).selectAll(lifted);
+    } else {
+      ref.read(selectionProvider.notifier).clear();
+    }
+  }
+
+  void _resizeFrameToFitNode(CanvasNode node) {
+    if (_stackiInspectBlocksMutation || !_canMutateCanvas || node.locked) {
+      return;
+    }
+    if (node.type != NodeType.frame) return;
+    ref.read(documentNodesProvider.notifier).resizeFrameToFit(node.id);
+  }
+
+  void _resizeSelectedFrameToFit() {
+    final ids = ref.read(selectionProvider);
+    if (ids.length != 1) return;
+    final frame = ref
+        .read(documentNodesProvider)
+        .where((n) => n.id == ids.single && n.type == NodeType.frame)
+        .firstOrNull;
+    if (frame != null) _resizeFrameToFitNode(frame);
+  }
+
+  void _applyBooleanOperation(
+    VectorBooleanOperation op, {
+    List<String>? overrideIds,
+  }) {
+    if (_stackiInspectBlocksMutation || !_canMutateCanvas) return;
+    final ids = overrideIds ?? ref.read(selectionProvider).toList();
+    if (ids.length < 2) return;
+    final newId = ref
+        .read(documentNodesProvider.notifier)
+        .booleanCombineShapeNodes(ids, op);
+    if (newId != null) {
+      ref.read(selectionProvider.notifier).select(newId);
+    } else {
+      showUiToast(
+        context,
+        'Boolean operation produced an empty shape',
+        variant: UiToastVariant.info,
+      );
+    }
+  }
+
+  void _flattenSelectionToVector({List<String>? overrideIds}) {
+    if (_stackiInspectBlocksMutation || !_canMutateCanvas) return;
+    final ids = overrideIds ?? ref.read(selectionProvider).toList();
+    if (ids.isEmpty) return;
+    final flattened = ref
+        .read(documentNodesProvider.notifier)
+        .flattenShapesToVector(ids);
+    if (flattened.isNotEmpty) {
+      ref.read(selectionProvider.notifier).selectAll(flattened);
+    }
+  }
+
+  void _zoomToSelectionBounds() {
+    final selectedIds = ref.read(selectionProvider);
+    if (selectedIds.isEmpty) return;
+    final selected = ref
+        .read(documentNodesProvider)
+        .where((n) => selectedIds.contains(n.id))
+        .toList(growable: false);
+    if (selected.isEmpty) return;
+    final bounds = AlignEngine.getSelectionBounds(selected);
+    _zoomToWorldRect(bounds.inflate(80));
+  }
+
+  void _flipSelectedNodes({bool horizontal = false, bool vertical = false}) {
+    if (_stackiInspectBlocksMutation || !_canMutateCanvas) return;
+    final selectedIds = ref.read(selectionProvider);
+    if (selectedIds.isEmpty) return;
+    final nodes = ref.read(documentNodesProvider);
+    final updated = <CanvasNode>[];
+    for (final n in nodes) {
+      if (!selectedIds.contains(n.id) || n.locked) continue;
+      final adapter = NodeAppearanceAdapter(n);
+      if (!adapter.supportsFlip) continue;
+      updated.add(
+        adapter.withFlip(
+          flipH: horizontal ? !adapter.flipH : null,
+          flipV: vertical ? !adapter.flipV : null,
+        ),
+      );
+    }
+    if (updated.isNotEmpty) {
+      ref
+          .read(documentNodesProvider.notifier)
+          .updateNodes(updated, historyName: 'Flip selection');
+    }
+  }
+
+  bool _drillIntoOrEditSelection() {
+    final selectedIds = ref.read(selectionProvider);
+    if (selectedIds.length != 1) return false;
+    final nodes = ref.read(documentNodesProvider);
+    final current = nodes.where((n) => n.id == selectedIds.single).firstOrNull;
+    if (current == null) return false;
+    if (current.type == NodeType.frame || current.type == NodeType.group) {
+      final childIds = nodes
+          .where((n) => n.parentId == current.id && n.visible && !n.locked)
+          .map((n) => n.id)
+          .toList(growable: false);
+      if (childIds.isNotEmpty) {
+        ref.read(selectionProvider.notifier).selectAll(childIds);
+        return true;
+      }
+      return false;
+    }
+    if (current.type == NodeType.text ||
+        current.type == NodeType.stickyNote ||
+        current.payload is ShapePayload) {
+      if (_canMutateCanvas &&
+          !_stackiInspectBlocksMutation &&
+          !current.locked) {
+        _triggerPrimaryEditForNode(current);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void _selectParentOfSelection() {
+    final selectedIds = ref.read(selectionProvider);
+    if (selectedIds.isEmpty) return;
+    final nodes = ref.read(documentNodesProvider);
+    final parentIds = <String>{};
+    for (final id in selectedIds) {
+      final node = nodes.where((n) => n.id == id).firstOrNull;
+      if (node?.parentId != null) {
+        parentIds.add(node!.parentId!);
+      }
+    }
+    if (parentIds.isNotEmpty) {
+      ref.read(selectionProvider.notifier).selectAll(parentIds.toList());
+    }
+  }
+
+  bool _cycleSiblingSelection({required bool reverse}) {
+    final selectedIds = ref.read(selectionProvider);
+    if (selectedIds.length != 1) return false;
+    final activeNodes = _nodesOnActivePage(ref.read(documentNodesProvider));
+    final current = activeNodes
+        .where((n) => n.id == selectedIds.single)
+        .firstOrNull;
+    if (current == null) return false;
+    final siblings =
+        activeNodes
+            .where(
+              (n) => n.parentId == current.parentId && n.visible && !n.locked,
+            )
+            .toList()
+          ..sort((a, b) {
+            final z = a.zIndex.compareTo(b.zIndex);
+            return z != 0 ? z : a.id.compareTo(b.id);
+          });
+    if (siblings.length <= 1) return false;
+    final idx = siblings.indexWhere((n) => n.id == current.id);
+    if (idx < 0) return false;
+    final nextIdx =
+        (idx + (reverse ? -1 : 1) + siblings.length) % siblings.length;
+    ref.read(selectionProvider.notifier).select(siblings[nextIdx].id);
+    return true;
+  }
+
+  /// Figma Alt+Drag duplicate:
+  /// - Single Main Component -> spawns a linked Component Instance at the same
+  ///   origin so dragging pulls the new instance cleanly off the master.
+  /// - Any other selection -> duplicates in-place at exact same coordinates
+  ///   (zero offset) so the drag smoothly moves the clone.
+  List<String> _duplicateInPlaceForAltDrag(Set<String> targetIds) {
+    final nodes = ref.read(documentNodesProvider);
+    final targets = nodes
+        .where((n) => targetIds.contains(n.id) && !n.locked)
+        .toList(growable: false);
+    if (targets.isEmpty) return const [];
+
+    if (targets.length == 1 &&
+        targets.first.type == NodeType.component &&
+        targets.first.payload is ComponentPayload &&
+        (targets.first.payload as ComponentPayload).isMaster) {
+      final master = targets.first;
+      final instance = ref
+          .read(documentNodesProvider.notifier)
+          .createComponentInstance(
+            master.id,
+            origin: Offset(master.x, master.y),
+          );
+      return instance != null ? [instance.id] : const [];
+    }
+
+    final beforeById = {for (final n in targets) n.id: n};
+    final idMap = ref
+        .read(documentNodesProvider.notifier)
+        .duplicateNodesWithMap(targets.map((n) => n.id).toList());
+    if (idMap.isEmpty) return const [];
+    final live = ref.read(documentNodesProvider);
+    final alignedClones = <CanvasNode>[];
+    for (final entry in idMap.entries) {
+      final orig = beforeById[entry.key];
+      final clone = live.where((n) => n.id == entry.value).firstOrNull;
+      if (orig != null && clone != null) {
+        alignedClones.add(clone.copyWith(x: orig.x, y: orig.y));
+      }
+    }
+    if (alignedClones.isNotEmpty) {
+      ref
+          .read(documentNodesProvider.notifier)
+          .updateNodes(alignedClones, historyName: 'Alt-drag duplicate');
+    }
+    return idMap.values.toList(growable: false);
   }
 
   void _saveDrawingStudioWorkspace(
@@ -33500,7 +34079,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           }
         }
       }
-      final extendSelection = _isControlPressed;
+      final extendSelection = _isShiftPressed;
+      final deepSelect =
+          _isControlPressed || HardwareKeyboard.instance.isMetaPressed;
       // Stacki Shift+click (batch 9 completion): a shift-clicked
       // node selects it (normal select path below) AND asks the
       // panel to reveal the matching section — Stacki's
@@ -33511,7 +34092,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           ref.read(workspaceStudioModeProvider) ==
               WorkspaceStudioMode.atelier &&
           _isShiftPressed;
-      final hit = _hitTestForSelection(worldPos);
+      final hit = _hitTestForSelection(worldPos, forceDeepSelect: deepSelect);
       if (stackiShiftFocus && hit != null) {
         final prev = ref.read(stackiSectionFocusProvider);
         ref
@@ -36731,6 +37312,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           target.width,
           target.height,
         );
+        _resizeDragStartWorld = worldPos;
         if (_activeResizeHandle == ResizeHandle.textPathLabel &&
             target.payload is TextPayload) {
           final payload = target.payload as TextPayload;
@@ -36890,7 +37472,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                 .firstOrNull;
 
       if (hit != null) {
-        final effectiveSelection = selectedIds.contains(hit.id)
+        var effectiveSelection = selectedIds.contains(hit.id)
             ? selectedIds
             : <String>{hit.id};
         if (!selectedIds.contains(hit.id)) {
@@ -36902,8 +37484,21 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           _dragStart = null;
           return;
         }
+        var dragNodes = nodes;
+        var dragAnchorNode = hit;
+        if (_altPressed && _canMutateCanvas && !_stackiInspectBlocksMutation) {
+          final clonedIds = _duplicateInPlaceForAltDrag(effectiveSelection);
+          if (clonedIds.isNotEmpty) {
+            effectiveSelection = clonedIds.toSet();
+            ref.read(selectionProvider.notifier).selectAll(clonedIds);
+            dragNodes = ref.read(documentNodesProvider);
+            dragAnchorNode =
+                dragNodes.where((n) => n.id == clonedIds.first).firstOrNull ??
+                hit;
+          }
+        }
         _isDraggingNodes = true;
-        _beginMotionRecordTransform(nodes, effectiveSelection);
+        _beginMotionRecordTransform(dragNodes, effectiveSelection);
         ref
             .read(documentNodesProvider.notifier)
             .beginTransaction(name: 'Move selection');
@@ -36912,7 +37507,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             if (effectiveSelection.contains(edge.id)) edge.id,
         ];
         final movingNodeIds = {
-          for (final n in nodes)
+          for (final n in dragNodes)
             if (effectiveSelection.contains(n.id) && !_isProtectedBodyRoot(n))
               n.id,
         };
@@ -36928,12 +37523,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               nodeIds: movingNodeIds.toList(growable: false),
               movingNodeIds: movingNodeIds,
             );
-        _dragOriginBounds = hit.bounds;
+        _dragOriginBounds = dragAnchorNode.bounds;
         _dragAccum = Offset.zero;
-        _dragOtherNodesSnapshot = nodes
+        _dragOtherNodesSnapshot = dragNodes
             .where((n) => n.visible && !movingNodeIds.contains(n.id))
             .toList(growable: false);
-        _dragHasAutoLayout = nodes.any(
+        _dragHasAutoLayout = dragNodes.any(
           (n) =>
               n.visible &&
               !n.locked &&
@@ -37191,10 +37786,46 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       }
       _mouseWorldPos = worldPos;
       if (activeTool == CanvasTool.line) {
-        _creationPreviewLine = (_shapeDragStart!, worldPos);
+        var lineEnd = worldPos;
+        if (_isShiftPressed) {
+          final d = worldPos - _shapeDragStart!;
+          if (d.distance > 1.0) {
+            final snappedAngle =
+                (math.atan2(d.dy, d.dx) / (math.pi / 4)).round() *
+                (math.pi / 4);
+            lineEnd =
+                _shapeDragStart! +
+                Offset(
+                  d.distance * math.cos(snappedAngle),
+                  d.distance * math.sin(snappedAngle),
+                );
+          }
+        }
+        _creationPreviewLine = (_shapeDragStart!, lineEnd);
         _creationPreviewRect = null;
       } else {
-        final rect = Rect.fromPoints(_shapeDragStart!, worldPos);
+        var endPt = worldPos;
+        if (_isShiftPressed) {
+          final dx = endPt.dx - _shapeDragStart!.dx;
+          final dy = endPt.dy - _shapeDragStart!.dy;
+          final side = math.max(dx.abs(), dy.abs());
+          endPt = Offset(
+            _shapeDragStart!.dx + (dx >= 0 ? side : -side),
+            _shapeDragStart!.dy + (dy >= 0 ? side : -side),
+          );
+        }
+        final Rect rect;
+        if (_altPressed) {
+          final halfW = (endPt.dx - _shapeDragStart!.dx).abs();
+          final halfH = (endPt.dy - _shapeDragStart!.dy).abs();
+          rect = Rect.fromCenter(
+            center: _shapeDragStart!,
+            width: halfW * 2,
+            height: halfH * 2,
+          );
+        } else {
+          rect = Rect.fromPoints(_shapeDragStart!, endPt);
+        }
         _creationPreviewRect = rect;
         _creationPreviewLine = null;
       }
@@ -37733,71 +38364,40 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             return;
           }
 
+          final isBoxResizeHandle = switch (_activeResizeHandle!) {
+            ResizeHandle.topLeft ||
+            ResizeHandle.topCenter ||
+            ResizeHandle.topRight ||
+            ResizeHandle.centerRight ||
+            ResizeHandle.bottomRight ||
+            ResizeHandle.bottomCenter ||
+            ResizeHandle.bottomLeft ||
+            ResizeHandle.centerLeft => true,
+            _ => false,
+          };
+
           double newX = node.x;
           double newY = node.y;
           double newW = node.width;
           double newH = node.height;
 
-          switch (_activeResizeHandle!) {
-            case ResizeHandle.topLeft:
-              newX += deltaX;
-              newY += deltaY;
-              newW -= deltaX;
-              newH -= deltaY;
-              break;
-            case ResizeHandle.topCenter:
-              newY += deltaY;
-              newH -= deltaY;
-              break;
-            case ResizeHandle.topRight:
-              newY += deltaY;
-              newW += deltaX;
-              newH -= deltaY;
-              break;
-            case ResizeHandle.centerRight:
-              newW += deltaX;
-              break;
-            case ResizeHandle.bottomRight:
-              newW += deltaX;
-              newH += deltaY;
-              break;
-            case ResizeHandle.bottomCenter:
-              newH += deltaY;
-              break;
-            case ResizeHandle.bottomLeft:
-              newX += deltaX;
-              newW -= deltaX;
-              newH += deltaY;
-              break;
-            case ResizeHandle.centerLeft:
-              newX += deltaX;
-              newW -= deltaX;
-              break;
-            case ResizeHandle.rotation:
-              break;
-            case ResizeHandle.startPoint:
-            case ResizeHandle.endPoint:
-            case ResizeHandle.cornerRadius:
-            case ResizeHandle.arcStart:
-            case ResizeHandle.arcSweep:
-            case ResizeHandle.innerRadius:
-            case ResizeHandle.skewHandle:
-            case ResizeHandle.curveControl:
-            case ResizeHandle.drawingPoint:
-            case ResizeHandle.vectorAnchor:
-            case ResizeHandle.vectorHandleIn:
-            case ResizeHandle.lineLabel:
-            case ResizeHandle.textPathLabel:
-            case ResizeHandle.vectorHandleOut:
-            // Stacki handles (batch 9 completion) are intercepted
-            // before this generic switch; reaching here means a
-            // stale dispatch — treat as no-op resize.
-            case ResizeHandle.stackiFrameGrip:
-            case ResizeHandle.clipVertex:
-            case ResizeHandle.clipRadius:
-            case ResizeHandle.clipEllipseX:
-            case ResizeHandle.clipEllipseY:
-              break;
+          if (isBoxResizeHandle) {
+            final baseRect = _initialNodeBounds!;
+            final totalDelta = _resizeDragStartWorld != null
+                ? (worldPos - _resizeDragStartWorld!)
+                : Offset(deltaX, deltaY);
+            final resized = CanvasTransformEngine.resizeRect(
+              original: baseRect,
+              handle: _activeResizeHandle!,
+              delta: totalDelta,
+              lockAspect: _isShiftPressed,
+              fromCenter: _altPressed,
+              minimumSize: 10.0,
+            );
+            newX = resized.left;
+            newY = resized.top;
+            newW = resized.width;
+            newH = resized.height;
           }
 
           if (newW >= 10.0 && newH >= 10.0) {

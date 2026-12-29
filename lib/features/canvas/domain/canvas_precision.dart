@@ -81,25 +81,35 @@ enum CanvasVerticalConstraint { top, center, bottom, topBottom, scale }
 class CanvasNodeConstraints {
   final CanvasHorizontalConstraint horizontal;
   final CanvasVerticalConstraint vertical;
+  final bool fillHorizontal;
+  final bool fillVertical;
 
   const CanvasNodeConstraints({
     this.horizontal = CanvasHorizontalConstraint.left,
     this.vertical = CanvasVerticalConstraint.top,
+    this.fillHorizontal = false,
+    this.fillVertical = false,
   });
 
   CanvasNodeConstraints copyWith({
     CanvasHorizontalConstraint? horizontal,
     CanvasVerticalConstraint? vertical,
+    bool? fillHorizontal,
+    bool? fillVertical,
   }) {
     return CanvasNodeConstraints(
       horizontal: horizontal ?? this.horizontal,
       vertical: vertical ?? this.vertical,
+      fillHorizontal: fillHorizontal ?? this.fillHorizontal,
+      fillVertical: fillVertical ?? this.fillVertical,
     );
   }
 
   Map<String, dynamic> toJson() => {
     'horizontal': horizontal.name,
     'vertical': vertical.name,
+    if (fillHorizontal) 'fillHorizontal': true,
+    if (fillVertical) 'fillVertical': true,
   };
 
   factory CanvasNodeConstraints.fromJson(Object? raw) {
@@ -112,7 +122,12 @@ class CanvasNodeConstraints {
       (value) => value.name == raw['vertical']?.toString(),
       orElse: () => CanvasVerticalConstraint.top,
     );
-    return CanvasNodeConstraints(horizontal: horizontal, vertical: vertical);
+    return CanvasNodeConstraints(
+      horizontal: horizontal,
+      vertical: vertical,
+      fillHorizontal: raw['fillHorizontal'] as bool? ?? false,
+      fillVertical: raw['fillVertical'] as bool? ?? false,
+    );
   }
 }
 

@@ -17,6 +17,7 @@ import '../../../notes/domain/notes_canvas_bridge.dart';
 import '../../domain/math_node_engine.dart';
 import '../../domain/nodes/node_morpher.dart';
 import '../../domain/planner_tasks.dart';
+import '../../domain/shape_boolean_engine.dart';
 import '../../domain/tool_registry.dart';
 import '../../state/tool_provider.dart';
 import '../../utils/align_engine.dart';
@@ -102,6 +103,18 @@ enum CanvasNodeContextAction {
   executeActionButton,
   createComponentInstance,
   goToMainComponent,
+  detachComponentInstance,
+  resetComponentOverrides,
+  pushOverridesToMain,
+  frameSelection,
+  toggleAutoLayout,
+  ungroupFrame,
+  resizeFrameToFit,
+  booleanUnion,
+  booleanSubtract,
+  booleanIntersect,
+  booleanExclude,
+  flattenToVector,
 }
 
 /// Typed result returned from [showNodeContextMenu].
@@ -165,6 +178,7 @@ class CanvasNodeContextMenuData {
   final bool mermaidConversionInFlight;
   final bool canSendToNote;
   final bool canComment;
+  final bool supportsBoolean;
 
   const CanvasNodeContextMenuData({
     required this.node,
@@ -181,6 +195,7 @@ class CanvasNodeContextMenuData {
     this.mermaidConversionInFlight = false,
     this.canSendToNote = false,
     this.canComment = false,
+    this.supportsBoolean = false,
   });
 }
 
@@ -388,6 +403,38 @@ class _NodeContextMenuOverlayState extends State<_NodeContextMenuOverlay> {
     final entries = <_NodeMenuEntry>[];
 
     if (isMulti) {
+      if (!d.readOnly && d.supportsBoolean) {
+        entries.addAll(const [
+          _NodeMenuEntry(
+            action: CanvasNodeContextResult(
+              CanvasNodeContextAction.booleanUnion,
+            ),
+            label: 'Boolean: Union',
+            icon: shadcn.LucideIcons.shapes,
+          ),
+          _NodeMenuEntry(
+            action: CanvasNodeContextResult(
+              CanvasNodeContextAction.booleanSubtract,
+            ),
+            label: 'Boolean: Subtract',
+            icon: shadcn.LucideIcons.minus,
+          ),
+          _NodeMenuEntry(
+            action: CanvasNodeContextResult(
+              CanvasNodeContextAction.booleanIntersect,
+            ),
+            label: 'Boolean: Intersect',
+            icon: shadcn.LucideIcons.layers,
+          ),
+          _NodeMenuEntry(
+            action: CanvasNodeContextResult(
+              CanvasNodeContextAction.booleanExclude,
+            ),
+            label: 'Boolean: Exclude',
+            icon: shadcn.LucideIcons.scissors,
+          ),
+        ]);
+      }
       if (!d.readOnly && d.canSendToNote) {
         entries.add(
           const _NodeMenuEntry(
@@ -867,6 +914,35 @@ class _NodeContextMenuOverlayState extends State<_NodeContextMenuOverlay> {
             checked: fp?.clipContent ?? false,
             enabled: canEdit,
           ),
+          _NodeMenuEntry(
+            action: const CanvasNodeContextResult(
+              CanvasNodeContextAction.toggleAutoLayout,
+            ),
+            label:
+                (fp?.effectiveFlow ?? FrameFlow.freeform) == FrameFlow.freeform
+                ? 'Add Auto Layout'
+                : 'Remove Auto Layout',
+            icon: shadcn.LucideIcons.layoutList,
+            shortcut: 'Shift+A',
+            enabled: canEdit,
+          ),
+          _NodeMenuEntry(
+            action: const CanvasNodeContextResult(
+              CanvasNodeContextAction.resizeFrameToFit,
+            ),
+            label: 'Resize to Fit',
+            icon: shadcn.LucideIcons.minimize2,
+            enabled: canEdit,
+          ),
+          _NodeMenuEntry(
+            action: const CanvasNodeContextResult(
+              CanvasNodeContextAction.ungroupFrame,
+            ),
+            label: 'Ungroup Frame',
+            icon: shadcn.LucideIcons.ungroup,
+            shortcut: CanvasContextShortcuts.modShift('G'),
+            enabled: canEdit,
+          ),
         ]);
         break;
       case NodeType.group:
@@ -1147,7 +1223,7 @@ class _NodeContextMenuOverlayState extends State<_NodeContextMenuOverlay> {
           ),
         );
       } else {
-        entries.add(
+        entries.addAll([
           const _NodeMenuEntry(
             action: CanvasNodeContextResult(
               CanvasNodeContextAction.goToMainComponent,
@@ -1155,8 +1231,45 @@ class _NodeContextMenuOverlayState extends State<_NodeContextMenuOverlay> {
             label: 'Go to Main Component',
             icon: shadcn.LucideIcons.externalLink,
           ),
-        );
+          _NodeMenuEntry(
+            action: const CanvasNodeContextResult(
+              CanvasNodeContextAction.detachComponentInstance,
+            ),
+            label: 'Detach Instance',
+            icon: shadcn.LucideIcons.unlink,
+            shortcut: CanvasContextShortcuts.modAlt('B'),
+            enabled: canEdit,
+          ),
+          _NodeMenuEntry(
+            action: const CanvasNodeContextResult(
+              CanvasNodeContextAction.resetComponentOverrides,
+            ),
+            label: 'Reset All Changes',
+            icon: shadcn.LucideIcons.rotateCcw,
+            enabled: canEdit,
+          ),
+          _NodeMenuEntry(
+            action: const CanvasNodeContextResult(
+              CanvasNodeContextAction.pushOverridesToMain,
+            ),
+            label: 'Push Changes to Main',
+            icon: shadcn.LucideIcons.arrowUpRight,
+            enabled: canEdit,
+          ),
+        ]);
       }
+    } else if (ShapeBooleanEngine.supportsBooleanNode(node) &&
+        node.type != NodeType.vectorPath) {
+      entries.add(
+        _NodeMenuEntry(
+          action: const CanvasNodeContextResult(
+            CanvasNodeContextAction.flattenToVector,
+          ),
+          label: 'Flatten to Vector',
+          icon: shadcn.LucideIcons.spline,
+          enabled: canEdit,
+        ),
+      );
     } else if (p is ActionButtonPayload) {
       entries.add(
         const _NodeMenuEntry(
@@ -1294,6 +1407,24 @@ class _NodeContextMenuOverlayState extends State<_NodeContextMenuOverlay> {
           label: 'Group Selection',
           icon: shadcn.LucideIcons.folder,
           shortcut: CanvasContextShortcuts.mod('G'),
+        ),
+      if (canEdit && !node.locked)
+        _NodeMenuEntry(
+          action: const CanvasNodeContextResult(
+            CanvasNodeContextAction.frameSelection,
+          ),
+          label: 'Frame Selection',
+          icon: shadcn.LucideIcons.frame,
+          shortcut: CanvasContextShortcuts.modAlt('G'),
+        ),
+      if (canEdit && !node.locked && node.type != NodeType.frame)
+        _NodeMenuEntry(
+          action: const CanvasNodeContextResult(
+            CanvasNodeContextAction.toggleAutoLayout,
+          ),
+          label: 'Add Auto Layout',
+          icon: shadcn.LucideIcons.layoutList,
+          shortcut: 'Shift+A',
         ),
       if (canEdit && node.type != NodeType.component && !node.locked)
         _NodeMenuEntry(

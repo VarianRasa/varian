@@ -342,6 +342,11 @@ class AutoLayoutEngine {
     final padR = payload.paddingRight;
     final padB = payload.paddingBottom;
     final spacing = payload.itemSpacing;
+    final wrapGap = payload.crossAxisSpacing ?? spacing;
+    final hugPrimary =
+        payload.primaryAxisSizingMode == AutoLayoutSizingMode.hug;
+    final hugCounter =
+        payload.counterAxisSizingMode == AutoLayoutSizingMode.hug;
 
     final sortedChildren = List<CanvasNode>.from(children)
       ..sort((a, b) {
@@ -355,92 +360,442 @@ class AutoLayoutEngine {
         return yOrder != 0 ? yOrder : a.id.compareTo(b.id);
       });
 
-    // Calculate total primary size of all children
-    double totalChildrenPrimarySize = 0.0;
-    for (final child in sortedChildren) {
-      totalChildrenPrimarySize += isHorizontal ? child.width : child.height;
+    // Resolve effective counter alignment: if counterAxisAlign was left at
+    // default `start` while legacy callers set `layoutAlign` to center/end,
+    // preserve backward-compatible cross-axis centering/end alignment when
+    // counterAxisAlign == start and neither wrap nor explicit counter alignment
+    // differs; otherwise honor counterAxisAlign explicitly.
+    final AutoLayoutAlign effectiveCounterAlign =
+        payload.counterAxisAlign != AutoLayoutAlign.start
+        ? payload.counterAxisAlign
+        : ((payload.layoutAlign == AutoLayoutAlign.center ||
+                  payload.layoutAlign == AutoLayoutAlign.end) &&
+              !payload.layoutWrap)
+        ? payload.layoutAlign
+        : AutoLayoutAlign.start;
+
+    if (payload.layoutWrap && !hugPrimary) {
+      return _applyWrappedLayout(
+        frameNode: frameNode,
+        payload: payload,
+        sortedChildren: sortedChildren,
+        isHorizontal: isHorizontal,
+        spacing: spacing,
+        wrapGap: wrapGap,
+        hugCounter: hugCounter,
+        counterAlign: effectiveCounterAlign,
+      );
     }
 
     final int childCount = sortedChildren.length;
-    final double totalAvailablePrimary = isHorizontal
-        ? (frameNode.width - padL - padR)
-        : (frameNode.height - padT - padB);
+    final double totalAvailablePrimary = math.max(
+      0.0,
+      isHorizontal
+          ? (frameNode.width - padL - padR)
+          : (frameNode.height - padT - padB),
+    );
+    final double totalAvailableCross = math.max(
+      0.0,
+      isHorizontal
+          ? (frameNode.height - padT - padB)
+          : (frameNode.width - padL - padR),
+    );
+
+    // 1. Apply Fill Container sizing on children when frame axis is Fixed.
+    final sizedChildren = List<CanvasNode>.from(sortedChildren);
+    if (!hugPrimary) {
+      int fillPrimaryCount = 0;
+      double fixedPrimaryTotal = 0.0;
+      for (final child in sizedChildren) {
+        final fillsPrimary = isHorizontal
+            ? (child.constraints?.fillHorizontal ?? false)
+            : (child.constraints?.fillVertical ?? false);
+        if (fillsPrimary) {
+          fillPrimaryCount++;
+        } else {
+          fixedPrimaryTotal += isHorizontal ? child.width : child.height;
+        }
+      }
+      if (fillPrimaryCount > 0) {
+        final totalGap = childCount > 1 ? (childCount - 1) * spacing : 0.0;
+        final share = math.max(
+          16.0,
+          (totalAvailablePrimary - fixedPrimaryTotal - totalGap) /
+              fillPrimaryCount,
+        );
+        for (var i = 0; i < sizedChildren.length; i++) {
+          final child = sizedChildren[i];
+          final fillsPrimary = isHorizontal
+              ? (child.constraints?.fillHorizontal ?? false)
+              : (child.constraints?.fillVertical ?? false);
+          if (fillsPrimary) {
+            sizedChildren[i] = isHorizontal
+                ? child.copyWith(width: share)
+                : child.copyWith(height: share);
+          }
+        }
+      }
+    }
+
+    if (!hugCounter && totalAvailableCross >= 16.0) {
+      for (var i = 0; i < sizedChildren.length; i++) {
+        final child = sizedChildren[i];
+        final fillsCross = isHorizontal
+            ? (child.constraints?.fillVertical ?? false)
+            : (child.constraints?.fillHorizontal ?? false);
+        if (fillsCross) {
+          sizedChildren[i] = isHorizontal
+              ? child.copyWith(height: totalAvailableCross)
+              : child.copyWith(width: totalAvailableCross);
+        }
+      }
+    }
+
+    // 2. Measure total primary span and max cross span after Fill adjustments.
+    double totalChildrenPrimarySize = 0.0;
+    double maxCrossSize = 0.0;
+    for (final child in sizedChildren) {
+      totalChildrenPrimarySize += isHorizontal ? child.width : child.height;
+      final cross = isHorizontal ? child.height : child.width;
+      if (cross > maxCrossSize) maxCrossSize = cross;
+    }
+
+    // 3. Apply Hug Contents to frame dimensions when enabled.
+    final totalGaps = childCount > 1 ? (childCount - 1) * spacing : 0.0;
+    double nextFrameWidth = frameNode.width;
+    double nextFrameHeight = frameNode.height;
+    if (isHorizontal) {
+      if (hugPrimary) {
+        nextFrameWidth = math.max(
+          24.0,
+          padL + totalChildrenPrimarySize + totalGaps + padR,
+        );
+      }
+      if (hugCounter) {
+        nextFrameHeight = math.max(24.0, padT + maxCrossSize + padB);
+      }
+    } else {
+      if (hugPrimary) {
+        nextFrameHeight = math.max(
+          24.0,
+          padT + totalChildrenPrimarySize + totalGaps + padB,
+        );
+      }
+      if (hugCounter) {
+        nextFrameWidth = math.max(24.0, padL + maxCrossSize + padR);
+      }
+    }
+    final nextFrame = frameNode.copyWith(
+      width: nextFrameWidth,
+      height: nextFrameHeight,
+    );
+
+    final double effectiveAvailablePrimary = isHorizontal
+        ? (nextFrame.width - padL - padR)
+        : (nextFrame.height - padT - padB);
+    final double effectiveAvailableCross = isHorizontal
+        ? (nextFrame.height - padT - padB)
+        : (nextFrame.width - padL - padR);
 
     double effectiveSpacing = spacing;
     double startPrimaryOffset = isHorizontal
-        ? (frameNode.x + padL)
-        : (frameNode.y + padT);
+        ? (nextFrame.x + padL)
+        : (nextFrame.y + padT);
 
     if (payload.layoutAlign == AutoLayoutAlign.spaceBetween && childCount > 1) {
-      final freeSpace = totalAvailablePrimary - totalChildrenPrimarySize;
+      final freeSpace = effectiveAvailablePrimary - totalChildrenPrimarySize;
       effectiveSpacing = freeSpace > 0 ? (freeSpace / (childCount - 1)) : 0.0;
     } else if (payload.layoutAlign == AutoLayoutAlign.center) {
-      final totalLayoutSpan =
-          totalChildrenPrimarySize +
-          (childCount > 1 ? (childCount - 1) * spacing : 0.0);
-      final freeSpace = totalAvailablePrimary - totalLayoutSpan;
+      final totalLayoutSpan = totalChildrenPrimarySize + totalGaps;
+      final freeSpace = effectiveAvailablePrimary - totalLayoutSpan;
       if (freeSpace > 0) {
         startPrimaryOffset += freeSpace / 2;
       }
     } else if (payload.layoutAlign == AutoLayoutAlign.end) {
-      final totalLayoutSpan =
-          totalChildrenPrimarySize +
-          (childCount > 1 ? (childCount - 1) * spacing : 0.0);
-      final freeSpace = totalAvailablePrimary - totalLayoutSpan;
+      final totalLayoutSpan = totalChildrenPrimarySize + totalGaps;
+      final freeSpace = effectiveAvailablePrimary - totalLayoutSpan;
       if (freeSpace > 0) {
         startPrimaryOffset += freeSpace;
       }
     }
 
     double currentOffset = startPrimaryOffset;
-    double maxCrossSize = 0.0;
     final updatedChildren = <CanvasNode>[];
 
-    for (final child in sortedChildren) {
+    for (final child in sizedChildren) {
       double childX = child.x;
       double childY = child.y;
 
       if (isHorizontal) {
         childX = currentOffset;
-        switch (payload.layoutAlign) {
+        switch (effectiveCounterAlign) {
           case AutoLayoutAlign.start:
           case AutoLayoutAlign.spaceBetween:
-            childY = frameNode.y + padT;
+            childY = nextFrame.y + padT;
             break;
           case AutoLayoutAlign.center:
-            final crossAvailable = frameNode.height - padT - padB;
-            childY = frameNode.y + padT + (crossAvailable - child.height) / 2;
+            childY =
+                nextFrame.y +
+                padT +
+                (effectiveAvailableCross - child.height) / 2;
             break;
           case AutoLayoutAlign.end:
-            childY = frameNode.y + frameNode.height - padB - child.height;
+            childY = nextFrame.y + nextFrame.height - padB - child.height;
             break;
         }
-
         currentOffset += child.width + effectiveSpacing;
-        if (child.height > maxCrossSize) maxCrossSize = child.height;
       } else {
         childY = currentOffset;
-        switch (payload.layoutAlign) {
+        switch (effectiveCounterAlign) {
           case AutoLayoutAlign.start:
           case AutoLayoutAlign.spaceBetween:
-            childX = frameNode.x + padL;
+            childX = nextFrame.x + padL;
             break;
           case AutoLayoutAlign.center:
-            final crossAvailable = frameNode.width - padL - padR;
-            childX = frameNode.x + padL + (crossAvailable - child.width) / 2;
+            childX =
+                nextFrame.x +
+                padL +
+                (effectiveAvailableCross - child.width) / 2;
             break;
           case AutoLayoutAlign.end:
-            childX = frameNode.x + frameNode.width - padR - child.width;
+            childX = nextFrame.x + nextFrame.width - padR - child.width;
             break;
         }
-
         currentOffset += child.height + effectiveSpacing;
-        if (child.width > maxCrossSize) maxCrossSize = child.width;
       }
 
       updatedChildren.add(child.copyWith(x: childX, y: childY));
     }
 
-    return (frameNode, updatedChildren);
+    return (nextFrame, updatedChildren);
+  }
+
+  static (CanvasNode, List<CanvasNode>) _applyWrappedLayout({
+    required CanvasNode frameNode,
+    required FramePayload payload,
+    required List<CanvasNode> sortedChildren,
+    required bool isHorizontal,
+    required double spacing,
+    required double wrapGap,
+    required bool hugCounter,
+    required AutoLayoutAlign counterAlign,
+  }) {
+    final padL = payload.paddingLeft;
+    final padT = payload.paddingTop;
+    final padR = payload.paddingRight;
+    final padB = payload.paddingBottom;
+    final maxPrimary = math.max(
+      24.0,
+      isHorizontal
+          ? (frameNode.width - padL - padR)
+          : (frameNode.height - padT - padB),
+    );
+
+    final lines = <List<CanvasNode>>[];
+    var currentLine = <CanvasNode>[];
+    var linePrimary = 0.0;
+
+    for (final child in sortedChildren) {
+      final itemPrimary = isHorizontal ? child.width : child.height;
+      final needed = currentLine.isEmpty
+          ? itemPrimary
+          : linePrimary + spacing + itemPrimary;
+      if (currentLine.isNotEmpty && needed > maxPrimary + 0.5) {
+        lines.add(currentLine);
+        currentLine = [child];
+        linePrimary = itemPrimary;
+      } else {
+        currentLine.add(child);
+        linePrimary = needed;
+      }
+    }
+    if (currentLine.isNotEmpty) lines.add(currentLine);
+
+    final lineCrossSizes = <double>[
+      for (final line in lines)
+        line.fold<double>(
+          0.0,
+          (acc, c) => math.max(acc, isHorizontal ? c.height : c.width),
+        ),
+    ];
+    final totalCrossSpan =
+        lineCrossSizes.fold<double>(0.0, (a, b) => a + b) +
+        (lines.length > 1 ? (lines.length - 1) * wrapGap : 0.0);
+
+    CanvasNode nextFrame = frameNode;
+    if (hugCounter) {
+      nextFrame = isHorizontal
+          ? frameNode.copyWith(
+              height: math.max(24.0, padT + totalCrossSpan + padB),
+            )
+          : frameNode.copyWith(
+              width: math.max(24.0, padL + totalCrossSpan + padR),
+            );
+    }
+
+    final updatedChildren = <CanvasNode>[];
+    var crossCursor = isHorizontal
+        ? (nextFrame.y + padT)
+        : (nextFrame.x + padL);
+
+    for (var li = 0; li < lines.length; li++) {
+      final line = lines[li];
+      final lineCross = lineCrossSizes[li];
+      final itemsPrimary = line.fold<double>(
+        0.0,
+        (acc, c) => acc + (isHorizontal ? c.width : c.height),
+      );
+      final baseGaps = line.length > 1 ? (line.length - 1) * spacing : 0.0;
+      double effectiveGap = spacing;
+      double primaryCursor = isHorizontal
+          ? (nextFrame.x + padL)
+          : (nextFrame.y + padT);
+
+      if (payload.layoutAlign == AutoLayoutAlign.spaceBetween &&
+          line.length > 1) {
+        final free = maxPrimary - itemsPrimary;
+        effectiveGap = free > 0 ? free / (line.length - 1) : 0.0;
+      } else if (payload.layoutAlign == AutoLayoutAlign.center) {
+        final free = maxPrimary - (itemsPrimary + baseGaps);
+        if (free > 0) primaryCursor += free / 2;
+      } else if (payload.layoutAlign == AutoLayoutAlign.end) {
+        final free = maxPrimary - (itemsPrimary + baseGaps);
+        if (free > 0) primaryCursor += free;
+      }
+
+      for (final child in line) {
+        final childCross = isHorizontal ? child.height : child.width;
+        final crossOffset = switch (counterAlign) {
+          AutoLayoutAlign.center => (lineCross - childCross) / 2,
+          AutoLayoutAlign.end => lineCross - childCross,
+          _ => 0.0,
+        };
+        if (isHorizontal) {
+          updatedChildren.add(
+            child.copyWith(x: primaryCursor, y: crossCursor + crossOffset),
+          );
+          primaryCursor += child.width + effectiveGap;
+        } else {
+          updatedChildren.add(
+            child.copyWith(x: crossCursor + crossOffset, y: primaryCursor),
+          );
+          primaryCursor += child.height + effectiveGap;
+        }
+      }
+      crossCursor += lineCross + wrapGap;
+    }
+
+    return (nextFrame, updatedChildren);
+  }
+
+  /// Infers Figma-like Auto Layout direction, average gap, and padded bounds
+  /// from an arbitrary selection of nodes (used by Shift+A).
+  static ({
+    AutoLayoutDirection direction,
+    double itemSpacing,
+    double paddingHorizontal,
+    double paddingVertical,
+    Rect bounds,
+  })
+  inferFromSelection(List<CanvasNode> nodes) {
+    if (nodes.isEmpty) {
+      return (
+        direction: AutoLayoutDirection.horizontal,
+        itemSpacing: 12.0,
+        paddingHorizontal: 16.0,
+        paddingVertical: 16.0,
+        bounds: const Rect.fromLTWH(0, 0, 120, 80),
+      );
+    }
+
+    double minX = nodes.first.x;
+    double minY = nodes.first.y;
+    double maxX = nodes.first.x + nodes.first.width;
+    double maxY = nodes.first.y + nodes.first.height;
+    for (final n in nodes) {
+      if (n.x < minX) minX = n.x;
+      if (n.y < minY) minY = n.y;
+      if (n.x + n.width > maxX) maxX = n.x + n.width;
+      if (n.y + n.height > maxY) maxY = n.y + n.height;
+    }
+
+    if (nodes.length == 1) {
+      const pad = 16.0;
+      return (
+        direction: AutoLayoutDirection.horizontal,
+        itemSpacing: 12.0,
+        paddingHorizontal: pad,
+        paddingVertical: pad,
+        bounds: Rect.fromLTRB(minX - pad, minY - pad, maxX + pad, maxY + pad),
+      );
+    }
+
+    final spanX = maxX - minX;
+    final spanY = maxY - minY;
+    final isHorizontal = spanX >= spanY;
+    final sorted = List<CanvasNode>.from(nodes)
+      ..sort((a, b) => isHorizontal ? a.x.compareTo(b.x) : a.y.compareTo(b.y));
+
+    final gaps = <double>[];
+    for (var i = 1; i < sorted.length; i++) {
+      final prev = sorted[i - 1];
+      final curr = sorted[i];
+      final gap = isHorizontal
+          ? curr.x - (prev.x + prev.width)
+          : curr.y - (prev.y + prev.height);
+      if (gap >= 0) gaps.add(gap);
+    }
+    final avgGap = gaps.isEmpty
+        ? 12.0
+        : (gaps.reduce((a, b) => a + b) / gaps.length)
+              .clamp(0.0, 120.0)
+              .roundToDouble();
+
+    const pad = 16.0;
+    return (
+      direction: isHorizontal
+          ? AutoLayoutDirection.horizontal
+          : AutoLayoutDirection.vertical,
+      itemSpacing: avgGap,
+      paddingHorizontal: pad,
+      paddingVertical: pad,
+      bounds: Rect.fromLTRB(minX - pad, minY - pad, maxX + pad, maxY + pad),
+    );
+  }
+
+  /// Shrinks or expands [frame] tightly around its direct [children] plus
+  /// frame padding when Auto Layout is active, matching Figma's Resize to Fit.
+  static CanvasNode resizeFrameToFit({
+    required CanvasNode frame,
+    required List<CanvasNode> children,
+  }) {
+    if (frame.type != NodeType.frame ||
+        frame.payload is! FramePayload ||
+        children.isEmpty) {
+      return frame;
+    }
+    final payload = frame.payload as FramePayload;
+    final hasAutoLayout = payload.effectiveFlow != FrameFlow.freeform;
+    final padL = hasAutoLayout ? payload.paddingLeft : 0.0;
+    final padT = hasAutoLayout ? payload.paddingTop : 0.0;
+    final padR = hasAutoLayout ? payload.paddingRight : 0.0;
+    final padB = hasAutoLayout ? payload.paddingBottom : 0.0;
+
+    double minX = children.first.x;
+    double minY = children.first.y;
+    double maxX = children.first.x + children.first.width;
+    double maxY = children.first.y + children.first.height;
+    for (final c in children) {
+      if (c.x < minX) minX = c.x;
+      if (c.y < minY) minY = c.y;
+      if (c.x + c.width > maxX) maxX = c.x + c.width;
+      if (c.y + c.height > maxY) maxY = c.y + c.height;
+    }
+
+    final nextX = minX - padL;
+    final nextY = minY - padT;
+    final nextW = math.max(24.0, (maxX - minX) + padL + padR);
+    final nextH = math.max(24.0, (maxY - minY) + padT + padB);
+    return frame.copyWith(x: nextX, y: nextY, width: nextW, height: nextH);
   }
 }

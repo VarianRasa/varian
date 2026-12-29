@@ -37,7 +37,9 @@ import '../../domain/font_catalog.dart';
 import 'planner_card.dart';
 import '../../domain/math_node_engine.dart';
 import '../../domain/nodes/node_morpher.dart';
+import '../../domain/shape_boolean_engine.dart';
 import '../../domain/tool_registry.dart';
+import '../../domain/vector_path_editing.dart';
 import '../../state/document_nodes_provider.dart';
 import '../../state/tool_provider.dart';
 import '../../utils/align_engine.dart';
@@ -48,6 +50,7 @@ import 'canvas_brush_library_picker.dart';
 import 'canvas_node_context_menu.dart' show CanvasNodeToolMetadata;
 import 'canvas_tool_artwork.dart';
 import 'color_picker_dialog.dart';
+import 'figma_studio_sections.dart';
 import 'floating_appearance_popover.dart'
     show FloatingPopoverTrigger, NodeAppearanceAdapter;
 import 'object_context_toolbar.dart' show LineMarkerGlyph;
@@ -103,6 +106,17 @@ class CanvasRightStylePanel extends ConsumerWidget {
   final ValueChanged<CanvasNode>? onExecuteActionButton;
   final ValueChanged<CanvasNode>? onCreateComponentInstance;
   final ValueChanged<CanvasNode>? onGoToMainComponent;
+  final ValueChanged<CanvasNode>? onDetachComponentInstance;
+  final ValueChanged<CanvasNode>? onResetComponentOverrides;
+  final ValueChanged<CanvasNode>? onPushComponentOverridesToMain;
+  final ValueChanged<FramePreset>? onSpawnFramePreset;
+  final VoidCallback? onFrameSelection;
+  final VoidCallback? onToggleAutoLayout;
+  final VoidCallback? onCreateComponent;
+  final ValueChanged<CanvasNode>? onResizeFrameToFit;
+  final ValueChanged<CanvasNode>? onUngroupFrame;
+  final ValueChanged<VectorBooleanOperation>? onBooleanOperation;
+  final VoidCallback? onFlattenToVector;
   final VoidCallback? onOpenDrawingStudio;
   final DrawingPaperPayload? activeDrawingPaperPayload;
   final VoidCallback? onExitDrawingStudioToCanvas;
@@ -174,6 +188,17 @@ class CanvasRightStylePanel extends ConsumerWidget {
     this.onExecuteActionButton,
     this.onCreateComponentInstance,
     this.onGoToMainComponent,
+    this.onDetachComponentInstance,
+    this.onResetComponentOverrides,
+    this.onPushComponentOverridesToMain,
+    this.onSpawnFramePreset,
+    this.onFrameSelection,
+    this.onToggleAutoLayout,
+    this.onCreateComponent,
+    this.onResizeFrameToFit,
+    this.onUngroupFrame,
+    this.onBooleanOperation,
+    this.onFlattenToVector,
     this.onOpenDrawingStudio,
     this.activeDrawingPaperPayload,
     this.onExitDrawingStudioToCanvas,
@@ -1160,6 +1185,18 @@ class CanvasRightStylePanel extends ConsumerWidget {
           ),
         ],
         _sectionDivider(tokens),
+        FigmaMultiSelectActionsBar(
+          enabled: canEdit,
+          supportsBoolean:
+              selectedNodes.length >= 2 &&
+              selectedNodes.every(ShapeBooleanEngine.supportsBooleanNode),
+          onFrameSelection: onFrameSelection,
+          onAddAutoLayout: onToggleAutoLayout,
+          onCreateComponent: onCreateComponent,
+          onBooleanOp: onBooleanOperation,
+          onFlattenToVector: onFlattenToVector,
+        ),
+        _sectionDivider(tokens),
         _sectionLabel(context, tokens, 'Batch Fill'),
         const SizedBox(height: AppSpacing.xs),
         _colorRow(
@@ -1306,10 +1343,32 @@ class CanvasRightStylePanel extends ConsumerWidget {
             node.type != NodeType.line &&
             node.type != NodeType.arrow);
 
+    final allNodes = ref.watch(documentNodesProvider);
+    final parentFrame = node.parentId == null
+        ? null
+        : allNodes
+              .where(
+                (n) =>
+                    n.id == node.parentId &&
+                    n.type == NodeType.frame &&
+                    n.payload is FramePayload &&
+                    (n.payload as FramePayload).effectiveFlow !=
+                        FrameFlow.freeform,
+              )
+              .firstOrNull;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (parentFrame != null) ...[
+          FigmaChildAutoLayoutSizingBar(
+            node: node,
+            enabled: canEdit,
+            onUpdateNode: onUpdateNode,
+          ),
+          _sectionDivider(tokens),
+        ],
         if (morphVariants.isNotEmpty && canEdit) ...[
           _sectionLabel(context, tokens, NodeMorpher.familyLabelFor(node.type)),
           const SizedBox(height: AppSpacing.xs),
@@ -2178,6 +2237,27 @@ class CanvasRightStylePanel extends ConsumerWidget {
       );
     }
 
+    if (activeTool == CanvasTool.frame && onSpawnFramePreset != null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          FigmaFramePresetsPanel(onSpawnPreset: onSpawnFramePreset!),
+          _sectionDivider(tokens),
+          _sectionLabel(context, tokens, 'Fill'),
+          const SizedBox(height: AppSpacing.xs),
+          _colorRow(
+            context,
+            tokens,
+            colors: _fillSwatches,
+            selected: defaults.fillColor,
+            allowTransparent: true,
+            onPick: (c) => notifier.state = defaults.copyWith(fillColor: c),
+          ),
+        ],
+      );
+    }
+
     if (activeTool == CanvasTool.arrow ||
         activeTool == CanvasTool.line ||
         activeTool == CanvasTool.connector) {
@@ -3020,20 +3100,20 @@ class CanvasRightStylePanel extends ConsumerWidget {
           ],
         ),
         const SizedBox(height: AppSpacing.xs),
-        _segmentedRow<AutoLayoutDirection>(
-          context,
-          tokens,
-          value: p.layoutDirection,
-          items: const [
-            (AutoLayoutDirection.none, 'Free', null),
-            (AutoLayoutDirection.horizontal, 'Row', null),
-            (AutoLayoutDirection.vertical, 'Col', null),
-          ],
-          onSelected: canEdit
-              ? (dir) => onUpdateNode(
-                  node.copyWith(payload: p.copyWith(layoutDirection: dir)),
-                )
-              : null,
+        FigmaAutoLayoutControls(
+          node: node,
+          payload: p,
+          hasChildren: ref
+              .watch(documentNodesProvider)
+              .any((candidate) => candidate.parentId == node.id),
+          enabled: canEdit,
+          onUpdateNode: onUpdateNode,
+          onResizeToFit: onResizeFrameToFit == null
+              ? null
+              : () => onResizeFrameToFit!(node),
+          onUngroupFrame: onUngroupFrame == null
+              ? null
+              : () => onUngroupFrame!(node),
         ),
       ]);
       return items;
@@ -4155,40 +4235,38 @@ class CanvasRightStylePanel extends ConsumerWidget {
     }
 
     if (p is ComponentPayload) {
-      items.addAll([
-        _sectionLabel(context, tokens, 'Component'),
-        const SizedBox(height: AppSpacing.xs),
-        Wrap(
-          spacing: AppSpacing.xs,
-          runSpacing: AppSpacing.xs,
-          children: [
-            if (onPrimaryEditNode != null && canEdit)
-              _actionTile(
-                context,
-                tokens,
-                icon: LucideIcons.box,
-                label: 'Edit',
-                onTap: () => onPrimaryEditNode!(node),
-              ),
-            if (p.isMaster && onCreateComponentInstance != null)
-              _actionTile(
-                context,
-                tokens,
-                icon: LucideIcons.copy,
-                label: 'Create Instance',
-                onTap: () => onCreateComponentInstance!(node),
-              ),
-            if (!p.isMaster && onGoToMainComponent != null)
-              _actionTile(
-                context,
-                tokens,
-                icon: LucideIcons.externalLink,
-                label: 'Go to Main',
-                onTap: () => onGoToMainComponent!(node),
-              ),
-          ],
+      items.add(
+        FigmaComponentLifecycleCard(
+          node: node,
+          payload: p,
+          enabled: canEdit,
+          onEditComponent: onPrimaryEditNode == null
+              ? null
+              : () => onPrimaryEditNode!(node),
+          onCreateInstance: onCreateComponentInstance == null
+              ? null
+              : () => onCreateComponentInstance!(node),
+          onGoToMain: onGoToMainComponent == null
+              ? null
+              : () => onGoToMainComponent!(node),
+          onDetachInstance: onDetachComponentInstance == null
+              ? null
+              : () => onDetachComponentInstance!(node),
+          onResetOverrides: onResetComponentOverrides == null
+              ? null
+              : () => onResetComponentOverrides!(node),
+          onPushToMain: onPushComponentOverridesToMain == null
+              ? null
+              : () => onPushComponentOverridesToMain!(node),
+          onSelectVariant: canEdit
+              ? (variantId) => onUpdateNode(
+                  node.copyWith(
+                    payload: ComponentInstanceFactory.setVariant(p, variantId),
+                  ),
+                )
+              : null,
         ),
-      ]);
+      );
       return items;
     }
 

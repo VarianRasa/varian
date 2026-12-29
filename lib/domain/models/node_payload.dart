@@ -1975,6 +1975,8 @@ enum AutoLayoutDirection { none, horizontal, vertical }
 
 enum AutoLayoutAlign { start, center, end, spaceBetween }
 
+enum AutoLayoutSizingMode { fixed, hug, fill }
+
 enum FrameLayoutGridType { grid, columns, rows }
 
 enum FrameFlow { freeform, horizontal, vertical, grid }
@@ -2534,6 +2536,11 @@ class FramePayload extends NodePayload {
   final double paddingRight;
   final double paddingBottom;
   final AutoLayoutAlign layoutAlign;
+  final AutoLayoutAlign counterAxisAlign;
+  final AutoLayoutSizingMode primaryAxisSizingMode;
+  final AutoLayoutSizingMode counterAxisSizingMode;
+  final bool layoutWrap;
+  final double? crossAxisSpacing;
 
   // Preset & Orientation metadata
   final String? presetId;
@@ -2593,6 +2600,11 @@ class FramePayload extends NodePayload {
     this.paddingRight = 16.0,
     this.paddingBottom = 16.0,
     this.layoutAlign = AutoLayoutAlign.start,
+    this.counterAxisAlign = AutoLayoutAlign.start,
+    this.primaryAxisSizingMode = AutoLayoutSizingMode.fixed,
+    this.counterAxisSizingMode = AutoLayoutSizingMode.fixed,
+    this.layoutWrap = false,
+    this.crossAxisSpacing,
     this.presetId,
     this.isLandscape = false,
     this.rawDrawioStyle,
@@ -2742,6 +2754,20 @@ class FramePayload extends NodePayload {
         (e) => e.name == (json['layoutAlign'] as String?),
         orElse: () => AutoLayoutAlign.start,
       ),
+      counterAxisAlign: AutoLayoutAlign.values.firstWhere(
+        (e) => e.name == (json['counterAxisAlign'] as String?),
+        orElse: () => AutoLayoutAlign.start,
+      ),
+      primaryAxisSizingMode: AutoLayoutSizingMode.values.firstWhere(
+        (e) => e.name == (json['primaryAxisSizingMode'] as String?),
+        orElse: () => AutoLayoutSizingMode.fixed,
+      ),
+      counterAxisSizingMode: AutoLayoutSizingMode.values.firstWhere(
+        (e) => e.name == (json['counterAxisSizingMode'] as String?),
+        orElse: () => AutoLayoutSizingMode.fixed,
+      ),
+      layoutWrap: json['layoutWrap'] as bool? ?? false,
+      crossAxisSpacing: (json['crossAxisSpacing'] as num?)?.toDouble(),
       presetId: json['presetId'] as String?,
       isLandscape: json['isLandscape'] as bool? ?? false,
       rawDrawioStyle: json['rawDrawioStyle'] as String?,
@@ -2839,6 +2865,14 @@ class FramePayload extends NodePayload {
     'paddingRight': paddingRight,
     'paddingBottom': paddingBottom,
     'layoutAlign': layoutAlign.name,
+    if (counterAxisAlign != AutoLayoutAlign.start)
+      'counterAxisAlign': counterAxisAlign.name,
+    if (primaryAxisSizingMode != AutoLayoutSizingMode.fixed)
+      'primaryAxisSizingMode': primaryAxisSizingMode.name,
+    if (counterAxisSizingMode != AutoLayoutSizingMode.fixed)
+      'counterAxisSizingMode': counterAxisSizingMode.name,
+    if (layoutWrap) 'layoutWrap': true,
+    if (crossAxisSpacing != null) 'crossAxisSpacing': crossAxisSpacing,
     if (presetId != null) 'presetId': presetId,
     'isLandscape': isLandscape,
     if (rawDrawioStyle != null) 'rawDrawioStyle': rawDrawioStyle,
@@ -2900,6 +2934,11 @@ class FramePayload extends NodePayload {
     paddingRight: paddingRight,
     paddingBottom: paddingBottom,
     layoutAlign: layoutAlign,
+    counterAxisAlign: counterAxisAlign,
+    primaryAxisSizingMode: primaryAxisSizingMode,
+    counterAxisSizingMode: counterAxisSizingMode,
+    layoutWrap: layoutWrap,
+    crossAxisSpacing: crossAxisSpacing,
     presetId: presetId,
     isLandscape: isLandscape,
     rawDrawioStyle: rawDrawioStyle,
@@ -2961,6 +3000,12 @@ class FramePayload extends NodePayload {
     double? paddingRight,
     double? paddingBottom,
     AutoLayoutAlign? layoutAlign,
+    AutoLayoutAlign? counterAxisAlign,
+    AutoLayoutSizingMode? primaryAxisSizingMode,
+    AutoLayoutSizingMode? counterAxisSizingMode,
+    bool? layoutWrap,
+    double? crossAxisSpacing,
+    bool clearCrossAxisSpacing = false,
     String? presetId,
     bool? isLandscape,
     String? rawDrawioStyle,
@@ -3087,6 +3132,15 @@ class FramePayload extends NodePayload {
       paddingRight: paddingRight ?? this.paddingRight,
       paddingBottom: paddingBottom ?? this.paddingBottom,
       layoutAlign: layoutAlign ?? this.layoutAlign,
+      counterAxisAlign: counterAxisAlign ?? this.counterAxisAlign,
+      primaryAxisSizingMode:
+          primaryAxisSizingMode ?? this.primaryAxisSizingMode,
+      counterAxisSizingMode:
+          counterAxisSizingMode ?? this.counterAxisSizingMode,
+      layoutWrap: layoutWrap ?? this.layoutWrap,
+      crossAxisSpacing: clearCrossAxisSpacing
+          ? null
+          : (crossAxisSpacing ?? this.crossAxisSpacing),
       presetId: presetId ?? this.presetId,
       isLandscape: isLandscape ?? this.isLandscape,
       rawDrawioStyle: rawDrawioStyle ?? this.rawDrawioStyle,
@@ -3094,9 +3148,18 @@ class FramePayload extends NodePayload {
       fills: _syncFills(nextFills),
       strokes: _syncStrokes(nextStrokes),
       effects: _syncEffects(nextEffects),
-      flow: flow ?? effectiveFlow,
+      flow:
+          flow ??
+          (layoutDirection != null
+              ? switch (layoutDirection) {
+                  AutoLayoutDirection.none => FrameFlow.freeform,
+                  AutoLayoutDirection.horizontal => FrameFlow.horizontal,
+                  AutoLayoutDirection.vertical => FrameFlow.vertical,
+                }
+              : effectiveFlow),
       hasExplicitFlow:
-          hasExplicitFlow ?? (this.hasExplicitFlow || flow != null),
+          hasExplicitFlow ??
+          (this.hasExplicitFlow || flow != null || layoutDirection != null),
       gridColumnCount: gridColumnCount ?? this.gridColumnCount,
       cornerRadii: cornerRadii ?? this.cornerRadii,
       transform3d: transform3d ?? this.transform3d,
