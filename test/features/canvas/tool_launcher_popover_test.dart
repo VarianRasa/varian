@@ -265,11 +265,12 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Default Canvas toolbar shows strictly the default pinned tools including Vector Pen.
+      // Default Canvas toolbar shows default pinned tools including Vector Pen and Brush.
       for (final tool in const [
         'frame',
         'rectangle',
         'pen',
+        'brush',
         'arrow',
         'text',
         'stickyNote',
@@ -284,7 +285,25 @@ void main() {
         findsNothing,
       );
 
-      // Open Tools & Search in Canvas mode: Canvas tools appear, Drawing-exclusive tools do not.
+      // Tapping Brush on Canvas toolbar activates Brush and exposes Draw & Markup flyout.
+      await tester.tap(find.byKey(const ValueKey('canvas-toolbar-tool-brush')));
+      await tester.pumpAndSettle();
+      expect(container.read(activeToolProvider), CanvasTool.brush);
+      expect(find.text('DRAW & MARKUP'), findsOneWidget);
+      for (final flyoutTool in const [
+        'highlight',
+        'eraser',
+        'drawingPaper',
+        'sketchCard',
+        'annotate',
+      ]) {
+        expect(
+          find.byKey(ValueKey('canvas-toolbar-flyout-tool-$flyoutTool')),
+          findsOneWidget,
+        );
+      }
+
+      // Open Tools & Search in Canvas mode: Canvas exposes every tool across studios.
       await tester.tap(
         find.byKey(const ValueKey('canvas-toolbar-launcher-button')),
       );
@@ -295,9 +314,21 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.byKey(const ValueKey('tool-launcher-item-brush')),
-        findsNothing,
+        find.byKey(const ValueKey('tool-pinned-unpin-brush')),
+        findsOneWidget,
       );
+      for (final drawingTool in const [
+        'highlight',
+        'eraser',
+        'drawingPaper',
+        'sketchCard',
+        'annotate',
+      ]) {
+        expect(
+          find.byKey(ValueKey('tool-launcher-item-$drawingTool')),
+          findsOneWidget,
+        );
+      }
 
       // Default pinned tools live in PINNED and are not duplicated below.
       expect(

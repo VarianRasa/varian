@@ -39,6 +39,7 @@ void main() {
           CanvasTool.frame,
           CanvasTool.rectangle,
           CanvasTool.pen,
+          CanvasTool.brush,
           CanvasTool.arrow,
           CanvasTool.text,
           CanvasTool.stickyNote,
@@ -74,7 +75,36 @@ void main() {
       final canvasTools = CanvasToolRegistry.studioToolsFor(
         WorkspaceStudioMode.canvas,
       ).map((d) => d.tool).toSet();
-      expect(canvasTools, contains(CanvasTool.pen));
+      expect(
+        canvasTools,
+        containsAll([
+          CanvasTool.pen,
+          CanvasTool.brush,
+          CanvasTool.highlight,
+          CanvasTool.eraser,
+          CanvasTool.drawingPaper,
+          CanvasTool.sketchCard,
+          CanvasTool.annotate,
+        ]),
+      );
+
+      // Canvas Studio exposes every creation/drawing tool available in every
+      // other specialized studio (select/hand remain permanently docked).
+      for (final otherMode in WorkspaceStudioMode.values) {
+        if (otherMode == WorkspaceStudioMode.canvas ||
+            otherMode == WorkspaceStudioMode.atelier) {
+          continue;
+        }
+        final otherTools = CanvasToolRegistry.studioToolsFor(
+          otherMode,
+        ).map((d) => d.tool).toSet();
+        expect(
+          canvasTools,
+          containsAll(otherTools),
+          reason:
+              'Canvas Studio must include every tool from ${otherMode.title}',
+        );
+      }
 
       final drawingTools = CanvasToolRegistry.studioToolsFor(
         WorkspaceStudioMode.drawing,
@@ -133,7 +163,7 @@ void main() {
         'brush',
         studioMode: WorkspaceStudioMode.canvas,
       );
-      expect(canvasSearchBrush.any((d) => d.tool == CanvasTool.brush), isFalse);
+      expect(canvasSearchBrush.first.tool, CanvasTool.brush);
 
       final drawingSearchBrush = CanvasToolRegistry.searchForStudio(
         'brush',
@@ -284,11 +314,38 @@ void main() {
 
         expect(
           notifier.pinnedFor(WorkspaceStudioMode.canvas),
-          contains(CanvasTool.pen),
+          containsAll([CanvasTool.pen, CanvasTool.brush]),
         );
         expect(
           notifier.pinnedFor(WorkspaceStudioMode.drawing),
           isNot(contains(CanvasTool.pen)),
+        );
+      },
+    );
+
+    test(
+      'migrates previous default Canvas pins to include Brush automatically',
+      () async {
+        SharedPreferences.setMockInitialValues({
+          pinnedToolsStorageKey: jsonEncode({
+            'canvas': [
+              'frame',
+              'rectangle',
+              'pen',
+              'arrow',
+              'text',
+              'stickyNote',
+            ],
+            'drawing': ['brush', 'highlight', 'eraser'],
+          }),
+        });
+
+        final notifier = PinnedToolsNotifier();
+        await notifier.ready;
+
+        expect(
+          notifier.pinnedFor(WorkspaceStudioMode.canvas),
+          equals(CanvasToolRegistry.defaultPinnedTools),
         );
       },
     );

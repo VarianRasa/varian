@@ -460,7 +460,8 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
       _drawingProToolsOpen = false;
     });
     _closeAtelierPanel();
-    if (studioMode != WorkspaceStudioMode.drawing) {
+    if (studioMode != WorkspaceStudioMode.drawing &&
+        studioMode != WorkspaceStudioMode.canvas) {
       final activeTool = ref.read(activeToolProvider);
       if (activeTool == CanvasTool.brush ||
           activeTool == CanvasTool.highlight ||
@@ -502,11 +503,6 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
 
   void _handleLauncherToolSelected(CanvasTool tool) {
     setState(() => _toolLauncherOpen = false);
-    if ((tool == CanvasTool.drawingPaper || tool == CanvasTool.sketchCard) &&
-        ref.read(workspaceStudioModeProvider) != WorkspaceStudioMode.drawing) {
-      _selectStudioMode(WorkspaceStudioMode.drawing);
-      return;
-    }
     ref.read(activeToolProvider.notifier).setTool(tool);
     if (tool == CanvasTool.model3d) {
       widget.onModel3dPressed?.call();
@@ -680,8 +676,8 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
     ),
   ];
 
-  // Single unified category mode for the infinite Canvas workspace.
-  // Drawing tools live separately in the full-page Drawing Studio workspace.
+  // Single unified category mode for the infinite Canvas workspace, exposing
+  // every tool available across all specialized studios.
   static const List<ToolMode> _modes = [
     ToolMode(
       id: 'canvas',
@@ -689,21 +685,13 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
       icon: LucideIcons.layoutGrid,
       categoryIds: [
         'shapes',
+        'creative',
         'text',
         'org',
         'diagrams',
         'charts',
         'media',
         'collab',
-      ],
-      excludedTools: [
-        CanvasTool.drawingPaper,
-        CanvasTool.sketchCard,
-        CanvasTool.brush,
-        CanvasTool.highlight,
-        CanvasTool.eraser,
-        CanvasTool.annotate,
-        CanvasTool.laser,
       ],
     ),
   ];
@@ -717,6 +705,21 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
   };
 
   static const List<_DockToolGroup> _dockGroups = [
+    _DockToolGroup(
+      modeId: 'canvas',
+      categoryId: 'drawing',
+      title: 'Draw & Markup',
+      icon: LucideIcons.paintbrush,
+      defaultTool: CanvasTool.brush,
+      tools: [
+        CanvasTool.brush,
+        CanvasTool.highlight,
+        CanvasTool.eraser,
+        CanvasTool.drawingPaper,
+        CanvasTool.sketchCard,
+        CanvasTool.annotate,
+      ],
+    ),
     _DockToolGroup(
       modeId: 'canvas',
       categoryId: 'productivity',

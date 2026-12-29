@@ -171,6 +171,35 @@ class PinnedToolsNotifier extends StateNotifier<List<CanvasTool>> {
                 List<CanvasTool>.unmodifiable(migrated);
           }
         }
+        final canvasPinned = _byStudio[WorkspaceStudioMode.canvas];
+        if (canvasPinned != null &&
+            !canvasPinned.contains(CanvasTool.brush) &&
+            (listEquals(canvasPinned, const [
+                  CanvasTool.frame,
+                  CanvasTool.rectangle,
+                  CanvasTool.pen,
+                  CanvasTool.arrow,
+                  CanvasTool.text,
+                  CanvasTool.stickyNote,
+                ]) ||
+                listEquals(canvasPinned, const [
+                  CanvasTool.frame,
+                  CanvasTool.rectangle,
+                  CanvasTool.arrow,
+                  CanvasTool.text,
+                  CanvasTool.stickyNote,
+                ]))) {
+          final migrated = [...canvasPinned];
+          final penIndex = migrated.indexOf(CanvasTool.pen);
+          final rectIndex = migrated.indexOf(CanvasTool.rectangle);
+          final insertAt = penIndex >= 0
+              ? penIndex + 1
+              : (rectIndex >= 0 ? rectIndex + 1 : migrated.length);
+          migrated.insert(insertAt, CanvasTool.brush);
+          _byStudio[WorkspaceStudioMode.canvas] = List<CanvasTool>.unmodifiable(
+            migrated,
+          );
+        }
         state = List<CanvasTool>.unmodifiable(
           _byStudio[_activeMode] ??
               CanvasToolRegistry.defaultPinnedToolsFor(_activeMode),
