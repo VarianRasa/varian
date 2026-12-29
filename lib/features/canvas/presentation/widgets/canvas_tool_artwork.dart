@@ -53,79 +53,34 @@ class CanvasToolArtwork extends StatelessWidget {
   static bool usesClassicIcon(CanvasTool tool) =>
       tool == CanvasTool.select || tool == CanvasTool.hand;
 
-  /// Subtle asymmetric resting tilt (radians) matching the organic fanned card
-  /// silhouette while straightening toward 0 on hover/selection.
+  /// Restrained architectural alignment so tools sit composed and seated in
+  /// the dock tray rather than tilted like loose stickers.
   static double restingAngleFor(CanvasTool tool) => switch (tool) {
-    CanvasTool.select || CanvasTool.hand => 0.0,
-    CanvasTool.frame => -0.10,
-    CanvasTool.rectangle => 0.075,
-    CanvasTool.ellipse => -0.07,
-    CanvasTool.diamond => 0.065,
-    CanvasTool.cylinder => -0.055,
-    CanvasTool.parallelogram => 0.085,
-    CanvasTool.line => -0.05,
-    CanvasTool.arrow => -0.06,
-    CanvasTool.connector => 0.07,
-    CanvasTool.diagramShape => -0.065,
-    CanvasTool.mindMap => 0.06,
-    CanvasTool.mermaid => -0.07,
-    CanvasTool.aiFlowNode => 0.075,
-    CanvasTool.mathNode => -0.075,
-    CanvasTool.chart => -0.06,
-    CanvasTool.drawingPaper => -0.07,
-    CanvasTool.brush => -0.10,
-    CanvasTool.eraser => 0.09,
-    CanvasTool.highlight => -0.07,
-    CanvasTool.laser => 0.08,
-    CanvasTool.pen => 0.09,
-    CanvasTool.sketchCard => -0.085,
-    CanvasTool.annotate => 0.10,
-    CanvasTool.text => -0.085,
-    CanvasTool.stickyNote => 0.095,
-    CanvasTool.stickyStack => -0.085,
-    CanvasTool.document => 0.07,
-    CanvasTool.colorSwatch => -0.09,
-    CanvasTool.codeBlock => -0.075,
-    CanvasTool.flipCard => 0.08,
-    CanvasTool.binder => -0.055,
-    CanvasTool.sticker => 0.085,
-    CanvasTool.todoList => 0.06,
-    CanvasTool.calendar => -0.06,
-    CanvasTool.kanban => 0.055,
-    CanvasTool.agenda => -0.065,
-    CanvasTool.checklist => 0.06,
-    CanvasTool.focusTimer => -0.07,
-    CanvasTool.tableGrid => -0.05,
-    CanvasTool.columnContainer => 0.065,
-    CanvasTool.moodboard => -0.08,
-    CanvasTool.nestedBoard => 0.055,
-    CanvasTool.component => -0.065,
-    CanvasTool.actionButton => 0.06,
-    CanvasTool.matrix2x2 => -0.055,
-    CanvasTool.timeline => 0.05,
-    CanvasTool.image => -0.08,
-    CanvasTool.fileCard => 0.075,
-    CanvasTool.model3d => -0.06,
-    CanvasTool.linkCard => 0.08,
-    CanvasTool.videoCard => -0.065,
-    CanvasTool.audioCard => 0.055,
-    CanvasTool.mapCard => -0.075,
-    CanvasTool.embed => 0.06,
-    CanvasTool.comment => 0.09,
-    CanvasTool.poll => -0.065,
-    CanvasTool.alignmentScale => 0.05,
-    CanvasTool.spinnerWheel => -0.075,
-    CanvasTool.zoom => -0.08,
+    CanvasTool.select ||
+    CanvasTool.hand ||
+    CanvasTool.pen ||
+    CanvasTool.brush ||
+    CanvasTool.highlight ||
+    CanvasTool.eraser ||
+    CanvasTool.laser ||
+    CanvasTool.zoom => 0.0,
+    CanvasTool.stickyNote || CanvasTool.stickyStack => 0.022,
+    CanvasTool.frame => -0.014,
+    CanvasTool.rectangle => 0.012,
+    CanvasTool.text => -0.012,
+    CanvasTool.binder => 0.016,
+    _ => 0.0,
   };
 
-  /// Subtle vertical offset stagger so adjacent pinned tools form a natural arc.
+  /// Subtle vertical offset stagger keeping adjacent tools naturally seated.
   static double restingLiftPxFor(CanvasTool tool) => switch (tool) {
-    CanvasTool.frame => 2.0,
-    CanvasTool.rectangle => 6.0,
-    CanvasTool.arrow => 9.0,
-    CanvasTool.text => 6.0,
-    CanvasTool.stickyNote => 3.0,
-    _ => 4.0,
+    CanvasTool.frame => 0.0,
+    CanvasTool.rectangle => 2.0,
+    CanvasTool.pen => 0.0,
+    CanvasTool.arrow => 3.0,
+    CanvasTool.text => 2.0,
+    CanvasTool.stickyNote => 1.0,
+    _ => 1.0,
   };
 
   /// Grounded material tint representing the real canvas object each tool produces.
@@ -362,28 +317,47 @@ class _CanvasObjectMiniaturePainter extends CustomPainter {
     ..strokeCap = StrokeCap.round
     ..strokeJoin = StrokeJoin.round;
 
-  void _drawCardShadow(Canvas canvas, RRect rrect, {double blur = 1.6}) {
+  void _drawCardShadow(Canvas canvas, RRect rrect, {double blur = 1.4}) {
     final shadow = Paint()
-      ..color = const Color(0xFF0B1222).withValues(
-        alpha: isSelected ? (isDark ? 0.45 : 0.22) : (isDark ? 0.34 : 0.14),
+      ..color = const Color(0xFF08124F).withValues(
+        alpha: isSelected ? (isDark ? 0.36 : 0.16) : (isDark ? 0.26 : 0.10),
       )
       ..maskFilter = MaskFilter.blur(BlurStyle.normal, blur);
-    canvas.drawRRect(rrect.shift(const Offset(0, 1.0)), shadow);
+    canvas.drawRRect(rrect.shift(const Offset(0, 0.85)), shadow);
   }
 
   void _drawCanvasCard(
     Canvas canvas,
     Rect rect, {
-    double radius = 2.6,
+    double radius = 2.4,
     Color top = const Color(0xFFFFFFFF),
-    Color bottom = const Color(0xFFF6F8FC),
+    Color bottom = const Color(0xFFF2F5FA),
     Color? borderColor,
-    double borderWidth = 0.6,
+    double borderWidth = 0.48,
     bool shadow = true,
   }) {
     final rr = RRect.fromRectAndRadius(rect, Radius.circular(radius));
     if (shadow) _drawCardShadow(canvas, rr);
     canvas.drawRRect(rr, _grad(rect, top, bottom));
+    // Subtle studio top-edge specular rim for refined semi-realistic depth.
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        rect.deflate(0.35),
+        Radius.circular(math.max(0.4, radius - 0.35)),
+      ),
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Colors.white.withValues(alpha: isDark ? 0.22 : 0.72),
+            Colors.transparent,
+          ],
+          stops: const [0.0, 0.42],
+        ).createShader(rect)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.42,
+    );
     canvas.drawRRect(
       rr,
       _hairline(
@@ -391,22 +365,28 @@ class _CanvasObjectMiniaturePainter extends CustomPainter {
             (isSelected
                 ? themeAccent
                 : (isDark
-                      ? const Color(0xFF64748B).withValues(alpha: 0.5)
-                      : const Color(0xFFCBD5E1))),
-        width: isSelected ? 0.9 : borderWidth,
+                      ? const Color(0xFF94A3B8).withValues(alpha: 0.34)
+                      : const Color(0xFF94A3B8).withValues(alpha: 0.42))),
+        width: isSelected ? 0.72 : borderWidth,
       ),
     );
   }
 
+  /// Crisp precision square anchor handle (Figma / Varian industrial style
+  /// instead of oversized cartoon blue rings).
   void _drawSelectionHandle(Canvas canvas, Offset center, double r) {
-    final fill = _solid(Colors.white);
-    final ring = _hairline(const Color(0xFF2563EB), width: 0.7);
-    final shadow = Paint()
-      ..color = const Color(0xFF0F172A).withValues(alpha: 0.16)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 0.5);
-    canvas.drawCircle(center.translate(0, 0.35), r, shadow);
-    canvas.drawCircle(center, r, fill);
-    canvas.drawCircle(center, r, ring);
+    final side = math.min(r * 1.25, 1.35);
+    final handleRect = Rect.fromCenter(
+      center: center,
+      width: side,
+      height: side,
+    );
+    final rr = RRect.fromRectAndRadius(handleRect, const Radius.circular(0.28));
+    final accentStroke = isSelected
+        ? themeAccent
+        : const Color(0xFF4F6EF7).withValues(alpha: 0.82);
+    canvas.drawRRect(rr, _solid(Colors.white));
+    canvas.drawRRect(rr, _hairline(accentStroke, width: 0.42));
   }
 
   void _drawBar(
@@ -475,12 +455,12 @@ class _CanvasObjectMiniaturePainter extends CustomPainter {
     final softFill = const Color(0xFFF1F5F9);
     final toolStroke = Paint()
       ..color = isSelected
-          ? _darken(themeAccent, isDark ? 0.05 : 0.34)
-          : (isDark ? const Color(0xFF0B1020) : inkColor).withValues(
-              alpha: isDark ? 0.52 : 0.65,
+          ? _darken(themeAccent, isDark ? 0.08 : 0.30).withValues(alpha: 0.55)
+          : (isDark ? const Color(0xFF08124F) : inkColor).withValues(
+              alpha: isDark ? 0.32 : 0.28,
             )
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.72
+      ..strokeWidth = 0.36
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
 
@@ -1131,86 +1111,111 @@ class _CanvasObjectMiniaturePainter extends CustomPainter {
           _drawBar(canvas, 8.8, row.$1, row.$3, 1.2, const Color(0xFF94A3B8));
         }
       case CanvasTool.binder:
-        // Miniature plush pink journal cover with X-ribbon bow & heart charm
+        // Refined matte linen-bound studio portfolio book with subtle page stack,
+        // vertical spine crease, minimalist elastic band, and muted sage bookmark.
         _drawBar(
           canvas,
-          17.5,
-          6.2,
-          3.8,
-          2.4,
-          const Color(0xFF82C350),
-          radius: 0.5,
+          17.8,
+          6.0,
+          2.6,
+          2.0,
+          const Color(0xFF5B9A7D),
+          radius: 0.4,
         );
-        _drawBar(
-          canvas,
-          16.5,
-          11.4,
-          4.2,
-          5.2,
-          const Color(0xFFFAF9F7),
-          radius: 0.5,
+        final pagesRect = const Rect.fromLTRB(16.4, 4.0, 19.4, 20.6);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(pagesRect, const Radius.circular(1.0)),
+          _grad(pagesRect, const Color(0xFFFAF9F6), const Color(0xFFE6E4DE)),
         );
+        final coverRect = const Rect.fromLTRB(4.0, 3.0, 18.2, 21.4);
         final bookRect = RRect.fromRectAndRadius(
-          const Rect.fromLTRB(4.0, 3.0, 18.6, 21.2),
-          const Radius.circular(2.6),
+          coverRect,
+          const Radius.circular(2.2),
         );
-        canvas.drawRRect(bookRect, _solid(const Color(0xFFCE77B7)));
+        _drawCardShadow(canvas, bookRect, blur: 1.5);
         canvas.drawRRect(
           bookRect,
-          Paint()
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 0.8
-            ..color = const Color(0xFF9E4C88),
+          _grad(coverRect, const Color(0xFF7D6184), const Color(0xFF523C59)),
         );
-        // Horizontal wrap ribbon + X bow tails
-        final ribPaint = Paint()
-          ..color = const Color(0xFFE7A9D6)
-          ..strokeWidth = 2.0
-          ..strokeCap = StrokeCap.round;
+        // Subtle vertical spine deboss line + top-edge catchlight.
         canvas.drawLine(
-          const Offset(4.4, 11.2),
-          const Offset(18.2, 11.2),
-          ribPaint,
+          const Offset(6.5, 3.4),
+          const Offset(6.5, 21.0),
+          _hairline(Colors.black.withValues(alpha: 0.22), width: 0.45),
         );
         canvas.drawLine(
-          const Offset(6.6, 6.2),
-          const Offset(16.0, 16.2),
-          ribPaint,
+          const Offset(6.95, 3.4),
+          const Offset(6.95, 21.0),
+          _hairline(Colors.white.withValues(alpha: 0.14), width: 0.35),
         );
-        canvas.drawLine(
-          const Offset(16.0, 6.2),
-          const Offset(6.6, 16.2),
-          ribPaint,
+        // Minimalist vertical studio elastic closure strap.
+        _drawBar(
+          canvas,
+          14.6,
+          3.0,
+          1.45,
+          18.4,
+          const Color(0xFF3A2940).withValues(alpha: 0.72),
+          radius: 0.2,
         );
-        // Heart charm dangling under knot
-        canvas.drawCircle(
-          const Offset(11.3, 14.3),
-          1.8,
-          _solid(const Color(0xFFFFC1E8)),
+        // Subtle debossed title plate on cover.
+        _drawBar(
+          canvas,
+          8.6,
+          8.4,
+          4.4,
+          1.05,
+          Colors.white.withValues(alpha: 0.30),
+          radius: 0.4,
+        );
+        _drawBar(
+          canvas,
+          8.6,
+          10.4,
+          3.2,
+          0.7,
+          Colors.white.withValues(alpha: 0.18),
+          radius: 0.35,
+        );
+        canvas.drawRRect(
+          bookRect,
+          _hairline(
+            isSelected ? themeAccent : Colors.white.withValues(alpha: 0.18),
+            width: isSelected ? 0.75 : 0.42,
+          ),
         );
       case CanvasTool.sticker:
-        // Die-cut puffy sticker sheet with peeled corner
+        // Clean satin die-cut vinyl decal with subtle peeled lip.
+        final stickerRect = const Rect.fromLTRB(4.2, 4.2, 19.8, 19.8);
         final body = RRect.fromRectAndRadius(
-          const Rect.fromLTRB(4.0, 4.0, 20.0, 20.0),
-          const Radius.circular(5.5),
+          stickerRect,
+          const Radius.circular(4.4),
         );
-        canvas.drawRRect(body, _solid(const Color(0xFFFDF2F8)));
+        _drawCardShadow(canvas, body, blur: 1.4);
         canvas.drawRRect(
           body,
-          Paint()
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.0
-            ..color = const Color(0xFFF472B6),
+          _grad(stickerRect, const Color(0xFFFFFFFF), const Color(0xFFF3F4F8)),
+        );
+        canvas.drawRRect(
+          body,
+          _hairline(
+            isSelected ? themeAccent : const Color(0xFFCBD5E1),
+            width: 0.5,
+          ),
         );
         canvas.drawCircle(
           const Offset(12.0, 12.0),
-          5.0,
-          _solid(const Color(0xFFEC4899)),
+          4.6,
+          _grad(
+            Rect.fromCircle(center: const Offset(12.0, 12.0), radius: 4.6),
+            const Color(0xFF818CF8),
+            const Color(0xFF4F46E5),
+          ),
         );
         canvas.drawCircle(
-          const Offset(10.3, 10.2),
-          1.3,
-          _solid(const Color(0xFFFCE7F3)),
+          const Offset(10.6, 10.4),
+          1.1,
+          _solid(Colors.white.withValues(alpha: 0.45)),
         );
       case CanvasTool.checklist:
         _drawCanvasCard(
@@ -2048,142 +2053,143 @@ class _CanvasObjectMiniaturePainter extends CustomPainter {
     canvas.restore();
   }
 
-  // --- Authentic Full Canvas Object Painters (5 Primary Pinned Tools) ---
+  // --- Refined Semi-Realistic Varian Studio Object Painters ---
 
   void _paintCanvasFrame(Canvas canvas, Color border) {
-    // Tiny "Frame 1" label sitting right above top-left corner, just like on canvas.
     _drawTinyText(
       canvas,
-      'Frame 1',
-      const Offset(2.6, 1.4),
-      fontSize: 2.55,
+      'Frame',
+      const Offset(2.8, 1.5),
+      fontSize: 2.25,
       color: isSelected
           ? themeAccent
-          : (isDark ? const Color(0xFF93C5FD) : const Color(0xFF64748B)),
+          : (isDark ? const Color(0xFFB6C2FF) : const Color(0xFF64748B)),
       fontWeight: FontWeight.w500,
     );
-    final frameRect = const Rect.fromLTRB(2.4, 4.8, 21.6, 20.6);
+    final frameRect = const Rect.fromLTRB(2.4, 4.6, 21.6, 21.2);
     _drawCanvasCard(
       canvas,
       frameRect,
-      radius: 2.0,
+      radius: 1.8,
       top: const Color(0xFFFFFFFF),
-      bottom: const Color(0xFFF8FAFC),
-      borderColor: isSelected ? themeAccent : border,
-      borderWidth: 0.75,
+      bottom: const Color(0xFFF4F7FC),
+      borderColor: isSelected
+          ? themeAccent
+          : (isDark
+                ? const Color(0xFF94A3B8).withValues(alpha: 0.36)
+                : const Color(0xFF94A3B8).withValues(alpha: 0.48)),
+      borderWidth: 0.55,
     );
-    // Faint interior layout blocks matching a real artboard preview.
-    _drawBar(canvas, 4.2, 6.8, 15.6, 2.8, const Color(0xFFEFF6FF), radius: 0.7);
+    // Clean architectural layout wireframe blocks in Varian Blueprint tint.
+    _drawBar(
+      canvas,
+      4.2,
+      6.4,
+      15.6,
+      2.6,
+      const Color(0xFFEBF0FB),
+      radius: 0.65,
+    );
     _drawBar(
       canvas,
       5.2,
-      7.8,
-      6.6,
-      0.9,
-      const Color(0xFF3B82F6).withValues(alpha: 0.55),
+      7.35,
+      5.8,
+      0.75,
+      const Color(0xFF4F6EF7).withValues(alpha: 0.52),
+      radius: 0.35,
     );
-    _drawBar(canvas, 4.2, 11.0, 7.2, 7.6, const Color(0xFFF1F5F9), radius: 0.8);
+    _drawBar(canvas, 4.2, 10.2, 7.2, 8.8, const Color(0xFFF1F5F9), radius: 0.7);
     _drawBar(
       canvas,
       12.6,
-      11.0,
+      10.2,
       7.2,
-      3.3,
-      const Color(0xFFDBEAFE),
-      radius: 0.8,
+      4.0,
+      const Color(0xFFE0E8FA),
+      radius: 0.7,
     );
     _drawBar(
       canvas,
       12.6,
-      15.3,
+      15.2,
       7.2,
-      3.3,
+      3.8,
       const Color(0xFFF1F5F9),
-      radius: 0.8,
+      radius: 0.7,
     );
-    // Corner registration ticks
     for (final c in const [
-      Offset(2.4, 4.8),
-      Offset(21.6, 4.8),
-      Offset(2.4, 20.6),
-      Offset(21.6, 20.6),
+      Offset(2.4, 4.6),
+      Offset(21.6, 4.6),
+      Offset(2.4, 21.2),
+      Offset(21.6, 21.2),
     ]) {
-      _drawSelectionHandle(canvas, c, 0.95);
+      _drawSelectionHandle(canvas, c, 0.9);
     }
   }
 
   void _paintCanvasShapeNode(Canvas canvas) {
-    final rect = const Rect.fromLTRB(2.8, 5.0, 21.2, 19.0);
+    final rect = const Rect.fromLTRB(2.8, 4.4, 21.2, 19.8);
     _drawCanvasCard(
       canvas,
       rect,
-      radius: 2.6,
-      top: const Color(0xFFEFF6FF),
-      bottom: const Color(0xFFDBEAFE),
-      borderColor: const Color(0xFF2563EB),
-      borderWidth: 0.9,
+      radius: 2.4,
+      top: const Color(0xFFF5F8FF),
+      bottom: const Color(0xFFE2EAFC),
+      borderColor: isSelected
+          ? themeAccent
+          : const Color(0xFF4F6EF7).withValues(alpha: 0.72),
+      borderWidth: 0.62,
     );
-    // Subtle inner hairline frame sheen
+    // Subtle translucent glass inner rectangle highlight.
     canvas.drawRRect(
-      RRect.fromRectAndRadius(rect.deflate(0.8), const Radius.circular(1.8)),
-      _hairline(Colors.white.withValues(alpha: 0.75), width: 0.55),
+      RRect.fromRectAndRadius(rect.deflate(1.6), const Radius.circular(1.3)),
+      _hairline(const Color(0xFF4F6EF7).withValues(alpha: 0.14), width: 0.4),
     );
-    // Crisp 4 corner resize handles identical to active selection on canvas
     for (final c in const [
-      Offset(2.8, 5.0),
-      Offset(21.2, 5.0),
-      Offset(2.8, 19.0),
-      Offset(21.2, 19.0),
+      Offset(2.8, 4.4),
+      Offset(21.2, 4.4),
+      Offset(2.8, 19.8),
+      Offset(21.2, 19.8),
     ]) {
-      _drawSelectionHandle(canvas, c, 1.35);
+      _drawSelectionHandle(canvas, c, 1.0);
     }
-    // Tiny pill label resembling a selected shape node's dimensions
-    _drawBar(canvas, 7.6, 19.9, 8.8, 2.2, const Color(0xFF2563EB), radius: 0.8);
-    _drawTinyText(
-      canvas,
-      '160 × 100',
-      const Offset(8.4, 20.3),
-      fontSize: 1.55,
-      color: Colors.white,
-      fontWeight: FontWeight.w500,
-    );
   }
 
   void _paintCanvasArrowNode(Canvas canvas) {
     final path = Path()
-      ..moveTo(4.0, 17.6)
-      ..cubicTo(9.0, 17.6, 11.4, 6.8, 18.8, 6.8);
-    // Soft cast shadow matching real canvas arrow elevation
+      ..moveTo(4.2, 17.8)
+      ..cubicTo(8.8, 17.8, 11.4, 6.6, 18.6, 6.6);
     canvas.drawPath(
-      path.shift(const Offset(0, 1.0)),
+      path.shift(const Offset(0, 0.8)),
       Paint()
-        ..color = const Color(0xFF0B1222).withValues(alpha: 0.14)
+        ..color = const Color(0xFF08124F).withValues(alpha: 0.11)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.0
+        ..strokeWidth = 1.4
         ..strokeCap = StrokeCap.round
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.2),
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 0.9),
     );
+    final arrowColor = isSelected ? themeAccent : const Color(0xFF3B5BDB);
     canvas.drawPath(
       path,
       Paint()
-        ..color = const Color(0xFF2563EB)
+        ..color = arrowColor
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.65
+        ..strokeWidth = 1.15
         ..strokeCap = StrokeCap.round,
     );
-    // Clean sleek arrowhead
+    // Sleek precision dart arrowhead.
     canvas.drawPath(
       Path()
-        ..moveTo(20.8, 6.8)
-        ..lineTo(16.6, 4.0)
-        ..lineTo(17.2, 6.8)
-        ..lineTo(16.6, 9.6)
+        ..moveTo(20.4, 6.6)
+        ..lineTo(16.8, 4.4)
+        ..lineTo(17.5, 6.6)
+        ..lineTo(16.8, 8.8)
         ..close(),
-      _solid(const Color(0xFF2563EB)),
+      _solid(arrowColor),
     );
-    // Subtle magnetic anchor circles at start and end
-    _drawSelectionHandle(canvas, const Offset(4.0, 17.6), 1.45);
-    _drawSelectionHandle(canvas, const Offset(11.4, 12.2), 1.0);
+    _drawSelectionHandle(canvas, const Offset(4.2, 17.8), 0.95);
+    _drawSelectionHandle(canvas, const Offset(11.4, 12.2), 0.85);
   }
 
   void _paintCanvasTextNode(
@@ -2192,136 +2198,133 @@ class _CanvasObjectMiniaturePainter extends CustomPainter {
     Color mutedInk,
     Color border,
   ) {
-    final rect = const Rect.fromLTRB(2.2, 4.2, 21.8, 19.8);
+    final rect = const Rect.fromLTRB(2.4, 4.2, 21.6, 20.6);
     _drawCanvasCard(
       canvas,
       rect,
       radius: 2.0,
       top: const Color(0xFFFFFFFF),
-      bottom: const Color(0xFFFCFDFF),
+      bottom: const Color(0xFFF6F8FC),
       borderColor: isSelected ? themeAccent : border,
-      borderWidth: 0.7,
+      borderWidth: 0.52,
     );
     _drawTinyText(
       canvas,
       'Aa',
       const Offset(4.6, 6.4),
-      fontSize: 8.6,
-      color: ink,
-      fontWeight: FontWeight.w700,
+      fontSize: 8.2,
+      color: const Color(0xFF0F172A),
+      fontWeight: FontWeight.w600,
     );
-    // Caret cursor accent bar beside display type
+    // Delicate Varian cobalt typing caret.
     _drawBar(
       canvas,
-      16.0,
+      15.8,
       7.0,
-      0.85,
-      7.6,
-      const Color(0xFF2563EB),
-      radius: 0.4,
+      0.55,
+      7.2,
+      isSelected ? themeAccent : const Color(0xFF4F6EF7),
+      radius: 0.25,
     );
-    // Subtle supporting copy line below headline
-    _drawBar(canvas, 4.8, 16.2, 13.6, 1.0, mutedInk.withValues(alpha: 0.45));
-    _drawSelectionHandle(canvas, const Offset(2.2, 4.2), 0.9);
-    _drawSelectionHandle(canvas, const Offset(21.8, 4.2), 0.9);
-    _drawSelectionHandle(canvas, const Offset(2.2, 19.8), 0.9);
-    _drawSelectionHandle(canvas, const Offset(21.8, 19.8), 0.9);
+    _drawBar(
+      canvas,
+      4.8,
+      16.0,
+      13.4,
+      0.75,
+      mutedInk.withValues(alpha: 0.34),
+      radius: 0.35,
+    );
+    _drawBar(
+      canvas,
+      4.8,
+      17.9,
+      8.8,
+      0.7,
+      mutedInk.withValues(alpha: 0.22),
+      radius: 0.35,
+    );
+    for (final c in const [
+      Offset(2.4, 4.2),
+      Offset(21.6, 4.2),
+      Offset(2.4, 20.6),
+      Offset(21.6, 20.6),
+    ]) {
+      _drawSelectionHandle(canvas, c, 0.85);
+    }
   }
 
   void _paintCanvasStickyNote(Canvas canvas) {
-    final notePath = Path()
-      ..moveTo(3.4, 2.8)
-      ..lineTo(20.6, 2.8)
-      ..quadraticBezierTo(21.2, 2.8, 21.2, 3.6)
-      ..lineTo(21.2, 15.8)
-      ..lineTo(15.8, 21.2)
-      ..lineTo(3.4, 21.2)
-      ..quadraticBezierTo(2.8, 21.2, 2.8, 20.4)
-      ..lineTo(2.8, 3.6)
-      ..quadraticBezierTo(2.8, 2.8, 3.4, 2.8)
-      ..close();
-    canvas.drawPath(
-      notePath.shift(const Offset(0, 1.1)),
-      Paint()
-        ..color = const Color(
-          0xFF422006,
-        ).withValues(alpha: isDark ? 0.45 : 0.16)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.6),
+    // Calm matte architectural cream-vellum note (never neon cartoon yellow).
+    final noteRect = const Rect.fromLTRB(3.0, 3.0, 21.0, 21.2);
+    final notePath = RRect.fromRectAndRadius(
+      noteRect,
+      const Radius.circular(1.8),
     );
-    canvas.drawPath(
+    _drawCardShadow(canvas, notePath, blur: 1.5);
+    canvas.drawRRect(
       notePath,
-      _grad(
-        const Rect.fromLTRB(2.8, 2.8, 21.2, 21.2),
-        const Color(0xFFFFF8B8),
-        const Color(0xFFFDE68A),
-      ),
+      _grad(noteRect, const Color(0xFFFDF7D6), const Color(0xFFF5E6AA)),
     );
-    // Faint top adhesive band matching real sticky notes on canvas
+    // Subtle matte adhesive strip tint across upper rim.
+    canvas.save();
+    canvas.clipRRect(notePath);
     canvas.drawRect(
-      const Rect.fromLTRB(2.8, 2.8, 21.2, 5.6),
-      _solid(const Color(0xFFF59E0B).withValues(alpha: 0.10)),
+      const Rect.fromLTRB(3.0, 3.0, 21.0, 5.8),
+      _solid(const Color(0xFF9A7B2C).withValues(alpha: 0.08)),
     );
-    // Crisp dog-ear lifted corner curl
-    final curl = Path()
-      ..moveTo(15.8, 21.2)
-      ..lineTo(15.8, 16.4)
-      ..quadraticBezierTo(15.8, 15.8, 16.4, 15.8)
-      ..lineTo(21.2, 15.8)
-      ..close();
-    canvas.drawPath(
-      curl,
-      _grad(
-        const Rect.fromLTRB(15.8, 15.8, 21.2, 21.2),
-        const Color(0xFFFFFDE6),
-        const Color(0xFFEAB308),
-      ),
-    );
-    canvas.drawPath(
-      curl,
-      _hairline(const Color(0xFFCA8A04).withValues(alpha: 0.45), width: 0.5),
-    );
-    // Clean handwritten-style note lines
+    canvas.restore();
+    // Delicate pencil-graphite typography lines.
     _drawBar(
       canvas,
       5.4,
       8.4,
-      11.4,
-      1.15,
-      const Color(0xFF78350F).withValues(alpha: 0.55),
+      11.0,
+      0.9,
+      const Color(0xFF5C4B28).withValues(alpha: 0.44),
+      radius: 0.4,
     );
     _drawBar(
       canvas,
       5.4,
-      11.4,
-      13.0,
-      1.0,
-      const Color(0xFF78350F).withValues(alpha: 0.36),
+      11.0,
+      12.6,
+      0.75,
+      const Color(0xFF5C4B28).withValues(alpha: 0.28),
+      radius: 0.35,
     );
     _drawBar(
       canvas,
       5.4,
-      14.2,
-      8.2,
-      1.0,
-      const Color(0xFF78350F).withValues(alpha: 0.30),
+      13.4,
+      8.4,
+      0.75,
+      const Color(0xFF5C4B28).withValues(alpha: 0.22),
+      radius: 0.35,
     );
-    if (isSelected) {
-      canvas.drawPath(notePath, _hairline(themeAccent, width: 0.9));
-    }
+    canvas.drawRRect(
+      notePath,
+      _hairline(
+        isSelected
+            ? themeAccent
+            : const Color(0xFFB49B54).withValues(alpha: 0.38),
+        width: isSelected ? 0.72 : 0.45,
+      ),
+    );
   }
 
-  // --- Physical Studio Drawing Instruments ---
+  // --- Refined Semi-Realistic Industrial Studio Instruments ---
 
   void _paintBrush(Canvas canvas, Paint stroke, double bottomY) {
-    final tipY = dockAnchored ? 2.2 : 1.8;
+    final tipY = dockAnchored ? 2.4 : 1.8;
     final ferruleTop = dockAnchored ? 12.2 : 10.6;
-    final ferruleBottom = dockAnchored ? 17.0 : 15.0;
+    final ferruleBottom = dockAnchored ? 16.8 : 15.0;
 
     final handle = Path()
-      ..moveTo(7.8, bottomY)
-      ..lineTo(8.5, ferruleBottom)
-      ..lineTo(15.5, ferruleBottom)
-      ..lineTo(16.2, bottomY);
+      ..moveTo(8.1, bottomY)
+      ..lineTo(8.7, ferruleBottom)
+      ..lineTo(15.3, ferruleBottom)
+      ..lineTo(15.9, bottomY);
     canvas.drawPath(
       Path.from(handle)..close(),
       Paint()
@@ -2329,24 +2332,24 @@ class _CanvasObjectMiniaturePainter extends CustomPainter {
           begin: Alignment.centerLeft,
           end: Alignment.centerRight,
           colors: [
-            Color(0xFF9A5B2A),
-            Color(0xFFE3AC71),
-            Color(0xFFB57238),
-            Color(0xFF6E3D18),
+            Color(0xFF6B4C35),
+            Color(0xFFC29B78),
+            Color(0xFF8C6649),
+            Color(0xFF4A3322),
           ],
-          stops: [0.0, 0.3, 0.65, 1.0],
-        ).createShader(Rect.fromLTRB(7.8, ferruleBottom, 16.2, bottomY)),
+          stops: [0.0, 0.30, 0.65, 1.0],
+        ).createShader(Rect.fromLTRB(8.1, ferruleBottom, 15.9, bottomY)),
     );
     canvas.drawPath(handle, stroke);
 
-    final ferrule = Rect.fromLTRB(8.3, ferruleTop, 15.7, ferruleBottom);
-    canvas.drawRect(ferrule, _metalH(ferrule));
+    final ferrule = Rect.fromLTRB(8.5, ferruleTop, 15.5, ferruleBottom);
+    canvas.drawRect(ferrule, _metalH(ferrule, base: const Color(0xFFD5DCE6)));
     canvas.drawRect(ferrule, stroke);
 
     final bristles = Path()
-      ..moveTo(8.5, ferruleTop)
-      ..quadraticBezierTo(7.2, (ferruleTop + tipY) / 2, 12.1, tipY)
-      ..quadraticBezierTo(16.8, (ferruleTop + tipY) / 2 + 1.0, 15.5, ferruleTop)
+      ..moveTo(8.8, ferruleTop)
+      ..quadraticBezierTo(7.8, (ferruleTop + tipY) / 2, 12.0, tipY)
+      ..quadraticBezierTo(16.2, (ferruleTop + tipY) / 2 + 0.8, 15.2, ferruleTop)
       ..close();
     canvas.drawPath(
       bristles,
@@ -2354,24 +2357,24 @@ class _CanvasObjectMiniaturePainter extends CustomPainter {
         ..shader = const LinearGradient(
           begin: Alignment.centerLeft,
           end: Alignment.centerRight,
-          colors: [Color(0xFF5C3A21), Color(0xFF9E683E), Color(0xFF472A15)],
+          colors: [Color(0xFF463225), Color(0xFF7D5C46), Color(0xFF332319)],
           stops: [0.0, 0.36, 1.0],
-        ).createShader(Rect.fromLTRB(7.4, tipY, 16.6, ferruleTop)),
+        ).createShader(Rect.fromLTRB(7.8, tipY, 16.2, ferruleTop)),
     );
     canvas.save();
     canvas.clipPath(bristles);
     canvas.drawPath(
       Path()
-        ..moveTo(7.0, tipY + 5.6)
-        ..quadraticBezierTo(10.6, tipY + 4.0, 12.4, tipY + 5.2)
-        ..quadraticBezierTo(14.5, tipY + 4.2, 17.0, tipY + 5.8)
-        ..lineTo(17.0, tipY - 1.0)
-        ..lineTo(7.0, tipY - 1.0)
+        ..moveTo(7.4, tipY + 5.2)
+        ..quadraticBezierTo(10.6, tipY + 4.0, 12.3, tipY + 4.9)
+        ..quadraticBezierTo(14.4, tipY + 4.1, 16.8, tipY + 5.4)
+        ..lineTo(16.8, tipY - 1.0)
+        ..lineTo(7.4, tipY - 1.0)
         ..close(),
       _grad(
-        Rect.fromLTRB(8.0, tipY, 16.0, tipY + 6.0),
-        const Color(0xFF60A5FA),
-        const Color(0xFF1D4ED8),
+        Rect.fromLTRB(8.2, tipY, 15.8, tipY + 5.6),
+        const Color(0xFF7B9BFF),
+        const Color(0xFF2848B8),
       ),
     );
     canvas.restore();
@@ -2379,15 +2382,16 @@ class _CanvasObjectMiniaturePainter extends CustomPainter {
   }
 
   void _paintFountainPen(Canvas canvas, Paint stroke, double bottomY) {
-    final neckY = dockAnchored ? 8.6 : 6.8;
-    final tipY = dockAnchored ? 3.8 : 2.2;
-    final midY = dockAnchored ? 16.5 : 14.2;
+    final neckY = dockAnchored ? 9.0 : 7.0;
+    final tipY = dockAnchored ? 3.4 : 2.0;
+    final midY = dockAnchored ? 16.8 : 14.2;
 
+    // Anodized slate-navy cylindrical barrel with soft longitudinal highlight.
     final barrel = Path()
-      ..moveTo(6.4, bottomY)
-      ..quadraticBezierTo(6.8, midY, 10.2, neckY)
-      ..lineTo(13.8, neckY)
-      ..quadraticBezierTo(17.2, midY, 17.6, bottomY);
+      ..moveTo(6.8, bottomY)
+      ..quadraticBezierTo(7.1, midY, 10.3, neckY)
+      ..lineTo(13.7, neckY)
+      ..quadraticBezierTo(16.9, midY, 17.2, bottomY);
     canvas.drawPath(
       Path.from(barrel)..close(),
       Paint()
@@ -2395,55 +2399,70 @@ class _CanvasObjectMiniaturePainter extends CustomPainter {
           begin: Alignment.centerLeft,
           end: Alignment.centerRight,
           colors: [
-            Color(0xFF0F172A),
-            Color(0xFF475569),
-            Color(0xFF1E293B),
-            Color(0xFF020617),
+            Color(0xFF10182B),
+            Color(0xFF435372),
+            Color(0xFF1E293E),
+            Color(0xFF0A101E),
           ],
-          stops: [0.0, 0.32, 0.65, 1.0],
-        ).createShader(Rect.fromLTRB(6.4, neckY, 17.6, bottomY)),
+          stops: [0.0, 0.30, 0.64, 1.0],
+        ).createShader(Rect.fromLTRB(6.8, neckY, 17.2, bottomY)),
     );
     canvas.drawPath(barrel, stroke);
 
-    final collar = Rect.fromLTRB(9.2, neckY + 0.4, 14.8, neckY + 2.6);
-    canvas.drawRect(collar, _metalH(collar));
+    // Satin brushed titanium collar ring.
+    final collar = Rect.fromLTRB(9.5, neckY + 0.3, 14.5, neckY + 2.2);
+    canvas.drawRect(collar, _metalH(collar, base: const Color(0xFFD5DCE6)));
 
+    // Sculpted satin champagne-gold drafting nib.
     final nib = Path()
-      ..moveTo(9.8, neckY + 0.4)
+      ..moveTo(9.9, neckY + 0.3)
       ..lineTo(12.0, tipY)
-      ..lineTo(14.2, neckY + 0.4)
+      ..lineTo(14.1, neckY + 0.3)
       ..close();
     canvas.drawPath(
       nib,
-      _grad(
-        Rect.fromLTRB(9.8, tipY, 14.2, neckY + 0.4),
-        const Color(0xFFFEF08A),
-        const Color(0xFFCA8A04),
-      ),
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
+          colors: [
+            Color(0xFFC5A255),
+            Color(0xFFF6E9BE),
+            Color(0xFFD4B060),
+            Color(0xFF9C7B32),
+          ],
+          stops: [0.0, 0.34, 0.66, 1.0],
+        ).createShader(Rect.fromLTRB(9.9, tipY, 14.1, neckY + 0.3)),
     );
     canvas.drawPath(nib, stroke);
+    // Fine precision ink slit and breather hole.
+    canvas.drawLine(
+      Offset(12.0, tipY + 0.5),
+      Offset(12.0, tipY + 3.4),
+      _hairline(const Color(0xFF1E293B).withValues(alpha: 0.72), width: 0.32),
+    );
     canvas.drawCircle(
-      Offset(12.0, tipY + 3.5),
-      0.72,
+      Offset(12.0, tipY + 3.6),
+      0.56,
       _solid(const Color(0xFF1E293B)),
     );
   }
 
   void _paintHighlighter(Canvas canvas, Paint stroke, double bottomY) {
-    final bodyTopY = dockAnchored ? 15.0 : 12.2;
-    final collarY = dockAnchored ? 9.8 : 7.6;
-    final tipLeftY = dockAnchored ? 6.0 : 4.2;
-    final tipRightY = dockAnchored ? 4.2 : 2.4;
+    final bodyTopY = dockAnchored ? 15.2 : 12.2;
+    final collarY = dockAnchored ? 10.0 : 7.6;
+    final tipLeftY = dockAnchored ? 6.2 : 4.2;
+    final tipRightY = dockAnchored ? 4.5 : 2.4;
 
     final barrel = Path()
-      ..moveTo(5.6, bottomY)
-      ..lineTo(5.6, bodyTopY + 2.2)
-      ..quadraticBezierTo(5.6, bodyTopY, 8.6, bodyTopY - 1.4)
-      ..lineTo(8.6, collarY)
-      ..lineTo(15.4, collarY)
-      ..lineTo(15.4, bodyTopY - 1.4)
-      ..quadraticBezierTo(18.4, bodyTopY, 18.4, bodyTopY + 2.2)
-      ..lineTo(18.4, bottomY);
+      ..moveTo(6.0, bottomY)
+      ..lineTo(6.0, bodyTopY + 2.0)
+      ..quadraticBezierTo(6.0, bodyTopY, 8.8, bodyTopY - 1.3)
+      ..lineTo(8.8, collarY)
+      ..lineTo(15.2, collarY)
+      ..lineTo(15.2, bodyTopY - 1.3)
+      ..quadraticBezierTo(18.0, bodyTopY, 18.0, bodyTopY + 2.0)
+      ..lineTo(18.0, bottomY);
     canvas.drawPath(
       Path.from(barrel)..close(),
       Paint()
@@ -2451,80 +2470,85 @@ class _CanvasObjectMiniaturePainter extends CustomPainter {
           begin: Alignment.centerLeft,
           end: Alignment.centerRight,
           colors: [
-            Color(0xFFD97706),
-            Color(0xFFFEF08A),
-            Color(0xFFFACC15),
-            Color(0xFFB45309),
+            Color(0xFF334155),
+            Color(0xFF64748B),
+            Color(0xFF3B485E),
+            Color(0xFF1E293B),
           ],
-          stops: [0.0, 0.32, 0.68, 1.0],
-        ).createShader(Rect.fromLTRB(5.6, collarY, 18.4, bottomY)),
+          stops: [0.0, 0.30, 0.66, 1.0],
+        ).createShader(Rect.fromLTRB(6.0, collarY, 18.0, bottomY)),
+    );
+    // Amber ink ring band around shoulder.
+    canvas.drawRect(
+      Rect.fromLTRB(8.8, collarY + 0.6, 15.2, collarY + 2.4),
+      _solid(const Color(0xFFEAB308)),
     );
     canvas.drawPath(barrel, stroke);
 
     final chisel = Path()
-      ..moveTo(9.2, collarY)
-      ..lineTo(9.2, tipLeftY)
-      ..lineTo(14.8, tipRightY)
-      ..lineTo(14.8, collarY)
+      ..moveTo(9.4, collarY)
+      ..lineTo(9.4, tipLeftY)
+      ..lineTo(14.6, tipRightY)
+      ..lineTo(14.6, collarY)
       ..close();
     canvas.drawPath(
       chisel,
       _grad(
-        Rect.fromLTRB(9.2, tipRightY, 14.8, collarY),
-        const Color(0xFFFEF9C3),
-        const Color(0xFFEAB308),
+        Rect.fromLTRB(9.4, tipRightY, 14.6, collarY),
+        const Color(0xFFFEF08A),
+        const Color(0xFFD99B16),
       ),
     );
     canvas.drawPath(chisel, stroke);
   }
 
   void _paintEraser(Canvas canvas, Paint stroke, double bottomY) {
-    final topLeftY = dockAnchored ? 6.6 : 5.0;
-    final topRightY = dockAnchored ? 5.0 : 3.4;
+    final topLeftY = dockAnchored ? 6.8 : 5.0;
+    final topRightY = dockAnchored ? 5.2 : 3.4;
 
     final rubber = Path()
-      ..moveTo(5.6, topLeftY + 5.6)
-      ..lineTo(5.6, topLeftY)
-      ..lineTo(15.8, topRightY)
-      ..lineTo(15.8, topRightY + 5.6)
+      ..moveTo(6.0, topLeftY + 5.2)
+      ..lineTo(6.0, topLeftY)
+      ..lineTo(16.0, topRightY)
+      ..lineTo(16.0, topRightY + 5.2)
       ..close();
     canvas.drawPath(
       rubber,
       _grad(
-        Rect.fromLTRB(5.6, topRightY, 15.8, topLeftY + 5.6),
-        const Color(0xFFFDA4AF),
-        const Color(0xFFEF4444),
+        Rect.fromLTRB(6.0, topRightY, 16.0, topLeftY + 5.2),
+        const Color(0xFFF3C6C6),
+        const Color(0xFFD97C7C),
       ),
     );
     final sleeve = Path()
-      ..moveTo(5.6, bottomY)
-      ..lineTo(5.6, topLeftY + 5.2)
-      ..lineTo(15.8, topRightY + 5.2)
-      ..lineTo(15.8, bottomY)
+      ..moveTo(6.0, bottomY)
+      ..lineTo(6.0, topLeftY + 4.9)
+      ..lineTo(16.0, topRightY + 4.9)
+      ..lineTo(16.0, bottomY)
       ..close();
     canvas.drawPath(
       sleeve,
       _grad(
-        Rect.fromLTRB(5.6, topRightY + 5.2, 15.8, bottomY),
-        const Color(0xFFFFFFFF),
-        const Color(0xFFCBD5E1),
+        Rect.fromLTRB(6.0, topRightY + 4.9, 16.0, bottomY),
+        const Color(0xFFF8FAFC),
+        const Color(0xFFD8E0EC),
       ),
     );
     canvas.drawPath(
       Path()
-        ..moveTo(5.6, topLeftY + 9.2)
-        ..lineTo(15.8, topRightY + 9.2)
-        ..lineTo(15.8, topRightY + 12.2)
-        ..lineTo(5.6, topLeftY + 12.2)
+        ..moveTo(6.0, topLeftY + 8.6)
+        ..lineTo(16.0, topRightY + 8.6)
+        ..lineTo(16.0, topRightY + 11.2)
+        ..lineTo(6.0, topLeftY + 11.2)
         ..close(),
-      _solid(const Color(0xFF2563EB)),
+      _solid(const Color(0xFF1E3A8A)),
     );
     canvas.drawPath(
       Path()
-        ..moveTo(5.6, bottomY)
-        ..lineTo(5.6, topLeftY)
-        ..lineTo(15.8, topRightY)
-        ..lineTo(15.8, bottomY),
+        ..moveTo(6.0, bottomY)
+        ..lineTo(6.0, topLeftY)
+        ..lineTo(16.0, topRightY)
+        ..lineTo(16.0, bottomY),
       stroke,
     );
   }

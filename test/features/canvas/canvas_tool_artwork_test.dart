@@ -109,21 +109,42 @@ void main() {
           );
 
       final restingDy = readSlide(rectToolFinder).offset.dy;
+      final viewportBottom = tester
+          .getRect(find.byKey(const ValueKey('canvas-toolbar-tools-viewport')))
+          .bottom;
+      final rectArtworkFinder = find.descendant(
+        of: rectToolFinder,
+        matching: find.byType(CanvasToolArtwork),
+      );
+      // At rest, artwork extends well below the bottom dock rim (half-cropped).
+      expect(
+        tester.getRect(rectArtworkFinder).bottom,
+        greaterThan(viewportBottom + 24.0),
+      );
 
-      // Hover lifts upward above resting dy.
+      // Hover lifts upward above resting dy while keeping lower half cropped.
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer(location: Offset.zero);
       addTearDown(mouse.removePointer);
       await mouse.moveTo(tester.getCenter(rectToolFinder));
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pump(const Duration(milliseconds: 220));
       expect(readSlide(rectToolFinder).offset.dy, lessThan(restingDy));
+      expect(
+        tester.getRect(rectArtworkFinder).bottom,
+        greaterThan(viewportBottom + 20.0),
+      );
 
-      // Tapping selects rectangle: rises cleanly higher without a circular pill highlight behind it.
+      // Tapping selects rectangle: rises cleanly higher without a circular pill highlight behind it
+      // and STILL remains half-embedded/cropped into the bottom dock rim.
       await tester.tap(rectToolFinder);
       await tester.pumpAndSettle();
       final selectedDy = readSlide(rectToolFinder).offset.dy;
       expect(selectedDy, lessThan(restingDy));
+      expect(
+        tester.getRect(rectArtworkFinder).bottom,
+        greaterThan(viewportBottom + 18.0),
+      );
       final rectDecor =
           readContainer(rectToolFinder).decoration as BoxDecoration;
       expect(rectDecor.color, Colors.transparent);
