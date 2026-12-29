@@ -13,8 +13,10 @@ import 'package:varian/domain/models/drawing_payload.dart';
 import 'package:varian/domain/models/model3d_payload.dart';
 import 'package:varian/features/drawing_paper/domain/models/krita_brush_catalog.dart';
 import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
+import 'package:varian/features/drawing_paper/domain/services/canvas_paint_brush_renderer.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_persistence.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
+import 'package:varian/features/drawing_paper/domain/services/feather_3d_paint_engine.dart';
 import 'package:varian/features/drawing_paper/presentation/studio/feather_3d_canvas.dart';
 import 'package:varian/features/drawing_paper/domain/services/krita_brush_engine.dart';
 import 'package:varian/features/drawing_paper/domain/services/brush_engines/unified_brush_engine.dart';
@@ -1580,6 +1582,9 @@ class NodePainter {
     required List<Offset> points,
     List<CanvasBrushPoint> inputPoints = const [],
     BrushStudioConfig? engineConfig,
+    String? paintModeName,
+    String? paintBlendModeName,
+    String? paintGrainName,
     required BrushType brushType,
     required Color strokeColor,
     required double strokeWidth,
@@ -1589,6 +1594,25 @@ class NodePainter {
     Color paperColor = Colors.white,
   }) {
     if (points.isEmpty || brushType == BrushType.eraser) return;
+
+    if (paintModeName != null) {
+      CanvasPaintBrushRenderer.paintStroke(
+        canvas,
+        points: points,
+        inputPoints: inputPoints,
+        mode: Feather3DPaintMode.fromName(paintModeName),
+        blendMode: CanvasPaintBrushRenderer.blendModeFromName(
+          paintBlendModeName,
+        ),
+        grain: CanvasPaintBrushRenderer.grainFromName(paintGrainName),
+        strokeColor: strokeColor,
+        strokeWidth: strokeWidth,
+        opacity: opacity,
+        safeScale: safeScale,
+        paperColor: paperColor,
+      );
+      return;
+    }
 
     if (engineConfig != null) {
       final samples = inputPoints.isEmpty
@@ -1722,6 +1746,9 @@ class NodePainter {
         engineConfig: BrushStudioConfig.fromStoredStroke(
           payload.engineConfigJson,
         ),
+        paintModeName: payload.paintModeName,
+        paintBlendModeName: payload.paintBlendModeName,
+        paintGrainName: payload.paintGrainName,
         brushType: payload.brushType,
         strokeColor: payload.strokeColor,
         strokeWidth: payload.strokeWidth,

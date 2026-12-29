@@ -81,6 +81,9 @@ class CanvasPainter extends CustomPainter {
   final List<CanvasBrushPoint> activeBrushSamples;
   final BrushType activeBrushType;
   final BrushStudioConfig? activeBrushEngineConfig;
+  final String? activePaintModeName;
+  final String? activePaintBlendModeName;
+  final String? activePaintGrainName;
   final Color activeBrushColor;
   final double activeBrushWidth;
   final double activeBrushOpacity;
@@ -183,6 +186,9 @@ class CanvasPainter extends CustomPainter {
     this.activeBrushSamples = const [],
     this.activeBrushType = BrushType.ink,
     this.activeBrushEngineConfig,
+    this.activePaintModeName,
+    this.activePaintBlendModeName,
+    this.activePaintGrainName,
     this.activeBrushColor = const Color(0xFFF97316),
     this.activeBrushWidth = 3.0,
     this.activeBrushOpacity = 1.0,
@@ -1195,6 +1201,9 @@ class CanvasPainter extends CustomPainter {
       points: points,
       inputPoints: _liveBrushSamples,
       engineConfig: activeBrushEngineConfig,
+      paintModeName: activePaintModeName,
+      paintBlendModeName: activePaintBlendModeName,
+      paintGrainName: activePaintGrainName,
       brushType: activeBrushType,
       strokeColor: activeBrushColor,
       strokeWidth: activeBrushWidth,
@@ -3282,6 +3291,9 @@ class CanvasPainter extends CustomPainter {
         oldDelegate.measurements != measurements ||
         oldDelegate.activeBrushStroke != activeBrushStroke ||
         oldDelegate.activeBrushType != activeBrushType ||
+        oldDelegate.activePaintModeName != activePaintModeName ||
+        oldDelegate.activePaintBlendModeName != activePaintBlendModeName ||
+        oldDelegate.activePaintGrainName != activePaintGrainName ||
         oldDelegate.activeBrushColor != activeBrushColor ||
         oldDelegate.activeBrushWidth != activeBrushWidth ||
         oldDelegate.activeBrushOpacity != activeBrushOpacity ||

@@ -23,6 +23,7 @@ import '../../../drawing_paper/domain/models/krita_brush_catalog.dart';
 import '../../../drawing_paper/domain/models/brush_engine_config.dart';
 import '../../../drawing_paper/domain/services/brush_engines/unified_brush_engine.dart';
 import '../../../drawing_paper/presentation/studio/widgets/brush_studio_dialog.dart';
+import '../../../drawing_paper/presentation/studio/widgets/feather_3d_paint_brush_picker.dart';
 import '../../../drawing_paper/presentation/studio/widgets/studio_color_panel.dart';
 import '../../../drawing_paper/presentation/studio/widgets/studio_inline_chrome.dart';
 import '../../../drawing_paper/presentation/studio/widgets/studio_layer_panel.dart';
@@ -1800,15 +1801,138 @@ class CanvasRightStylePanel extends ConsumerWidget {
       final drawingState = activeDrawingPaperPayload != null
           ? ref.watch(drawingStudioProviderFamily(activeDrawingPaperPayload!))
           : null;
-      final isPaint3DActive =
-          drawingState != null &&
-          drawingState.paint3DModeActive &&
-          drawingState.payload.scene3d.enabled;
+      final is3DSceneActive =
+          drawingState != null && drawingState.payload.scene3d.enabled;
+      final isPaint3DActive = is3DSceneActive && drawingState.paint3DModeActive;
+      final isCanvasPaintActive =
+          !is3DSceneActive &&
+          activeTool == CanvasTool.brush &&
+          brush.paintModeActive;
+      final isPaintActive = isPaint3DActive || isCanvasPaintActive;
       const opacityLevels = <double>[1.0, 0.75, 0.45, 0.25];
+      final colorScheme = shadcn.Theme.of(context).colorScheme;
+      final disableAnimations = MediaQuery.disableAnimationsOf(context);
+      Widget buildDrawPaintSwitcher() {
+        Widget segment({
+          required Key key,
+          required IconData icon,
+          required String label,
+          required bool active,
+          required VoidCallback onTap,
+        }) {
+          return Expanded(
+            child: Semantics(
+              button: true,
+              selected: active,
+              label: label,
+              child: UiPressable(
+                key: key,
+                borderRadius: BorderRadius.circular(AppRadius.control - 2),
+                onTap: onTap,
+                child: AnimatedContainer(
+                  duration: disableAnimations ? Duration.zero : AppMotion.short,
+                  curve: AppMotion.smoothCurve,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.xs,
+                    vertical: AppSpacing.xs,
+                  ),
+                  decoration: BoxDecoration(
+                    color: active ? tokens.panelElevated : Colors.transparent,
+                    borderRadius: BorderRadius.circular(AppRadius.control - 2),
+                    border: active
+                        ? Border.all(
+                            color: tokens.panelBorder,
+                            width: AppBorder.thin,
+                          )
+                        : null,
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        icon,
+                        size: 13,
+                        color: active ? tokens.accent : tokens.textMuted,
+                      ),
+                      const SizedBox(width: 5),
+                      Flexible(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(
+                                color: active ? tokens.text : tokens.textMuted,
+                                fontWeight: active
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                              ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+
+        return Container(
+          key: const ValueKey('style-panel-draw-paint-switcher'),
+          padding: const EdgeInsets.all(2),
+          decoration: BoxDecoration(
+            color: colorScheme.muted,
+            borderRadius: BorderRadius.circular(AppRadius.control),
+            border: Border.all(
+              color: tokens.panelBorder,
+              width: AppBorder.thin,
+            ),
+          ),
+          child: Row(
+            children: [
+              segment(
+                key: const ValueKey('canvas-draw-mode-btn'),
+                icon: LucideIcons.pen,
+                label: 'Draw Brush',
+                active: !brush.paintModeActive,
+                onTap: () => brushNotifier.setPaintModeActive(false),
+              ),
+              segment(
+                key: const ValueKey('canvas-paint-mode-btn'),
+                icon: LucideIcons.paintbrush,
+                label: 'Paint Brush',
+                active: brush.paintModeActive,
+                onTap: () => brushNotifier.setPaintModeActive(true),
+              ),
+            ],
+          ),
+        );
+      }
+
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (activeTool == CanvasTool.brush && !is3DSceneActive) ...[
+            buildDrawPaintSwitcher(),
+            if (isCanvasPaintActive) ...[
+              const SizedBox(height: AppSpacing.sm),
+              Feather3DPaintBrushPicker(
+                activeMode: brush.paintMode,
+                activeBlendMode: brush.paintBlendMode,
+                activeGrain: brush.paintGrain,
+                paintColor: brush.color,
+                strokeWidth: brush.strokeWidth,
+                opacity: brush.opacity,
+                show3DControls: false,
+                onSelectMode: brushNotifier.setPaintMode,
+                onSelectBlendMode: brushNotifier.setPaintBlendMode,
+                onSelectGrain: brushNotifier.setPaintGrain,
+              ),
+            ],
+            _sectionDivider(tokens),
+          ],
           if (activeTool == CanvasTool.eraser) ...[
             _sectionLabel(context, tokens, 'Eraser mode'),
             const SizedBox(height: AppSpacing.xs),
@@ -1855,7 +1979,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
             _sectionLabel(
               context,
               tokens,
-              isPaint3DActive ? 'Paint color' : 'Ink color',
+              isPaintActive ? 'Paint color' : 'Ink color',
             ),
             const SizedBox(height: AppSpacing.xs),
             _colorRow(
@@ -1873,7 +1997,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
             _sectionLabel(
               context,
               tokens,
-              isPaint3DActive ? 'Paint size' : 'Brush size',
+              isPaintActive ? 'Paint size' : 'Brush size',
               trailing: '${brush.strokeWidth.round()} px',
             ),
             const SizedBox(height: AppSpacing.xs),
@@ -1898,10 +2022,10 @@ class CanvasRightStylePanel extends ConsumerWidget {
                 ),
               ],
             ),
-            if (!isPaint3DActive) _sectionDivider(tokens),
+            if (!isPaintActive) _sectionDivider(tokens),
             if ((activeTool == CanvasTool.brush ||
                     activeTool == CanvasTool.highlight) &&
-                !isPaint3DActive) ...[
+                !isPaintActive) ...[
               _sectionLabel(
                 context,
                 tokens,
@@ -2013,7 +2137,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
                   ).textTheme.labelSmall?.copyWith(color: tokens.danger),
                 ),
               ],
-            ] else if (!isPaint3DActive) ...[
+            ] else if (!isPaintActive) ...[
               _sectionLabel(
                 context,
                 tokens,

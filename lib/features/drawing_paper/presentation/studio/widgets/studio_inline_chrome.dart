@@ -709,6 +709,7 @@ class StudioInline3DPaintStyleSection extends ConsumerWidget {
       drawingStudioProviderFamily(initialPayload).notifier,
     );
     final activeBrush = ref.watch(activeBrushConfigProvider);
+    final activeBrushNotifier = ref.read(activeBrushConfigProvider.notifier);
     final tokens = context.appTokens;
     final colorScheme = shadcn.Theme.of(context).colorScheme;
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
@@ -805,14 +806,20 @@ class StudioInline3DPaintStyleSection extends ConsumerWidget {
                 icon: shadcn.LucideIcons.pen,
                 label: 'Draw Brush',
                 active: !isPaintActive,
-                onTap: () => notifier.setPaint3DActive(false),
+                onTap: () {
+                  notifier.setPaint3DActive(false);
+                  activeBrushNotifier.setPaintModeActive(false);
+                },
               ),
               modeSegment(
                 key: const ValueKey('feather-3d-paint-toggle-btn'),
                 icon: shadcn.LucideIcons.paintbrush,
                 label: 'Paint Brush',
                 active: isPaintActive,
-                onTap: () => notifier.setPaint3DActive(true),
+                onTap: () {
+                  notifier.setPaint3DActive(true);
+                  activeBrushNotifier.setPaintModeActive(true);
+                },
               ),
             ],
           ),
@@ -886,10 +893,19 @@ class StudioInline3DPaintStyleSection extends ConsumerWidget {
             flatStrokeMode: scene.flatStrokeMode,
             alphaLock: scene.alphaLockPaint,
             hasMeshes: scene.meshes.isNotEmpty,
-            onSelectMode: notifier.setPaint3DMode,
+            onSelectMode: (mode) {
+              notifier.setPaint3DMode(mode);
+              activeBrushNotifier.setPaintMode(mode);
+            },
             onSelectPbrChannel: notifier.setPaint3DPbrChannel,
-            onSelectBlendMode: notifier.setPaint3DBlendMode,
-            onSelectGrain: notifier.setPaint3DGrain,
+            onSelectBlendMode: (blendMode) {
+              notifier.setPaint3DBlendMode(blendMode);
+              activeBrushNotifier.setPaintBlendMode(blendMode);
+            },
+            onSelectGrain: (grain) {
+              notifier.setPaint3DGrain(grain);
+              activeBrushNotifier.setPaintGrain(grain);
+            },
             onToggleAlphaLock: () => notifier.updateScene3d(
               (s) => s.copyWith(alphaLockPaint: !s.alphaLockPaint),
             ),

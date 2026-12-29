@@ -10,6 +10,7 @@ import 'package:varian/domain/models/drawing_payload.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/diagrams/domain/diagram_shape_catalog.dart';
 import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
+import 'package:varian/features/drawing_paper/domain/services/feather_3d_paint_engine.dart';
 import '../domain/command_palette.dart';
 import 'selection_provider.dart';
 
@@ -94,6 +95,10 @@ const double maxBrushWidth = 100.0;
 class BrushConfig {
   final BrushType brushType;
   final BrushStudioConfig? engineConfig;
+  final bool paintModeActive;
+  final Feather3DPaintMode paintMode;
+  final Feather3DPaintBlendMode paintBlendMode;
+  final CapyPaperTexture paintGrain;
   final EraserMode eraserMode;
   final Color color;
   final double strokeWidth;
@@ -103,6 +108,10 @@ class BrushConfig {
   const BrushConfig({
     this.brushType = BrushType.ink,
     this.engineConfig,
+    this.paintModeActive = false,
+    this.paintMode = Feather3DPaintMode.pigment,
+    this.paintBlendMode = Feather3DPaintBlendMode.spectral,
+    this.paintGrain = CapyPaperTexture.none,
     this.eraserMode = EraserMode.stroke,
     this.color = CanvasBlueprintDefaults.ink,
     this.strokeWidth = 3.0,
@@ -114,6 +123,10 @@ class BrushConfig {
     BrushType? brushType,
     BrushStudioConfig? engineConfig,
     bool clearEngineConfig = false,
+    bool? paintModeActive,
+    Feather3DPaintMode? paintMode,
+    Feather3DPaintBlendMode? paintBlendMode,
+    CapyPaperTexture? paintGrain,
     EraserMode? eraserMode,
     Color? color,
     double? strokeWidth,
@@ -125,6 +138,10 @@ class BrushConfig {
       engineConfig: clearEngineConfig
           ? null
           : engineConfig ?? this.engineConfig,
+      paintModeActive: paintModeActive ?? this.paintModeActive,
+      paintMode: paintMode ?? this.paintMode,
+      paintBlendMode: paintBlendMode ?? this.paintBlendMode,
+      paintGrain: paintGrain ?? this.paintGrain,
       eraserMode: eraserMode ?? this.eraserMode,
       color: color ?? this.color,
       strokeWidth: strokeWidth ?? this.strokeWidth,
@@ -151,23 +168,42 @@ class ActiveBrushConfigNotifier extends StateNotifier<BrushConfig> {
     ready = _loadColor();
   }
 
-  void setBrushType(BrushType type) =>
-      state = state.copyWith(brushType: type, clearEngineConfig: true);
+  void setBrushType(BrushType type) => state = state.copyWith(
+    brushType: type,
+    clearEngineConfig: true,
+    paintModeActive: false,
+  );
 
   void setBrushEngine(BrushEngineKind engine) {
     if (engine == BrushEngineKind.krita) {
-      state = state.copyWith(clearEngineConfig: true);
+      state = state.copyWith(clearEngineConfig: true, paintModeActive: false);
       return;
     }
 
     final preset = BrushStudioConfig.presetsForEngine(engine).firstOrNull;
     if (preset != null) {
-      state = state.copyWith(engineConfig: preset);
+      state = state.copyWith(engineConfig: preset, paintModeActive: false);
     }
   }
 
   void setBrushEngineConfig(BrushStudioConfig config) {
-    state = state.copyWith(engineConfig: config);
+    state = state.copyWith(engineConfig: config, paintModeActive: false);
+  }
+
+  void setPaintModeActive(bool active) {
+    state = state.copyWith(paintModeActive: active);
+  }
+
+  void setPaintMode(Feather3DPaintMode mode) {
+    state = state.copyWith(paintModeActive: true, paintMode: mode);
+  }
+
+  void setPaintBlendMode(Feather3DPaintBlendMode blendMode) {
+    state = state.copyWith(paintBlendMode: blendMode);
+  }
+
+  void setPaintGrain(CapyPaperTexture grain) {
+    state = state.copyWith(paintGrain: grain);
   }
 
   void setEraserMode(EraserMode mode) =>

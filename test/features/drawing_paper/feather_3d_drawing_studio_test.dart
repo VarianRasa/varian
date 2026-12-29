@@ -21,6 +21,7 @@ import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
 import 'package:varian/features/canvas/utils/canvas_image_cache.dart';
 import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
 import 'package:varian/features/drawing_paper/domain/models/feather_3d_scene.dart';
+import 'package:varian/features/drawing_paper/domain/services/canvas_paint_brush_renderer.dart';
 import 'package:varian/features/drawing_paper/domain/services/feather_3d_adjustment_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/feather_3d_animation_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/feather_3d_exporter.dart';
@@ -1829,6 +1830,181 @@ void main() {
 
           expect(tester.takeException(), isNull);
         }
+      },
+    );
+
+    test(
+      'CanvasPaintBrushRenderer renders distinct 2D paint strokes and DrawingPayload round-trips paint fields',
+      () async {
+        final payload = DrawingPayload(
+          points: const [Offset(10, 20), Offset(60, 40), Offset(110, 24)],
+          strokeColor: const Color(0xFF2563EB),
+          strokeWidth: 16,
+          paintModeName: Feather3DPaintMode.watercolor.name,
+          paintBlendModeName: Feather3DPaintBlendMode.multiply.name,
+          paintGrainName: CapyPaperTexture.roughWatercolor.name,
+        );
+        final roundTripped = DrawingPayload.fromJson(payload.toJson());
+        expect(roundTripped.paintModeName, Feather3DPaintMode.watercolor.name);
+        expect(
+          roundTripped.paintBlendModeName,
+          Feather3DPaintBlendMode.multiply.name,
+        );
+        expect(
+          roundTripped.paintGrainName,
+          CapyPaperTexture.roughWatercolor.name,
+        );
+
+        Future<Uint8List> render2DPaint(Feather3DPaintMode mode) async {
+          final recorder = ui.PictureRecorder();
+          final canvas = Canvas(recorder);
+          const size = Size(160, 80);
+          canvas.drawRect(
+            Offset.zero & size,
+            Paint()..color = const Color(0xFFFFFFFF),
+          );
+          CanvasPaintBrushRenderer.paintStroke(
+            canvas,
+            points: const [
+              Offset(18, 46),
+              Offset(58, 22),
+              Offset(102, 56),
+              Offset(142, 30),
+            ],
+            mode: mode,
+            strokeColor: const Color(0xFF2563EB),
+            strokeWidth: 14,
+            opacity: 1.0,
+            safeScale: 1.0,
+            paperColor: const Color(0xFFFFFFFF),
+          );
+          final picture = recorder.endRecording();
+          final image = await picture.toImage(
+            size.width.toInt(),
+            size.height.toInt(),
+          );
+          final bytes = await image.toByteData(
+            format: ui.ImageByteFormat.rawRgba,
+          );
+          image.dispose();
+          picture.dispose();
+          return bytes!.buffer.asUint8List();
+        }
+
+        int diffPixels(Uint8List a, Uint8List b) {
+          var diffs = 0;
+          for (var i = 0; i < a.length; i += 4) {
+            if ((a[i] - b[i]).abs() > 4 ||
+                (a[i + 1] - b[i + 1]).abs() > 4 ||
+                (a[i + 2] - b[i + 2]).abs() > 4) {
+              diffs++;
+            }
+          }
+          return diffs;
+        }
+
+        final pigmentPx = await render2DPaint(Feather3DPaintMode.pigment);
+        final oilPx = await render2DPaint(Feather3DPaintMode.oilWet);
+        final waterPx = await render2DPaint(Feather3DPaintMode.watercolor);
+        final airbrushPx = await render2DPaint(Feather3DPaintMode.airbrush);
+        final bucketPx = await render2DPaint(Feather3DPaintMode.bucketFill);
+        final gradientPx = await render2DPaint(Feather3DPaintMode.gradient);
+
+        expect(diffPixels(pigmentPx, oilPx), greaterThan(80));
+        expect(diffPixels(pigmentPx, waterPx), greaterThan(120));
+        expect(diffPixels(pigmentPx, airbrushPx), greaterThan(120));
+        expect(diffPixels(pigmentPx, bucketPx), greaterThan(120));
+        expect(diffPixels(pigmentPx, gradientPx), greaterThan(120));
+      },
+    );
+
+    testWidgets(
+      'Paint Brush works inside Canvas Studio, Motion Studio, and Decks Studio with visual picker and committed paint strokes',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: testApp(
+              const CanvasEditorSurface(
+                projectId: 'universal-paint-brush-studios-test',
+                services: CanvasEditorServices.embedded,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1. In Canvas Studio, select Brush tool and switch to Paint Brush!
+        container.read(activeToolProvider.notifier).setTool(CanvasTool.brush);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const ValueKey('style-panel-draw-paint-switcher')),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const ValueKey('canvas-paint-mode-btn')));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const ValueKey('feather-3d-paint-live-preview')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('feather-3d-paint-mode-watercolor')),
+          findsOneWidget,
+        );
+        // 3D-only PBR channel controls stay hidden in 2D Canvas Studio
+        expect(
+          find.byKey(const ValueKey('feather-3d-pbr-channel-metallic')),
+          findsNothing,
+        );
+
+        await tester.tap(
+          find.byKey(const ValueKey('feather-3d-paint-mode-watercolor')),
+        );
+        await tester.pumpAndSettle();
+
+        // Paint directly on Canvas Studio and verify committed DrawingPayload
+        final gesture = await tester.startGesture(const Offset(520, 400));
+        await gesture.moveTo(const Offset(600, 420));
+        await gesture.moveTo(const Offset(680, 390));
+        await gesture.up();
+        await tester.pumpAndSettle();
+
+        final drawingNodes = container
+            .read(documentNodesProvider)
+            .where((n) => n.type == NodeType.drawing)
+            .toList();
+        expect(drawingNodes, isNotEmpty);
+        final painted = drawingNodes.last.payload as DrawingPayload;
+        expect(painted.paintModeName, Feather3DPaintMode.watercolor.name);
+        expect(
+          painted.paintBlendModeName,
+          Feather3DPaintBlendMode.spectral.name,
+        );
+
+        // 2. Switch to Motion Studio and Decks Studio: Brush + Paint Brush stay active!
+        for (final mode in const [
+          WorkspaceStudioMode.motion,
+          WorkspaceStudioMode.decks,
+        ]) {
+          await selectWorkspaceStudio(tester, mode);
+          await tester.pumpAndSettle();
+          expect(container.read(activeToolProvider), CanvasTool.brush);
+          expect(
+            find.byKey(const ValueKey('feather-3d-paint-live-preview')),
+            findsOneWidget,
+          );
+        }
+
+        expect(tester.takeException(), isNull);
       },
     );
   });

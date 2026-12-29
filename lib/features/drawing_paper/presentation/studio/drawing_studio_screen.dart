@@ -25,6 +25,7 @@ import 'package:varian/features/drawing_paper/domain/models/selection_mask.dart'
 import 'package:varian/features/drawing_paper/domain/models/studio_item_selection.dart';
 import 'package:varian/features/drawing_paper/domain/services/color_harmony_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
+import 'package:varian/features/drawing_paper/domain/services/feather_3d_paint_engine.dart';
 import 'package:varian/features/drawing_paper/domain/services/quick_shape_recognizer.dart';
 import 'package:varian/features/drawing_paper/domain/services/raster_canvas_engine.dart';
 import 'package:varian/features/drawing_paper/domain/services/studio_item_selection_service.dart';
@@ -226,7 +227,34 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
       if ((current.brushOpacity - config.opacity).abs() > 0.005) {
         notifier.setBrushOpacity(config.opacity.clamp(0.05, 1.0));
       }
-      if (config.engineConfig != null) {
+      if (config.paintModeActive && !current.payload.scene3d.enabled) {
+        switch (config.paintMode) {
+          case Feather3DPaintMode.bucketFill:
+            notifier.setTool(StudioTool.bucketFill);
+          case Feather3DPaintMode.gradient:
+            notifier.setTool(StudioTool.gradient);
+          case Feather3DPaintMode.wetSmudge:
+            notifier.setTool(StudioTool.smudge);
+          default:
+            notifier.setTool(StudioTool.brush);
+            final mappedPaintBrush = switch (config.paintMode) {
+              Feather3DPaintMode.oilWet => StudioBrushCategory.wetPaintPlus,
+              Feather3DPaintMode.watercolor => StudioBrushCategory.watercolor,
+              Feather3DPaintMode.gouache => StudioBrushCategory.bristlesFlat,
+              Feather3DPaintMode.acrylic =>
+                StudioBrushCategory.bristlesLargeSmooth,
+              Feather3DPaintMode.airbrush => StudioBrushCategory.airbrush,
+              Feather3DPaintMode.dodgeLight => StudioBrushCategory.fxGlow,
+              Feather3DPaintMode.burnShadow => StudioBrushCategory.charcoalSoft,
+              Feather3DPaintMode.colorize => StudioBrushCategory.bristlesGlaze,
+              _ => StudioBrushCategory.rgbaImpasto,
+            };
+            if (current.activeEngineConfig != null ||
+                current.activeBrush != mappedPaintBrush) {
+              notifier.setBrush(mappedPaintBrush);
+            }
+        }
+      } else if (config.engineConfig != null) {
         if (current.activeEngineConfig != config.engineConfig) {
           notifier.setEngineConfig(config.engineConfig!);
         }

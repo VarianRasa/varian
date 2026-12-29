@@ -1000,30 +1000,32 @@ class Feather3DPaintBrushPicker extends StatefulWidget {
   final bool flatStrokeMode;
   final bool alphaLock;
   final bool hasMeshes;
+  final bool show3DControls;
   final ValueChanged<Feather3DPaintMode> onSelectMode;
-  final ValueChanged<Feather3DPbrChannel> onSelectPbrChannel;
+  final ValueChanged<Feather3DPbrChannel>? onSelectPbrChannel;
   final ValueChanged<Feather3DPaintBlendMode> onSelectBlendMode;
   final ValueChanged<CapyPaperTexture> onSelectGrain;
-  final VoidCallback onToggleAlphaLock;
+  final VoidCallback? onToggleAlphaLock;
   final VoidCallback? onSubdivideMeshes;
 
   const Feather3DPaintBrushPicker({
     super.key,
     required this.activeMode,
-    required this.activePbrChannel,
+    this.activePbrChannel = Feather3DPbrChannel.albedo,
     required this.activeBlendMode,
     required this.activeGrain,
     required this.paintColor,
     required this.strokeWidth,
     required this.opacity,
-    required this.flatStrokeMode,
-    required this.alphaLock,
-    required this.hasMeshes,
+    this.flatStrokeMode = true,
+    this.alphaLock = false,
+    this.hasMeshes = false,
+    this.show3DControls = true,
     required this.onSelectMode,
-    required this.onSelectPbrChannel,
+    this.onSelectPbrChannel,
     required this.onSelectBlendMode,
     required this.onSelectGrain,
-    required this.onToggleAlphaLock,
+    this.onToggleAlphaLock,
     this.onSubdivideMeshes,
   });
 
@@ -1103,8 +1105,9 @@ class _Feather3DPaintBrushPickerState extends State<Feather3DPaintBrushPicker> {
         // 1. Live Canvas Stroke Preview
         sectionHeading(
           'Paint Brush',
-          trailing:
-              '${widget.activeMode.label} · ${widget.flatStrokeMode ? 'Flat' : '3D Tube'}',
+          trailing: widget.show3DControls
+              ? '${widget.activeMode.label} · ${widget.flatStrokeMode ? 'Flat' : '3D Tube'}'
+              : widget.activeMode.label,
         ),
         Container(
           key: const ValueKey('feather-3d-paint-live-preview'),
@@ -1289,115 +1292,119 @@ class _Feather3DPaintBrushPickerState extends State<Feather3DPaintBrushPicker> {
           ),
         ),
 
-        hairlineDivider(),
+        if (widget.show3DControls) ...[
+          hairlineDivider(),
 
-        // 4. Surface Channel Material Orbs & Alpha Lock
-        sectionHeading(
-          'Surface Channel',
-          trailing: widget.activePbrChannel.label,
-        ),
-        Row(
-          children: [
-            for (var i = 0; i < Feather3DPbrChannel.values.length; i++) ...[
-              if (i > 0) const SizedBox(width: 4),
-              Expanded(
-                child: _buildChannelTile(
-                  context: context,
-                  tokens: tokens,
-                  channel: Feather3DPbrChannel.values[i],
-                  previewColor: previewColor,
-                  selected:
-                      widget.activePbrChannel == Feather3DPbrChannel.values[i],
-                  disableAnimations: disableAnimations,
-                ),
-              ),
-            ],
-          ],
-        ),
-        const SizedBox(height: AppSpacing.xs),
-        Tooltip(
-          message:
-              'Restricts painting strictly onto existing strokes and 3D meshes',
-          child: Semantics(
-            button: true,
-            toggled: widget.alphaLock,
-            label: 'Alpha Lock',
-            child: UiPressable(
-              key: const ValueKey('feather-3d-paint-alphalock-btn'),
-              borderRadius: BorderRadius.circular(tokens.controlRadius),
-              onTap: widget.onToggleAlphaLock,
-              child: AnimatedContainer(
-                duration: disableAnimations ? Duration.zero : AppMotion.short,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppSpacing.sm,
-                  vertical: AppSpacing.xs + 2,
-                ),
-                decoration: BoxDecoration(
-                  color: widget.alphaLock
-                      ? tokens.accent.withValues(alpha: 0.13)
-                      : tokens.panel,
-                  borderRadius: BorderRadius.circular(tokens.controlRadius),
-                  border: Border.all(
-                    color: widget.alphaLock
-                        ? tokens.accent
-                        : tokens.panelBorder,
-                    width: AppBorder.thin,
+          // 4. Surface Channel Material Orbs & Alpha Lock
+          sectionHeading(
+            'Surface Channel',
+            trailing: widget.activePbrChannel.label,
+          ),
+          Row(
+            children: [
+              for (var i = 0; i < Feather3DPbrChannel.values.length; i++) ...[
+                if (i > 0) const SizedBox(width: 4),
+                Expanded(
+                  child: _buildChannelTile(
+                    context: context,
+                    tokens: tokens,
+                    channel: Feather3DPbrChannel.values[i],
+                    previewColor: previewColor,
+                    selected:
+                        widget.activePbrChannel ==
+                        Feather3DPbrChannel.values[i],
+                    disableAnimations: disableAnimations,
                   ),
                 ),
-                child: Row(
-                  children: [
-                    Icon(
-                      widget.alphaLock
-                          ? LucideIcons.lock
-                          : LucideIcons.lockOpen,
-                      size: 13,
+              ],
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Tooltip(
+            message:
+                'Restricts painting strictly onto existing strokes and 3D meshes',
+            child: Semantics(
+              button: true,
+              toggled: widget.alphaLock,
+              label: 'Alpha Lock',
+              child: UiPressable(
+                key: const ValueKey('feather-3d-paint-alphalock-btn'),
+                borderRadius: BorderRadius.circular(tokens.controlRadius),
+                onTap: widget.onToggleAlphaLock,
+                child: AnimatedContainer(
+                  duration: disableAnimations ? Duration.zero : AppMotion.short,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.sm,
+                    vertical: AppSpacing.xs + 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: widget.alphaLock
+                        ? tokens.accent.withValues(alpha: 0.13)
+                        : tokens.panel,
+                    borderRadius: BorderRadius.circular(tokens.controlRadius),
+                    border: Border.all(
                       color: widget.alphaLock
                           ? tokens.accent
-                          : tokens.textMuted,
+                          : tokens.panelBorder,
+                      width: AppBorder.thin,
                     ),
-                    const SizedBox(width: AppSpacing.xs + 2),
-                    Expanded(
-                      child: Text(
-                        'Alpha Lock',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: widget.alphaLock
-                              ? tokens.text
-                              : tokens.textMuted,
-                          fontWeight: widget.alphaLock
-                              ? FontWeight.w600
-                              : FontWeight.w500,
-                        ),
-                      ),
-                    ),
-                    Text(
-                      widget.alphaLock ? 'On' : 'Off',
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        fontSize: 10.5,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        widget.alphaLock
+                            ? LucideIcons.lock
+                            : LucideIcons.lockOpen,
+                        size: 13,
                         color: widget.alphaLock
                             ? tokens.accent
                             : tokens.textMuted,
-                        fontWeight: widget.alphaLock
-                            ? FontWeight.w600
-                            : FontWeight.w400,
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: AppSpacing.xs + 2),
+                      Expanded(
+                        child: Text(
+                          'Alpha Lock',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(
+                                color: widget.alphaLock
+                                    ? tokens.text
+                                    : tokens.textMuted,
+                                fontWeight: widget.alphaLock
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                              ),
+                        ),
+                      ),
+                      Text(
+                        widget.alphaLock ? 'On' : 'Off',
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          fontSize: 10.5,
+                          color: widget.alphaLock
+                              ? tokens.accent
+                              : tokens.textMuted,
+                          fontWeight: widget.alphaLock
+                              ? FontWeight.w600
+                              : FontWeight.w400,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
-        ),
-        if (widget.alphaLock) ...[
-          const SizedBox(height: AppSpacing.xs),
-          Text(
-            'Paints strictly onto existing strokes and 3D meshes.',
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: tokens.textMuted,
-              fontSize: 10.5,
+          if (widget.alphaLock) ...[
+            const SizedBox(height: AppSpacing.xs),
+            Text(
+              'Paints strictly onto existing strokes and 3D meshes.',
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: tokens.textMuted,
+                fontSize: 10.5,
+              ),
             ),
-          ),
+          ],
         ],
 
         hairlineDivider(),
@@ -1541,7 +1548,9 @@ class _Feather3DPaintBrushPickerState extends State<Feather3DPaintBrushPicker> {
           },
         ),
 
-        if (widget.hasMeshes && widget.onSubdivideMeshes != null) ...[
+        if (widget.show3DControls &&
+            widget.hasMeshes &&
+            widget.onSubdivideMeshes != null) ...[
           const SizedBox(height: AppSpacing.sm),
           UiButton(
             key: const ValueKey('feather-3d-paint-subdivide-btn'),
@@ -1574,7 +1583,9 @@ class _Feather3DPaintBrushPickerState extends State<Feather3DPaintBrushPicker> {
         child: UiPressable(
           key: ValueKey('feather-3d-pbr-channel-${channel.name}'),
           borderRadius: BorderRadius.circular(tokens.controlRadius),
-          onTap: () => widget.onSelectPbrChannel(channel),
+          onTap: widget.onSelectPbrChannel == null
+              ? null
+              : () => widget.onSelectPbrChannel!(channel),
           child: AnimatedContainer(
             duration: disableAnimations ? Duration.zero : AppMotion.short,
             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),

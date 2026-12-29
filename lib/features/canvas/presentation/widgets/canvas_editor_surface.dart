@@ -15399,6 +15399,45 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                         activeBrushEngineConfig:
                                                             effectiveBrushConfig
                                                                 .engineConfig,
+                                                        activePaintModeName:
+                                                            activeTool !=
+                                                                    CanvasTool
+                                                                        .eraser &&
+                                                                activeTool !=
+                                                                    CanvasTool
+                                                                        .highlight &&
+                                                                effectiveBrushConfig
+                                                                    .paintModeActive
+                                                            ? effectiveBrushConfig
+                                                                  .paintMode
+                                                                  .name
+                                                            : null,
+                                                        activePaintBlendModeName:
+                                                            activeTool !=
+                                                                    CanvasTool
+                                                                        .eraser &&
+                                                                activeTool !=
+                                                                    CanvasTool
+                                                                        .highlight &&
+                                                                effectiveBrushConfig
+                                                                    .paintModeActive
+                                                            ? effectiveBrushConfig
+                                                                  .paintBlendMode
+                                                                  .name
+                                                            : null,
+                                                        activePaintGrainName:
+                                                            activeTool !=
+                                                                    CanvasTool
+                                                                        .eraser &&
+                                                                activeTool !=
+                                                                    CanvasTool
+                                                                        .highlight &&
+                                                                effectiveBrushConfig
+                                                                    .paintModeActive
+                                                            ? effectiveBrushConfig
+                                                                  .paintGrain
+                                                                  .name
+                                                            : null,
                                                         activeBrushColor:
                                                             effectiveBrushConfig
                                                                 .color,
@@ -33925,7 +33964,18 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         points: [localCenter],
         inputPoints: [localSample],
         brushType: brushConfig.brushType,
-        engineConfigJson: brushConfig.engineConfig?.toJson(),
+        engineConfigJson: brushConfig.paintModeActive
+            ? null
+            : brushConfig.engineConfig?.toJson(),
+        paintModeName: brushConfig.paintModeActive
+            ? brushConfig.paintMode.name
+            : null,
+        paintBlendModeName: brushConfig.paintModeActive
+            ? brushConfig.paintBlendMode.name
+            : null,
+        paintGrainName: brushConfig.paintModeActive
+            ? brushConfig.paintGrain.name
+            : null,
         strokeColor: brushConfig.color,
         strokeWidth: brushConfig.strokeWidth,
         opacity: brushConfig.opacity,
@@ -38853,7 +38903,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             : (_lastBrushPointerSample ?? _brushPointerDownSample);
         _commitBrushDotAt(_activeBrushStroke.first, brushConfig, sample);
       } else if (_activeBrushStroke.length > 1) {
-        final autoSnap = ref.read(drawAutoSnapShapeProvider);
+        final autoSnap =
+            !brushConfig.paintModeActive && ref.read(drawAutoSnapShapeProvider);
         final snappedNode = autoSnap
             ? DrawShapeRecognizer.recognize(
                 _activeBrushStroke,
@@ -38905,7 +38956,24 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               points: localPoints,
               inputPoints: localInputPoints,
               brushType: brushConfig.brushType,
-              engineConfigJson: brushConfig.engineConfig?.toJson(),
+              engineConfigJson: brushConfig.paintModeActive
+                  ? null
+                  : brushConfig.engineConfig?.toJson(),
+              paintModeName:
+                  activeTool != CanvasTool.highlight &&
+                      brushConfig.paintModeActive
+                  ? brushConfig.paintMode.name
+                  : null,
+              paintBlendModeName:
+                  activeTool != CanvasTool.highlight &&
+                      brushConfig.paintModeActive
+                  ? brushConfig.paintBlendMode.name
+                  : null,
+              paintGrainName:
+                  activeTool != CanvasTool.highlight &&
+                      brushConfig.paintModeActive
+                  ? brushConfig.paintGrain.name
+                  : null,
               strokeColor: brushConfig.color,
               strokeWidth: brushConfig.strokeWidth,
               opacity: brushConfig.opacity,

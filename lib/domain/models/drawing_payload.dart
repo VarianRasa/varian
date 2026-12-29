@@ -193,6 +193,9 @@ class DrawingPayload extends NodePayload {
   final double strokeWidth;
   final BrushType brushType;
   final Map<String, dynamic>? engineConfigJson;
+  final String? paintModeName;
+  final String? paintBlendModeName;
+  final String? paintGrainName;
   final double opacity;
   final bool isSmoothed;
   final bool hasGlow;
@@ -208,6 +211,9 @@ class DrawingPayload extends NodePayload {
     this.strokeWidth = 3.0,
     this.brushType = BrushType.ink,
     this.engineConfigJson,
+    this.paintModeName,
+    this.paintBlendModeName,
+    this.paintGrainName,
     this.opacity = 1.0,
     this.isSmoothed = true,
     this.hasGlow = false,
@@ -247,6 +253,9 @@ class DrawingPayload extends NodePayload {
       engineConfigJson: json['engineConfig'] is Map
           ? Map<String, dynamic>.from(json['engineConfig'] as Map)
           : null,
+      paintModeName: json['paintMode'] as String?,
+      paintBlendModeName: json['paintBlendMode'] as String?,
+      paintGrainName: json['paintGrain'] as String?,
       opacity: (json['opacity'] as num?)?.toDouble() ?? 1.0,
       isSmoothed: json['isSmoothed'] as bool? ?? true,
       hasGlow: json['hasGlow'] as bool? ?? false,
@@ -271,6 +280,9 @@ class DrawingPayload extends NodePayload {
     'strokeWidth': strokeWidth,
     'brushType': brushType.name,
     if (engineConfigJson != null) 'engineConfig': engineConfigJson,
+    if (paintModeName != null) 'paintMode': paintModeName,
+    if (paintBlendModeName != null) 'paintBlendMode': paintBlendModeName,
+    if (paintGrainName != null) 'paintGrain': paintGrainName,
     'opacity': opacity,
     'isSmoothed': isSmoothed,
     if (hasGlow) 'hasGlow': true,
@@ -291,6 +303,9 @@ class DrawingPayload extends NodePayload {
     engineConfigJson: engineConfigJson == null
         ? null
         : Map<String, dynamic>.from(engineConfigJson!),
+    paintModeName: paintModeName,
+    paintBlendModeName: paintBlendModeName,
+    paintGrainName: paintGrainName,
     opacity: opacity,
     isSmoothed: isSmoothed,
     hasGlow: hasGlow,
@@ -313,6 +328,10 @@ class DrawingPayload extends NodePayload {
     BrushType? brushType,
     Map<String, dynamic>? engineConfigJson,
     bool clearEngineConfig = false,
+    String? paintModeName,
+    bool clearPaintMode = false,
+    String? paintBlendModeName,
+    String? paintGrainName,
     double? opacity,
     bool? isSmoothed,
     bool? hasGlow,
@@ -332,6 +351,15 @@ class DrawingPayload extends NodePayload {
       engineConfigJson: clearEngineConfig
           ? null
           : engineConfigJson ?? this.engineConfigJson,
+      paintModeName: clearPaintMode
+          ? null
+          : paintModeName ?? this.paintModeName,
+      paintBlendModeName: clearPaintMode
+          ? null
+          : paintBlendModeName ?? this.paintBlendModeName,
+      paintGrainName: clearPaintMode
+          ? null
+          : paintGrainName ?? this.paintGrainName,
       opacity: opacity ?? this.opacity,
       isSmoothed: isSmoothed ?? this.isSmoothed,
       hasGlow: hasGlow ?? this.hasGlow,

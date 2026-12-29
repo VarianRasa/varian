@@ -461,7 +461,9 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
     });
     _closeAtelierPanel();
     if (studioMode != WorkspaceStudioMode.drawing &&
-        studioMode != WorkspaceStudioMode.canvas) {
+        studioMode != WorkspaceStudioMode.canvas &&
+        studioMode != WorkspaceStudioMode.motion &&
+        studioMode != WorkspaceStudioMode.decks) {
       final activeTool = ref.read(activeToolProvider);
       if (activeTool == CanvasTool.brush ||
           activeTool == CanvasTool.highlight ||
