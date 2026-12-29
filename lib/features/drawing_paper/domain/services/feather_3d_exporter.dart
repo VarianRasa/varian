@@ -189,7 +189,16 @@ abstract final class Feather3DExporter {
         normals.add(
           i < surface.normals.length ? surface.normals[i] : Vec3.unitY,
         );
-        colors.add(surface.colorAtVertex(i).withValues(alpha: surface.opacity));
+        var vc = surface.colorAtVertex(i).withValues(alpha: surface.opacity);
+        final em = surface.emissiveAtVertex(i);
+        if (em > 0.05) {
+          vc = Color.lerp(
+            vc,
+            Colors.white,
+            (em * 0.45).clamp(0.0, 0.7),
+          )!.withValues(alpha: surface.opacity);
+        }
+        colors.add(vc);
       }
       for (var i = 0; i + 2 < surface.indices.length; i += 3) {
         final a = surface.indices[i];
@@ -376,6 +385,33 @@ abstract final class Feather3DExporter {
     binBuffer.setRange(colOffset, colOffset + colRaw.length, colRaw);
     binBuffer.setRange(idxOffset, idxOffset + idxRaw.length, idxRaw);
 
+    // Aggregate painted PBR channels across visible meshes for glTF material factors
+    var roughSum = 0.0;
+    var metalSum = 0.0;
+    var emissiveSum = 0.0;
+    var pbrCount = 0;
+    for (final surface in scene.meshes) {
+      if (visibleLayerIds != null &&
+          !visibleLayerIds.contains(surface.layerId)) {
+        continue;
+      }
+      for (var i = 0; i < surface.vertices.length; i++) {
+        roughSum += surface.roughnessAtVertex(i);
+        metalSum += surface.metallicAtVertex(i);
+        emissiveSum += surface.emissiveAtVertex(i);
+        pbrCount++;
+      }
+    }
+    final avgRoughness = pbrCount > 0
+        ? (roughSum / pbrCount).clamp(0.05, 1.0)
+        : 0.65;
+    final avgMetallic = pbrCount > 0
+        ? (metalSum / pbrCount).clamp(0.0, 1.0)
+        : 0.05;
+    final avgEmissive = pbrCount > 0
+        ? (emissiveSum / pbrCount).clamp(0.0, 1.0)
+        : 0.0;
+
     final gltfJson = {
       'asset': {'version': '2.0', 'generator': 'Varian 3D Drawing Studio'},
       'scene': 0,
@@ -394,9 +430,15 @@ abstract final class Feather3DExporter {
           'doubleSided': true,
           'pbrMetallicRoughness': {
             'baseColorFactor': [1.0, 1.0, 1.0, 1.0],
-            'metallicFactor': 0.05,
-            'roughnessFactor': 0.65,
+            'metallicFactor': avgMetallic,
+            'roughnessFactor': avgRoughness,
           },
+          if (avgEmissive > 0.05)
+            'emissiveFactor': [
+              avgEmissive * 0.45,
+              avgEmissive * 0.45,
+              avgEmissive * 0.45,
+            ],
         },
       ],
       'meshes': [

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -15,13 +16,21 @@ import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
 import 'package:varian/features/drawing_paper/domain/models/feather_3d_scene.dart';
 import 'package:varian/features/drawing_paper/domain/models/krita_brush_catalog.dart';
+import 'package:varian/features/drawing_paper/domain/services/feather_3d_adjustment_service.dart';
+import 'package:varian/features/drawing_paper/domain/services/feather_3d_animation_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/feather_3d_exporter.dart';
+import 'package:varian/features/drawing_paper/domain/services/feather_3d_import_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/feather_3d_mesh_ops.dart';
 import 'package:varian/features/drawing_paper/domain/services/feather_3d_paint_engine.dart';
+import 'package:varian/features/drawing_paper/domain/services/feather_3d_primitives_service.dart';
+import 'package:varian/features/drawing_paper/domain/services/feather_3d_sculpt_engine.dart';
+import 'package:varian/features/drawing_paper/domain/services/feather_3d_transform_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/transform_warp_service.dart';
 import 'package:varian/features/drawing_paper/presentation/studio/feather_3d_painter.dart';
 import 'package:varian/features/drawing_paper/presentation/studio/feather_3d_pbr_preview_dialog.dart';
 import 'package:varian/features/drawing_paper/presentation/studio/feather_3d_viewcube.dart';
+import 'package:varian/features/drawing_paper/presentation/studio/widgets/feather_3d_live_pbr_viewport.dart';
+import 'package:varian/features/drawing_paper/presentation/studio/widgets/feather_3d_studio_panels.dart';
 import 'package:varian/features/drawing_paper/state/drawing_paper_provider.dart';
 import 'package:varian/features/export/data/export_file_saver.dart';
 
@@ -80,11 +89,34 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
   bool _paintMutated = false;
   Feather3DPaintMode _paintMode = Feather3DPaintMode.pigment;
   Feather3DPaintBlendMode _paintBlendMode = Feather3DPaintBlendMode.spectral;
+  Feather3DPbrChannel _pbrChannel = Feather3DPbrChannel.albedo;
+  double _pbrTargetValue = 0.85;
   CapyPaperTexture _paintGrainTexture = CapyPaperTexture.none;
   final Feather3DWetPaintCarry _wetPaintCarry = Feather3DWetPaintCarry();
   Offset? _paintHoverScreen;
   Offset? _gradientStartScreen;
   Offset? _gradientEndScreen;
+
+  // Dual-Engine Live three_js PBR Viewport + Sculpt + Lasso + Blur + Gizmo + Keyframes
+  Feather3DViewportMode _viewportMode = Feather3DViewportMode.authoring;
+  int _pbrRevision = 0;
+  bool _sculptModeActive = false;
+  bool _sculpting = false;
+  bool _sculptMutated = false;
+  Feather3DSculptMode _sculptMode = Feather3DSculptMode.inflate;
+  double _sculptStrength = 0.55;
+  bool _sculptInvert = false;
+  Feather3DGizmoMode _gizmoMode = Feather3DGizmoMode.translate;
+  Feather3DPrimitiveKind _activePrimitive = Feather3DPrimitiveKind.sphere;
+  bool _lassoFilling = false;
+  final List<Vec3> _liveLassoPoints3d = [];
+  final List<Offset> _liveLassoScreenPoints = [];
+  bool _blurring3D = false;
+  bool _blurMutated = false;
+  Timer? _keyframeTimer;
+  bool _playingKeyframes = false;
+  double _keyframeTime = 0.0;
+
   bool _draggingSelection = false;
   bool _selectionMoved = false;
   Feather3DGizmoAxis? _activeGizmoAxis;
@@ -111,10 +143,16 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
   void dispose() {
     _sequenceTimer?.cancel();
     _turntableTimer?.cancel();
+    _keyframeTimer?.cancel();
     for (final img in _decodedRefImages.values) {
       img.dispose();
     }
     super.dispose();
+  }
+
+  void _notifySceneMutated() {
+    _pbrRevision++;
+    widget.onSceneMutated?.call();
   }
 
   DrawingStudioNotifier get _notifier =>
@@ -153,7 +191,9 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
     if (state.activeTool == StudioTool.smudge) {
       return Feather3DPaintMode.wetSmudge;
     }
-    if (_paintModeActive && state.activeTool == StudioTool.brush) {
+    if (_paintModeActive &&
+        !_sculptModeActive &&
+        state.activeTool == StudioTool.brush) {
       return _paintMode;
     }
     return null;
@@ -165,7 +205,10 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
   void _subdivideSelectedOrAllMeshes() {
     final scene = _state.payload.scene3d;
     if (scene.meshes.isEmpty) {
-      showUiToast(context, 'Create a Loft, 3D Fill, or Revolve mesh first.');
+      showUiToast(
+        context,
+        'Create a Loft, 3D Fill, Primitive, or Revolve mesh first.',
+      );
       return;
     }
     final scoped = _selectedMeshIds.isNotEmpty;
@@ -180,8 +223,327 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
       nextMeshes,
       historyLabel: 'Subdivide 3D Mesh for Polypaint',
     );
-    widget.onSceneMutated?.call();
-    showUiToast(context, 'Subdivided mesh for finer 3D vertex paint');
+    _notifySceneMutated();
+    showUiToast(context, 'Subdivided mesh for finer 3D vertex paint & sculpt');
+  }
+
+  void _extrudeSelectedOrLastMesh() {
+    final scene = _state.payload.scene3d;
+    if (scene.meshes.isEmpty) {
+      showUiToast(context, 'Create a 3D surface mesh first to Extrude Shell.');
+      return;
+    }
+    final scoped = _selectedMeshIds.isNotEmpty;
+    final targetId = scoped ? _selectedMeshIds.last : scene.meshes.last.id;
+    final nextMeshes = [
+      for (final m in scene.meshes)
+        if (m.id == targetId)
+          Feather3DSculptEngine.extrudeMeshShell(m, thickness: 0.24)
+        else
+          m,
+    ];
+    _notifier.replaceFeather3dMeshes(
+      nextMeshes,
+      historyLabel: 'Extrude 3D Shell',
+    );
+    _notifySceneMutated();
+    showUiToast(context, 'Extruded solid 3D shell thickness');
+  }
+
+  void _applyLatticeDeform(Feather3DLatticeMode mode) {
+    final scene = _state.payload.scene3d;
+    if (scene.strokes.isEmpty && scene.meshes.isEmpty) {
+      showUiToast(context, 'Draw or create a 3D object first.');
+      return;
+    }
+    final res = Feather3DSculptEngine.applyLatticeWarp(
+      scene: scene,
+      mode: mode,
+      amount: _sculptInvert ? -0.45 : 0.45,
+      selectedStrokeIds: _selectedStrokeIds,
+      selectedMeshIds: _selectedMeshIds,
+    );
+    _notifier.updateScene3d(
+      (s) => s.copyWith(strokes: res.strokes, meshes: res.meshes),
+      recordHistory: true,
+      historyLabel: '3D Lattice ${mode.label}',
+    );
+    _notifySceneMutated();
+    showUiToast(context, 'Applied 3D Lattice ${mode.label}');
+  }
+
+  void _insertPrimitive(Feather3DPrimitiveKind kind, {Vec3? at}) {
+    final state = _state;
+    final scene = state.payload.scene3d;
+    final mesh = Feather3DPrimitivesService.createPrimitive(
+      kind,
+      layerId: state.activeLayer?.id ?? 'layer_1',
+      color: state.primaryColor,
+      material: scene.activeMaterial,
+      center: at ?? Vec3(0, 1.0, 0),
+    );
+    _notifier.addFeather3dMeshes([mesh], historyLabel: 'Add 3D ${kind.label}');
+    setState(() {
+      _activePrimitive = kind;
+      _openPopover = null;
+      _selectedStrokeIds.clear();
+      _selectedMeshIds
+        ..clear()
+        ..add(mesh.id);
+    });
+    _notifySceneMutated();
+    showUiToast(context, 'Added 3D ${kind.label}');
+  }
+
+  Future<void> _openMannequinDialog() async {
+    setState(() => _openPopover = null);
+    final state = _state;
+    final mesh = await showFeather3DMannequinDialog(
+      context,
+      layerId: state.activeLayer?.id ?? 'layer_1',
+      material: state.payload.scene3d.activeMaterial,
+    );
+    if (!mounted || mesh == null) return;
+    _notifier.addFeather3dMeshes([mesh], historyLabel: 'Add 3D Mannequin');
+    setState(() {
+      _selectedStrokeIds.clear();
+      _selectedMeshIds
+        ..clear()
+        ..add(mesh.id);
+    });
+    _notifySceneMutated();
+    showUiToast(context, 'Inserted poseable 3D Mannequin');
+  }
+
+  Future<void> _openAdjustmentsDialog() async {
+    setState(() => _openPopover = null);
+    final state = _state;
+    final visibleLayerIds = {
+      for (final l in state.payload.layers)
+        if (l.visible) l.id,
+    };
+    final adjusted = await showFeather3DAdjustmentsDialog(
+      context,
+      scene: state.payload.scene3d,
+      visibleLayerIds: visibleLayerIds,
+      selectedStrokeIds: _selectedStrokeIds,
+      selectedMeshIds: _selectedMeshIds,
+    );
+    if (!mounted || adjusted == null) return;
+    _notifier.updateScene3d(
+      (_) => adjusted,
+      recordHistory: true,
+      historyLabel: '3D Color Adjustment',
+    );
+    _notifySceneMutated();
+    showUiToast(context, 'Applied 3D Color Adjustment');
+  }
+
+  Future<void> _import3DModelFile() async {
+    setState(() => _openPopover = null);
+    try {
+      final files = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['glb', 'obj'],
+      );
+      final file = files.firstOrNull;
+      if (!mounted || file == null) return;
+      final bytes = await file.readAsBytes();
+      if (!mounted || bytes.isEmpty) return;
+      final state = _state;
+      final mesh = Feather3DImportService.importBytes(
+        bytes,
+        fileName: file.name,
+        layerId: state.activeLayer?.id ?? 'layer_1',
+        material: state.payload.scene3d.activeMaterial,
+      );
+      if (mesh == null) {
+        showUiToast(context, 'Could not parse 3D model ${file.name}');
+        return;
+      }
+      _notifier.addFeather3dMeshes([mesh], historyLabel: 'Import ${file.name}');
+      setState(() {
+        _selectedStrokeIds.clear();
+        _selectedMeshIds
+          ..clear()
+          ..add(mesh.id);
+      });
+      _notifySceneMutated();
+      showUiToast(
+        context,
+        'Imported ${file.name} (${mesh.indices.length ~/ 3} tris) ready for 3D Paint & Overpaint',
+      );
+    } catch (e) {
+      if (mounted) showUiToast(context, 'Import failed: $e');
+    }
+  }
+
+  Future<void> _importDecalStamp() async {
+    setState(() => _openPopover = null);
+    try {
+      final files = await FilePicker.pickFiles(type: FileType.image);
+      final file = files.firstOrNull;
+      if (!mounted || file == null) return;
+      final bytes = await file.readAsBytes();
+      if (!mounted || bytes.isEmpty) return;
+      final state = _state;
+      final scene = state.payload.scene3d;
+      final center =
+          Feather3DTransformService.selectionCentroid(
+            scene,
+            selectedStrokeIds: _selectedStrokeIds,
+            selectedMeshIds: _selectedMeshIds,
+          ) ??
+          Vec3(0, 1.2, 0.25);
+      final decal = Feather3DDecalStamp(
+        id: 'decal_${const Uuid().v4()}',
+        layerId: state.activeLayer?.id ?? 'layer_1',
+        label: file.name,
+        imageBase64: base64Encode(bytes),
+        position: center,
+        normal: -scene.camera.forward,
+      );
+      _notifier.updateScene3d(
+        (s) => s.copyWith(decals: [...s.decals, decal]),
+        recordHistory: true,
+        historyLabel: 'Add 3D Decal Stamp',
+      );
+      _notifySceneMutated();
+      showUiToast(context, 'Projected 3D Decal onto scene');
+    } catch (e) {
+      if (mounted) showUiToast(context, 'Decal import failed: $e');
+    }
+  }
+
+  Future<void> _addTextAnnotationAt(
+    Vec3 worldPos, {
+    bool isSpeechBalloon = false,
+  }) async {
+    final res = await showFeather3DTextDialog(
+      context,
+      initialSpeechBalloon: isSpeechBalloon,
+    );
+    if (!mounted || res == null) return;
+    final state = _state;
+    final ann = Feather3DTextAnnotation(
+      id: 'txt_${const Uuid().v4()}',
+      layerId: state.activeLayer?.id ?? 'layer_1',
+      text: res.text,
+      position: worldPos,
+      color: state.primaryColor,
+      fontSize: res.fontSize,
+      isSpeechBalloon: res.isSpeechBalloon,
+    );
+    _notifier.updateScene3d(
+      (s) => s.copyWith(textAnnotations: [...s.textAnnotations, ann]),
+      recordHistory: true,
+      historyLabel: res.isSpeechBalloon
+          ? 'Add 3D Speech Balloon'
+          : 'Add 3D Text',
+    );
+    _notifySceneMutated();
+  }
+
+  void _captureLayerKeyframe() {
+    final state = _state;
+    final scene = state.payload.scene3d;
+    final layerId = state.activeLayer?.id ?? 'layer_1';
+    final nextTime = scene.keyframes.isEmpty
+        ? 0.0
+        : (scene.keyframes.last.timeSeconds + 1.0).clamp(0.0, 30.0);
+    final kf = Feather3DLayerKeyframe(
+      id: 'kf_${const Uuid().v4()}',
+      layerId: layerId,
+      timeSeconds: nextTime,
+      translation: Vec3(0, nextTime == 0 ? 0.0 : 0.45, 0),
+      rotationEuler: Vec3(0, nextTime * 0.45, 0),
+      scale: 1.0,
+    );
+    _notifier.updateScene3d(
+      (s) => s.copyWith(keyframes: [...s.keyframes, kf]),
+      recordHistory: true,
+      historyLabel: 'Capture 3D Keyframe',
+    );
+    showUiToast(
+      context,
+      'Captured 3D Keyframe at ${nextTime.toStringAsFixed(1)}s',
+    );
+  }
+
+  void _toggleKeyframePlayback() {
+    if (_playingKeyframes) {
+      _keyframeTimer?.cancel();
+      _keyframeTimer = null;
+      setState(() => _playingKeyframes = false);
+      return;
+    }
+    final scene = _state.payload.scene3d;
+    if (scene.keyframes.isEmpty && scene.sequenceShots.length < 2) {
+      showUiToast(
+        context,
+        'Add at least 1 3D Keyframe or 2 Camera Shots first.',
+      );
+      return;
+    }
+    _stopCameraAnimations();
+    final total = Feather3DAnimationService.totalDurationSeconds(scene);
+    setState(() {
+      _playingKeyframes = true;
+      _keyframeTime = 0.0;
+    });
+    _keyframeTimer = Timer.periodic(const Duration(milliseconds: 33), (_) {
+      if (!mounted) return;
+      setState(() {
+        _keyframeTime = (_keyframeTime + 0.033) % total;
+      });
+    });
+  }
+
+  Future<void> _exportAnimatedGif({required bool turntable}) async {
+    setState(() => _openPopover = null);
+    final state = _state;
+    final visibleIds = {
+      for (final l in state.payload.layers)
+        if (l.visible) l.id,
+    };
+    showUiToast(
+      context,
+      turntable
+          ? 'Rendering 360° Turntable GIF...'
+          : 'Rendering 3D Animation GIF...',
+    );
+    final bytes = turntable
+        ? await Feather3DAnimationService.exportTurntableGif(
+            state.payload.scene3d,
+            visibleLayerIds: visibleIds,
+            isDark: Theme.of(context).brightness == Brightness.dark,
+          )
+        : await Feather3DAnimationService.exportAnimationGif(
+            state.payload,
+            fps: state.animationFps,
+            isDark: Theme.of(context).brightness == Brightness.dark,
+          );
+    if (!mounted) return;
+    if (bytes == null || bytes.isEmpty) {
+      showUiToast(context, 'Could not encode 3D GIF.');
+      return;
+    }
+    final fileName = turntable
+        ? 'varian_3d_turntable.gif'
+        : 'varian_3d_anim.gif';
+    final outcome = await ExportFileSaver().save(
+      fileName: fileName,
+      bytes: bytes,
+      mimeType: 'image/gif',
+      dialogTitle: 'Export 3D Animated GIF',
+    );
+    if (!mounted) return;
+    if (outcome == ExportSaveOutcome.saved) {
+      showUiToast(
+        context,
+        'Exported $fileName (${(bytes.length / 1024).toStringAsFixed(1)} KB)',
+      );
+    }
   }
 
   void _applyPaintDab(
@@ -206,6 +568,11 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
       flow: state.brushOpacity,
       grainTexture: _paintGrainTexture,
       wetCarry: _wetPaintCarry,
+      pbrChannel: _pbrChannel,
+      pbrValue: _pbrTargetValue,
+      alphaLock:
+          state.payload.scene3d.alphaLockPaint ||
+          (state.activeLayer?.alphaLocked ?? false),
       selectedStrokeIds: _selectedStrokeIds,
       selectedMeshIds: _selectedMeshIds,
     );
@@ -215,25 +582,93 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
         (s) => s.copyWith(strokes: res.strokes, meshes: res.meshes),
         recordHistory: false,
       );
-      widget.onSceneMutated?.call();
+      _notifySceneMutated();
     }
   }
 
-  void _syncReferenceImages(List<Feather3DReferencePlane> planes) {
-    final activeIds = {for (final p in planes) p.id};
+  void _applySculptDab(
+    Offset screenPos,
+    Offset screenDelta,
+    Size viewportSize,
+    DrawingStudioState state,
+  ) {
+    final visibleLayerIds = {
+      for (final layer in state.payload.layers)
+        if (layer.visible) layer.id,
+    };
+    final res = Feather3DSculptEngine.sculptAtScreen(
+      scene: state.payload.scene3d,
+      visibleLayerIds: visibleLayerIds,
+      viewportSize: viewportSize,
+      screenPos: screenPos,
+      screenDelta: screenDelta,
+      mode: _sculptMode,
+      radiusPx: _paintRadiusPx(state),
+      strength: _sculptStrength,
+      invert: _sculptInvert || _isAltPressed(),
+      selectedMeshIds: _selectedMeshIds,
+    );
+    if (res.changed) {
+      _sculptMutated = true;
+      _notifier.updateScene3d(
+        (s) => s.copyWith(meshes: res.meshes),
+        recordHistory: false,
+      );
+      _notifySceneMutated();
+    }
+  }
+
+  void _applyBlurDab(
+    Offset screenPos,
+    Size viewportSize,
+    DrawingStudioState state,
+  ) {
+    final visibleLayerIds = {
+      for (final layer in state.payload.layers)
+        if (layer.visible) layer.id,
+    };
+    final res = Feather3DAdjustmentService.blurColorAtScreen(
+      scene: state.payload.scene3d,
+      visibleLayerIds: visibleLayerIds,
+      viewportSize: viewportSize,
+      screenPos: screenPos,
+      radiusPx: _paintRadiusPx(state),
+      strength: state.brushOpacity,
+      selectedStrokeIds: _selectedStrokeIds,
+      selectedMeshIds: _selectedMeshIds,
+    );
+    if (res.changed) {
+      _blurMutated = true;
+      _notifier.updateScene3d(
+        (s) => s.copyWith(strokes: res.strokes, meshes: res.meshes),
+        recordHistory: false,
+      );
+      _notifySceneMutated();
+    }
+  }
+
+  void _syncReferenceImages(
+    List<Feather3DReferencePlane> planes,
+    List<Feather3DDecalStamp> decals,
+  ) {
+    final activeMap = <String, String>{
+      for (final p in planes)
+        if (p.imageBase64.isNotEmpty) p.id: p.imageBase64,
+      for (final d in decals)
+        if (d.imageBase64.isNotEmpty) d.id: d.imageBase64,
+    };
     final staleIds = _decodedRefImages.keys
-        .where((id) => !activeIds.contains(id))
+        .where((id) => !activeMap.containsKey(id))
         .toList();
     for (final id in staleIds) {
       _decodedRefImages.remove(id)?.dispose();
       _decodedRefSources.remove(id);
     }
 
-    for (final plane in planes) {
-      if (plane.imageBase64.isEmpty) continue;
-      if (_decodedRefSources[plane.id] == plane.imageBase64) continue;
-      _decodedRefSources[plane.id] = plane.imageBase64;
-      unawaited(_decodeReferencePlaneImage(plane.id, plane.imageBase64));
+    for (final entry in activeMap.entries) {
+      if (_decodedRefSources[entry.key] == entry.value) continue;
+      _decodedRefSources[entry.key] = entry.value;
+      unawaited(_decodeReferencePlaneImage(entry.key, entry.value));
     }
   }
 
@@ -492,6 +927,63 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
       return;
     }
     final scene = _state.payload.scene3d;
+    final pivot =
+        Feather3DTransformService.selectionCentroid(
+          scene,
+          selectedStrokeIds: _selectedStrokeIds,
+          selectedMeshIds: _selectedMeshIds,
+        ) ??
+        Vec3.zero;
+
+    if (_gizmoMode == Feather3DGizmoMode.rotate) {
+      final axisName = switch (constrainedAxis) {
+        Feather3DGizmoAxis.x => 'x',
+        Feather3DGizmoAxis.z => 'z',
+        _ => 'y',
+      };
+      final radians = (screenDelta.dx - screenDelta.dy * 0.5) * 0.015;
+      _selectionMoved = true;
+      _notifier.updateScene3d(
+        (s) => Feather3DTransformService.rotateSelection(
+          s,
+          selectedStrokeIds: _selectedStrokeIds,
+          selectedMeshIds: _selectedMeshIds,
+          pivot: pivot,
+          axis: axisName,
+          radians: radians,
+        ),
+        recordHistory: false,
+      );
+      _notifySceneMutated();
+      return;
+    }
+
+    if (_gizmoMode == Feather3DGizmoMode.scale) {
+      final f = (1.0 + (screenDelta.dx - screenDelta.dy) * 0.008).clamp(
+        0.5,
+        1.8,
+      );
+      final factors = switch (constrainedAxis) {
+        Feather3DGizmoAxis.x => Vec3(f, 1.0, 1.0),
+        Feather3DGizmoAxis.y => Vec3(1.0, f, 1.0),
+        Feather3DGizmoAxis.z => Vec3(1.0, 1.0, f),
+        null => Vec3(f, f, f),
+      };
+      _selectionMoved = true;
+      _notifier.updateScene3d(
+        (s) => Feather3DTransformService.scaleSelection(
+          s,
+          selectedStrokeIds: _selectedStrokeIds,
+          selectedMeshIds: _selectedMeshIds,
+          pivot: pivot,
+          scaleFactors: factors,
+        ),
+        recordHistory: false,
+      );
+      _notifySceneMutated();
+      return;
+    }
+
     final cam = scene.camera;
     final worldScale =
         cam.distance / math.max(1.0, cam.focalLengthPx(viewportSize));
@@ -509,30 +1001,15 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
 
     _selectionMoved = true;
     _notifier.updateScene3d(
-      (s) => s.copyWith(
-        strokes: [
-          for (final stroke in s.strokes)
-            if (_selectedStrokeIds.contains(stroke.id))
-              stroke.copyWith(
-                points: [
-                  for (final pt in stroke.points)
-                    pt.copyWith(position: pt.position + worldDelta),
-                ],
-              )
-            else
-              stroke,
-        ],
-        meshes: [
-          for (final mesh in s.meshes)
-            if (_selectedMeshIds.contains(mesh.id))
-              mesh.translated(worldDelta)
-            else
-              mesh,
-        ],
+      (s) => Feather3DTransformService.translateSelection(
+        s,
+        selectedStrokeIds: _selectedStrokeIds,
+        selectedMeshIds: _selectedMeshIds,
+        delta: worldDelta,
       ),
       recordHistory: false,
     );
-    widget.onSceneMutated?.call();
+    _notifySceneMutated();
   }
 
   List<Feather3DStroke> _selectedStrokes(Feather3DSceneData scene) => [
@@ -902,27 +1379,83 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
         for (final layer in state.payload.layers)
           if (layer.visible) layer.id,
       };
-      final hit = _hitTestObjectAt(
-        event.localPosition,
-        viewportSize,
-        scene,
-        visibleLayerIds,
+      final sampled = Feather3DPaintEngine.sampleColorAtScreen(
+        scene: scene,
+        visibleLayerIds: visibleLayerIds,
+        viewportSize: viewportSize,
+        screenPos: event.localPosition,
       );
-      if (hit.strokeId != null) {
-        for (final s in scene.strokes) {
-          if (s.id == hit.strokeId) {
-            _notifier.setPrimaryColor(s.color);
-            break;
-          }
-        }
-      } else if (hit.meshId != null) {
-        for (final m in scene.meshes) {
-          if (m.id == hit.meshId) {
-            _notifier.setPrimaryColor(m.color);
-            break;
-          }
-        }
+      if (sampled != null) {
+        _notifier.setPrimaryColor(sampled);
+        showUiToast(context, 'Sampled 3D surface pigment');
       }
+      return;
+    }
+
+    if (state.activeTool == StudioTool.text ||
+        state.activeTool == StudioTool.speechBalloon) {
+      final ray = scene.camera.unprojectRay(event.localPosition, viewportSize);
+      final visibleLayerIds = {
+        for (final layer in state.payload.layers)
+          if (layer.visible) layer.id,
+      };
+      final hit = Feather3DRaycaster.intersectGuide(
+        ray,
+        scene,
+        visibleLayerIds: visibleLayerIds,
+      );
+      if (hit != null) {
+        unawaited(
+          _addTextAnnotationAt(
+            hit.point,
+            isSpeechBalloon: state.activeTool == StudioTool.speechBalloon,
+          ),
+        );
+      }
+      return;
+    }
+
+    if (state.activeTool == StudioTool.shapes) {
+      final ray = scene.camera.unprojectRay(event.localPosition, viewportSize);
+      final hit = Feather3DRaycaster.intersectGuide(ray, scene);
+      _insertPrimitive(_activePrimitive, at: hit?.point ?? Vec3(0, 1.0, 0));
+      return;
+    }
+
+    if (state.activeTool == StudioTool.lassoFill) {
+      final ray = scene.camera.unprojectRay(event.localPosition, viewportSize);
+      final hit = Feather3DRaycaster.intersectGuide(ray, scene);
+      if (hit != null) {
+        setState(() {
+          _lassoFilling = true;
+          _liveLassoPoints3d
+            ..clear()
+            ..add(hit.point);
+          _liveLassoScreenPoints
+            ..clear()
+            ..add(event.localPosition);
+        });
+      }
+      return;
+    }
+
+    if (state.activeTool == StudioTool.blur) {
+      _blurMutated = false;
+      setState(() {
+        _blurring3D = true;
+        _paintHoverScreen = event.localPosition;
+      });
+      _applyBlurDab(event.localPosition, viewportSize, state);
+      return;
+    }
+
+    if (_sculptModeActive && state.activeTool == StudioTool.brush) {
+      _sculptMutated = false;
+      setState(() {
+        _sculpting = true;
+        _paintHoverScreen = event.localPosition;
+      });
+      _applySculptDab(event.localPosition, Offset.zero, viewportSize, state);
       return;
     }
 
@@ -986,9 +1519,17 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
       return;
     }
 
-    // Primary draw stroke on active 3D guide surface!
+    // Primary draw stroke on active 3D guide surface (supports Draw-on-Surface snap)!
+    final visibleLayerIds = {
+      for (final layer in state.payload.layers)
+        if (layer.visible) layer.id,
+    };
     final ray = scene.camera.unprojectRay(event.localPosition, viewportSize);
-    final hit = Feather3DRaycaster.intersectGuide(ray, scene);
+    final hit = Feather3DRaycaster.intersectGuide(
+      ray,
+      scene,
+      visibleLayerIds: visibleLayerIds,
+    );
     if (hit == null) return;
     final pressure = event.pressureMax > event.pressureMin
         ? ((event.pressure - event.pressureMin) /
@@ -1112,12 +1653,69 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
       return;
     }
 
-    if (_drawing) {
+    if (_sculpting) {
+      setState(() => _paintHoverScreen = event.localPosition);
+      _applySculptDab(event.localPosition, delta, viewportSize, state);
+      return;
+    }
+
+    if (_blurring3D) {
+      setState(() => _paintHoverScreen = event.localPosition);
+      _applyBlurDab(event.localPosition, viewportSize, state);
+      return;
+    }
+
+    if (_lassoFilling) {
       final ray = scene.camera.unprojectRay(event.localPosition, viewportSize);
       final hit = Feather3DRaycaster.intersectGuide(ray, scene);
+      if (hit != null &&
+          (_liveLassoPoints3d.isEmpty ||
+              _liveLassoPoints3d.last.distanceTo(hit.point) >= 0.04)) {
+        setState(() {
+          _liveLassoPoints3d.add(hit.point);
+          _liveLassoScreenPoints.add(event.localPosition);
+        });
+      }
+      return;
+    }
+
+    if (_drawing) {
+      final visibleLayerIds = {
+        for (final layer in state.payload.layers)
+          if (layer.visible) layer.id,
+      };
+      final ray = scene.camera.unprojectRay(event.localPosition, viewportSize);
+      final hit = Feather3DRaycaster.intersectGuide(
+        ray,
+        scene,
+        visibleLayerIds: visibleLayerIds,
+      );
       if (hit == null) return;
+      var targetPoint = hit.point;
+      if ((scene.rulerSnapEnabled || state.activeTool == StudioTool.ruler) &&
+          _activePoints.isNotEmpty) {
+        // Snap stroke to clean straight/angled 3D axis from start point!
+        final origin = _activePoints.first.position;
+        final d = targetPoint - origin;
+        final len = d.length;
+        if (len > 0.02) {
+          final snapRad = (scene.rulerAngleSnapDeg * math.pi / 180.0);
+          final az = (math.atan2(d.z, d.x) / snapRad).round() * snapRad;
+          final el =
+              (math.atan2(d.y, math.sqrt(d.x * d.x + d.z * d.z)) / snapRad)
+                  .round() *
+              snapRad;
+          targetPoint =
+              origin +
+              Vec3(
+                math.cos(el) * math.cos(az) * len,
+                math.sin(el) * len,
+                math.cos(el) * math.sin(az) * len,
+              );
+        }
+      }
       if (_activePoints.isNotEmpty &&
-          _activePoints.last.position.distanceTo(hit.point) < 0.03) {
+          _activePoints.last.position.distanceTo(targetPoint) < 0.03) {
         return;
       }
       final pressure = event.pressureMax > event.pressureMin
@@ -1128,7 +1726,7 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
       setState(() {
         _activePoints.add(
           Feather3DStrokePoint(
-            position: hit.point,
+            position: targetPoint,
             normal: hit.normal,
             pressure: pressure,
           ),
@@ -1153,6 +1751,7 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
         opacity: state.brushOpacity,
         brushStyle: scene.activeBrushStyle,
         material: scene.activeMaterial,
+        patternStamp: scene.activePatternStamp,
         studioBrushName: state.activeBrush.name,
         engineConfigJson: state.activeEngineConfig?.toJson(),
         points: finalizedPoints,
@@ -1173,7 +1772,37 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
         }
       }
       _notifier.addFeather3dStrokes(toAdd);
-      widget.onSceneMutated?.call();
+      _notifySceneMutated();
+    }
+    if (_lassoFilling && _liveLassoPoints3d.length >= 3) {
+      final state = _state;
+      final mesh = Feather3DPrimitivesService.createLassoFillMesh(
+        _liveLassoPoints3d,
+        layerId: state.activeLayer?.id ?? 'layer_1',
+        color: state.primaryColor,
+        material: state.payload.scene3d.activeMaterial,
+        thickness: 0.14,
+      );
+      if (mesh != null) {
+        _notifier.addFeather3dMeshes([mesh], historyLabel: '3D Lasso Fill');
+        _notifySceneMutated();
+      }
+    }
+    if (_sculpting && _sculptMutated) {
+      _notifier.updateScene3d(
+        (s) => s,
+        recordHistory: true,
+        historyLabel: '3D Sculpt (${_sculptMode.label})',
+      );
+      _notifySceneMutated();
+    }
+    if (_blurring3D && _blurMutated) {
+      _notifier.updateScene3d(
+        (s) => s,
+        recordHistory: true,
+        historyLabel: '3D Color Blur',
+      );
+      _notifySceneMutated();
     }
     if (_gradientStartScreen != null && _gradientEndScreen != null) {
       final state = _state;
@@ -1230,6 +1859,13 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
       _liquifying = false;
       _painting3D = false;
       _paintMutated = false;
+      _sculpting = false;
+      _sculptMutated = false;
+      _blurring3D = false;
+      _blurMutated = false;
+      _lassoFilling = false;
+      _liveLassoPoints3d.clear();
+      _liveLassoScreenPoints.clear();
       _gradientStartScreen = null;
       _gradientEndScreen = null;
       _draggingSelection = false;
@@ -1424,15 +2060,40 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(drawingStudioProviderFamily(widget.initialPayload));
-    final scene = state.payload.scene3d;
-    _syncReferenceImages(scene.referencePlanes);
+    final rawScene = state.payload.scene3d;
+    final scene = _playingKeyframes
+        ? Feather3DAnimationService.evaluateAtTime(rawScene, _keyframeTime)
+        : rawScene;
+    _syncReferenceImages(scene.referencePlanes, scene.decals);
     final tokens = context.appTokens;
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    final visibleLayerIds = {
-      for (final layer in state.payload.layers)
-        if (layer.visible) layer.id,
-    };
+    // Animation Assist + 3D Onion Skinning layer routing
+    final Set<String> visibleLayerIds;
+    final Set<String> onionPrevLayerIds = {};
+    final Set<String> onionNextLayerIds = {};
+    if (state.animationAssistEnabled && state.payload.layers.isNotEmpty) {
+      final drawableLayers = [
+        for (var i = state.payload.layers.length - 1; i >= 0; i--)
+          if (state.payload.layers[i].type != LayerType.folder &&
+              state.payload.layers[i].type != LayerType.adjustment)
+            state.payload.layers[i],
+      ];
+      final activeLayer = state.activeLayer;
+      visibleLayerIds = activeLayer != null ? {activeLayer.id} : {};
+      if (state.onionSkinEnabled && activeLayer != null) {
+        final pos = drawableLayers.indexWhere((l) => l.id == activeLayer.id);
+        if (pos > 0) onionPrevLayerIds.add(drawableLayers[pos - 1].id);
+        if (pos >= 0 && pos + 1 < drawableLayers.length) {
+          onionNextLayerIds.add(drawableLayers[pos + 1].id);
+        }
+      }
+    } else {
+      visibleLayerIds = {
+        for (final layer in state.payload.layers)
+          if (layer.visible) layer.id,
+      };
+    }
     final layerOpacities = {
       for (final layer in state.payload.layers) layer.id: layer.opacity,
     };
@@ -1447,6 +2108,7 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
         opacity: state.brushOpacity,
         brushStyle: scene.activeBrushStyle,
         material: scene.activeMaterial,
+        patternStamp: scene.activePatternStamp,
         studioBrushName: state.activeBrush.name,
         engineConfigJson: state.activeEngineConfig?.toJson(),
         points: _activePoints,
@@ -1497,6 +2159,9 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
     final isSelectTool = _isSelectionTool(state.activeTool);
     final activePaintMode = _effectivePaintMode(state);
     final isPaintingMode = activePaintMode != null;
+    final isSculptingMode =
+        _sculptModeActive && state.activeTool == StudioTool.brush;
+    final isBlurTool = state.activeTool == StudioTool.blur;
 
     final cursor = _orbitDragging || _panDragging
         ? SystemMouseCursors.grabbing
@@ -1512,95 +2177,162 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final viewportSize = Size(constraints.maxWidth, constraints.maxHeight);
+        final authoringWidth = _viewportMode == Feather3DViewportMode.splitPbr
+            ? constraints.maxWidth * 0.54
+            : constraints.maxWidth;
+        final viewportSize = Size(authoringWidth, constraints.maxHeight);
+
+        final authoringCanvas = Listener(
+          key: const ValueKey('feather-3d-canvas-surface'),
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: (e) => _handlePointerDown(e, viewportSize),
+          onPointerMove: (e) => _handlePointerMove(e, viewportSize),
+          onPointerUp: (_) => _handlePointerUp(),
+          onPointerCancel: (_) => _handlePointerUp(),
+          onPointerSignal: (signal) {
+            if (signal is PointerScrollEvent) {
+              final factor = signal.scrollDelta.dy > 0 ? 1.09 : 0.92;
+              _notifier.updateScene3d(
+                (s) => s.copyWith(
+                  camera: s.camera.copyWith(
+                    distance: s.camera.distance * factor,
+                  ),
+                ),
+              );
+            }
+          },
+          child: MouseRegion(
+            key: const ValueKey('drawing-studio-pointer-surface'),
+            cursor: cursor,
+            onHover: (event) {
+              if (_orbitDragging || _panDragging || isSelectTool) return;
+              if (isPaintingMode || isSculptingMode || isBlurTool) {
+                setState(() => _paintHoverScreen = event.localPosition);
+                return;
+              }
+              final ray = scene.camera.unprojectRay(
+                event.localPosition,
+                viewportSize,
+              );
+              final hit = Feather3DRaycaster.intersectGuide(
+                ray,
+                scene,
+                visibleLayerIds: visibleLayerIds,
+              );
+              setState(() => _hoverPoint3d = hit?.point);
+            },
+            onExit: (_) => setState(() {
+              _hoverPoint3d = null;
+              _paintHoverScreen = null;
+            }),
+            child: CustomPaint(
+              key: const ValueKey('drawing-studio-canvas'),
+              size: Size.infinite,
+              painter: Feather3DScenePainter(
+                scene: scene,
+                visibleLayerIds: visibleLayerIds,
+                layerOpacities: layerOpacities,
+                liveStrokes: liveStrokes,
+                selectedStrokeIds: activeSelectionStrokeIds,
+                selectedMeshIds: activeSelectionMeshIds,
+                marqueeRect: marqueeRect,
+                hoverPoint3d:
+                    (isSelectTool ||
+                        _orbitModeLocked ||
+                        isPaintingMode ||
+                        isSculptingMode ||
+                        isBlurTool)
+                    ? null
+                    : _hoverPoint3d,
+                gizmoOrigin3d: gizmoOrigin3d,
+                activeGizmoAxis: _activeGizmoAxis,
+                gizmoMode: _gizmoMode,
+                paintCursorScreen:
+                    ((isPaintingMode &&
+                            activePaintMode != Feather3DPaintMode.bucketFill &&
+                            activePaintMode != Feather3DPaintMode.gradient) ||
+                        isSculptingMode ||
+                        isBlurTool)
+                    ? _paintHoverScreen
+                    : null,
+                paintRadiusPx: _paintRadiusPx(state),
+                paintCursorColor: isSculptingMode
+                    ? const Color(0xFFF59E0B)
+                    : state.primaryColor,
+                gradientStartScreen: _gradientStartScreen,
+                gradientEndScreen: _gradientEndScreen,
+                gradientStartColor: state.primaryColor,
+                gradientEndColor: state.secondaryColor,
+                liveLassoScreenPoints: _liveLassoScreenPoints,
+                onionPrevLayerIds: onionPrevLayerIds,
+                onionNextLayerIds: onionNextLayerIds,
+                referenceImages: _decodedRefImages,
+                isDark: isDark,
+                accentColor: tokens.accent,
+                textColor: tokens.text,
+                mutedColor: tokens.textMuted,
+              ),
+            ),
+          ),
+        );
 
         return Stack(
           fit: StackFit.expand,
           children: [
-            // 1. Interactive 3D Viewport Surface
-            Listener(
-              key: const ValueKey('feather-3d-canvas-surface'),
-              behavior: HitTestBehavior.opaque,
-              onPointerDown: (e) => _handlePointerDown(e, viewportSize),
-              onPointerMove: (e) => _handlePointerMove(e, viewportSize),
-              onPointerUp: (_) => _handlePointerUp(),
-              onPointerCancel: (_) => _handlePointerUp(),
-              onPointerSignal: (signal) {
-                if (signal is PointerScrollEvent) {
-                  final factor = signal.scrollDelta.dy > 0 ? 1.09 : 0.92;
-                  _notifier.updateScene3d(
-                    (s) => s.copyWith(
-                      camera: s.camera.copyWith(
-                        distance: s.camera.distance * factor,
+            // 1. Dual-Engine 3D Viewport (Authoring 3D Canvas, Split PBR, or Live three_js PBR)
+            if (_viewportMode == Feather3DViewportMode.authoring)
+              authoringCanvas
+            else if (_viewportMode == Feather3DViewportMode.splitPbr)
+              Padding(
+                padding: EdgeInsets.only(right: widget.rightInset),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(flex: 54, child: authoringCanvas),
+                    Expanded(
+                      flex: 46,
+                      child: Padding(
+                        padding: EdgeInsets.only(
+                          top: widget.topInset,
+                          bottom: widget.bottomInset,
+                        ),
+                        child: Feather3DLivePbrViewport(
+                          scene: scene,
+                          visibleLayerIds: visibleLayerIds,
+                          revision: _pbrRevision,
+                          onClose: () => setState(
+                            () =>
+                                _viewportMode = Feather3DViewportMode.authoring,
+                          ),
+                        ),
                       ),
                     ),
-                  );
-                }
-              },
-              child: MouseRegion(
-                key: const ValueKey('drawing-studio-pointer-surface'),
-                cursor: cursor,
-                onHover: (event) {
-                  if (_orbitDragging || _panDragging || isSelectTool) return;
-                  if (isPaintingMode) {
-                    setState(() => _paintHoverScreen = event.localPosition);
-                    return;
-                  }
-                  final ray = scene.camera.unprojectRay(
-                    event.localPosition,
-                    viewportSize,
-                  );
-                  final hit = Feather3DRaycaster.intersectGuide(ray, scene);
-                  setState(() => _hoverPoint3d = hit?.point);
-                },
-                onExit: (_) => setState(() {
-                  _hoverPoint3d = null;
-                  _paintHoverScreen = null;
-                }),
-                child: CustomPaint(
-                  key: const ValueKey('drawing-studio-canvas'),
-                  size: Size.infinite,
-                  painter: Feather3DScenePainter(
-                    scene: scene,
-                    visibleLayerIds: visibleLayerIds,
-                    layerOpacities: layerOpacities,
-                    liveStrokes: liveStrokes,
-                    selectedStrokeIds: activeSelectionStrokeIds,
-                    selectedMeshIds: activeSelectionMeshIds,
-                    marqueeRect: marqueeRect,
-                    hoverPoint3d:
-                        (isSelectTool || _orbitModeLocked || isPaintingMode)
-                        ? null
-                        : _hoverPoint3d,
-                    gizmoOrigin3d: gizmoOrigin3d,
-                    activeGizmoAxis: _activeGizmoAxis,
-                    paintCursorScreen:
-                        (isPaintingMode &&
-                            activePaintMode != Feather3DPaintMode.bucketFill &&
-                            activePaintMode != Feather3DPaintMode.gradient)
-                        ? _paintHoverScreen
-                        : null,
-                    paintRadiusPx: _paintRadiusPx(state),
-                    paintCursorColor: state.primaryColor,
-                    gradientStartScreen: _gradientStartScreen,
-                    gradientEndScreen: _gradientEndScreen,
-                    gradientStartColor: state.primaryColor,
-                    gradientEndColor: state.secondaryColor,
-                    referenceImages: _decodedRefImages,
-                    isDark: isDark,
-                    accentColor: tokens.accent,
-                    textColor: tokens.text,
-                    mutedColor: tokens.textMuted,
+                  ],
+                ),
+              )
+            else
+              Padding(
+                padding: EdgeInsets.only(
+                  left: widget.leftInset,
+                  top: widget.topInset,
+                  right: widget.rightInset,
+                  bottom: widget.bottomInset,
+                ),
+                child: Feather3DLivePbrViewport(
+                  scene: scene,
+                  visibleLayerIds: visibleLayerIds,
+                  revision: _pbrRevision,
+                  onClose: () => setState(
+                    () => _viewportMode = Feather3DViewportMode.authoring,
                   ),
                 ),
               ),
-            ),
 
-            // 2. Clean Top-Center Compact 3D Studio Pill (Guide, Mirror, 3D Tools, Export & PBR)
+            // 2. Clean Top-Center Compact 3D Studio Pill (Guide, Paint, Sculpt, Mirror, Tools, PBR, Export)
             Positioned(
               top: widget.topInset + AppSpacing.sm,
               left: widget.leftInset + AppSpacing.md,
-              right: widget.rightInset + 96,
+              right: widget.rightInset + 116,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -1635,7 +2367,7 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
                                     ? null
                                     : _TopHudPopover.guide,
                               ),
-                              child: Text('Guide: ${scene.activeGuide.label}'),
+                              child: Text(scene.activeGuide.label),
                             ),
                             _hudDivider(tokens),
                             UiButton(
@@ -1654,6 +2386,9 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
                                 setState(() {
                                   _openPopover = null;
                                   _paintModeActive = !_paintModeActive;
+                                  if (_paintModeActive) {
+                                    _sculptModeActive = false;
+                                  }
                                 });
                                 if (_paintModeActive &&
                                     state.activeTool != StudioTool.brush) {
@@ -1662,8 +2397,38 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
                               },
                               child: Text(
                                 isPaintingMode
-                                    ? 'Paint: ${activePaintMode.label}'
-                                    : '3D Paint',
+                                    ? activePaintMode.label
+                                    : 'Paint',
+                              ),
+                            ),
+                            const SizedBox(width: 2),
+                            UiButton(
+                              key: const ValueKey(
+                                'feather-3d-sculpt-toggle-btn',
+                              ),
+                              size: UiButtonSize.xs,
+                              variant: isSculptingMode
+                                  ? UiButtonVariant.primary
+                                  : UiButtonVariant.ghost,
+                              prefix: const Icon(
+                                shadcn.LucideIcons.hammer,
+                                size: 12,
+                              ),
+                              onPressed: () {
+                                setState(() {
+                                  _openPopover = null;
+                                  _sculptModeActive = !_sculptModeActive;
+                                  if (_sculptModeActive) {
+                                    _paintModeActive = false;
+                                  }
+                                });
+                                if (_sculptModeActive &&
+                                    state.activeTool != StudioTool.brush) {
+                                  _notifier.setTool(StudioTool.brush);
+                                }
+                              },
+                              child: Text(
+                                isSculptingMode ? _sculptMode.label : 'Sculpt',
                               ),
                             ),
                             _hudDivider(tokens),
@@ -1695,9 +2460,43 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
                                     ? null
                                     : _TopHudPopover.tools,
                               ),
-                              child: const Text('3D Tools'),
+                              child: const Text('Tools'),
                             ),
                             _hudDivider(tokens),
+                            UiButton(
+                              key: const ValueKey(
+                                'feather-3d-viewport-mode-btn',
+                              ),
+                              size: UiButtonSize.xs,
+                              variant:
+                                  _viewportMode !=
+                                      Feather3DViewportMode.authoring
+                                  ? UiButtonVariant.primary
+                                  : UiButtonVariant.outline,
+                              prefix: const Icon(
+                                shadcn.LucideIcons.layers,
+                                size: 12,
+                              ),
+                              onPressed: () {
+                                setState(() {
+                                  _openPopover = null;
+                                  _viewportMode = switch (_viewportMode) {
+                                    Feather3DViewportMode.authoring =>
+                                      Feather3DViewportMode.splitPbr,
+                                    Feather3DViewportMode.splitPbr =>
+                                      Feather3DViewportMode.livePbr,
+                                    Feather3DViewportMode.livePbr =>
+                                      Feather3DViewportMode.authoring,
+                                  };
+                                });
+                              },
+                              child: Text(
+                                _viewportMode == Feather3DViewportMode.authoring
+                                    ? 'PBR'
+                                    : _viewportMode.label,
+                              ),
+                            ),
+                            const SizedBox(width: 2),
                             UiButton(
                               key: const ValueKey('feather-3d-export-menu-btn'),
                               size: UiButtonSize.xs,
@@ -1714,16 +2513,23 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
                                     ? null
                                     : _TopHudPopover.export,
                               ),
-                              child: const Text('Export & PBR'),
+                              child: const Text('Export'),
                             ),
-                            if (_turntableSpinning || _playingSequence) ...[
+                            if (_turntableSpinning ||
+                                _playingSequence ||
+                                _playingKeyframes) ...[
                               const SizedBox(width: AppSpacing.xs),
                               UiButton(
                                 key: const ValueKey('feather-3d-stop-anim-btn'),
                                 size: UiButtonSize.xs,
                                 variant: UiButtonVariant.primary,
-                                onPressed: _stopCameraAnimations,
-                                child: const Text('Stop Spin'),
+                                onPressed: () {
+                                  _stopCameraAnimations();
+                                  if (_playingKeyframes) {
+                                    _toggleKeyframePlayback();
+                                  }
+                                },
+                                child: const Text('Stop'),
                               ),
                             ],
                           ],
@@ -1744,6 +2550,24 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
                     _build3DPaintBar(tokens, scene, activePaintMode),
                   ],
 
+                  // Complete 3D Sculpt + Extrude Shell + Lattice Warp Bar
+                  if (isSculptingMode && _openPopover == null) ...[
+                    const SizedBox(height: AppSpacing.xs),
+                    Feather3DSculptBar(
+                      activeMode: _sculptMode,
+                      strength: _sculptStrength,
+                      invert: _sculptInvert,
+                      onModeChanged: (m) => setState(() => _sculptMode = m),
+                      onStrengthChanged: (v) =>
+                          setState(() => _sculptStrength = v),
+                      onInvertChanged: (v) => setState(() => _sculptInvert = v),
+                      onExtrudeShell: _extrudeSelectedOrLastMesh,
+                      onApplyLattice: _applyLatticeDeform,
+                      onSubdivide: _subdivideSelectedOrAllMeshes,
+                      onDone: () => setState(() => _sculptModeActive = false),
+                    ),
+                  ],
+
                   // Compact 3D Selection Action Bar when 1+ stroke/mesh selected
                   if (totalSelectedCount > 0 && _openPopover == null) ...[
                     const SizedBox(height: AppSpacing.xs),
@@ -1758,21 +2582,22 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
               ),
             ),
 
-            // 3. Interactive 3D ViewCube (Top-Right of 3D Viewport)
-            Positioned(
-              top: widget.topInset + AppSpacing.sm,
-              right: widget.rightInset + AppSpacing.sm,
-              child: Feather3DViewCube(
-                camera: scene.camera,
-                orbitModeLocked: _orbitModeLocked,
-                onToggleOrbitMode: () =>
-                    setState(() => _orbitModeLocked = !_orbitModeLocked),
-                onCameraChanged: (nextCam) {
-                  _stopCameraAnimations();
-                  _notifier.updateScene3d((s) => s.copyWith(camera: nextCam));
-                },
+            // 3. Interactive 3D ViewCube (Top-Right of 3D Authoring Viewport)
+            if (_viewportMode == Feather3DViewportMode.authoring)
+              Positioned(
+                top: widget.topInset + AppSpacing.sm,
+                right: widget.rightInset + AppSpacing.sm,
+                child: Feather3DViewCube(
+                  camera: scene.camera,
+                  orbitModeLocked: _orbitModeLocked,
+                  onToggleOrbitMode: () =>
+                      setState(() => _orbitModeLocked = !_orbitModeLocked),
+                  onCameraChanged: (nextCam) {
+                    _stopCameraAnimations();
+                    _notifier.updateScene3d((s) => s.copyWith(camera: nextCam));
+                  },
+                ),
               ),
-            ),
 
             // 4. Dismissible 1-line Quick Navigation Hint (Zero-confusion onboarding)
             if (_showNavHint && constraints.maxWidth >= 680)
@@ -1924,6 +2749,38 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
                     ),
                   ],
                 ),
+                const SizedBox(height: AppSpacing.xs),
+                Wrap(
+                  spacing: AppSpacing.xs,
+                  runSpacing: AppSpacing.xs,
+                  children: [
+                    UiButton(
+                      key: const ValueKey('feather-3d-surface-snap-btn'),
+                      size: UiButtonSize.xs,
+                      variant: scene.surfaceSnapEnabled
+                          ? UiButtonVariant.primary
+                          : UiButtonVariant.outline,
+                      onPressed: () => _notifier.updateScene3d(
+                        (s) => s.copyWith(
+                          surfaceSnapEnabled: !s.surfaceSnapEnabled,
+                        ),
+                      ),
+                      child: const Text('Surface Snap'),
+                    ),
+                    UiButton(
+                      key: const ValueKey('feather-3d-ruler-snap-btn'),
+                      size: UiButtonSize.xs,
+                      variant: scene.rulerSnapEnabled
+                          ? UiButtonVariant.primary
+                          : UiButtonVariant.outline,
+                      onPressed: () => _notifier.updateScene3d(
+                        (s) =>
+                            s.copyWith(rulerSnapEnabled: !s.rulerSnapEnabled),
+                      ),
+                      child: const Text('3D Ruler Snap'),
+                    ),
+                  ],
+                ),
               ],
             ),
           ),
@@ -1936,152 +2793,295 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
           borderRadius: BorderRadius.circular(AppRadius.panel),
           padding: const EdgeInsets.all(AppSpacing.sm),
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 440),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  '3D Volume & Smart Guides',
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: tokens.textMuted,
-                    fontWeight: FontWeight.w600,
+            constraints: const BoxConstraints(maxWidth: 480, maxHeight: 420),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    '3D Primitives, Mannequin & Import',
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: tokens.textMuted,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
-                ),
-                const SizedBox(height: AppSpacing.xs),
-                Wrap(
-                  spacing: AppSpacing.xs,
-                  runSpacing: AppSpacing.xs,
-                  children: [
-                    UiButton(
-                      key: const ValueKey('feather-3d-loft-btn'),
-                      size: UiButtonSize.xs,
-                      variant: UiButtonVariant.outline,
-                      onPressed: _loftSelectedStrokes,
-                      child: const Text('Loft Surface'),
-                    ),
-                    UiButton(
-                      key: const ValueKey('feather-3d-fill-btn'),
-                      size: UiButtonSize.xs,
-                      variant: UiButtonVariant.outline,
-                      onPressed: _fillSelectedStroke,
-                      child: const Text('3D Fill'),
-                    ),
-                    UiButton(
-                      key: const ValueKey('feather-3d-revolve-btn'),
-                      size: UiButtonSize.xs,
-                      variant: UiButtonVariant.outline,
-                      onPressed: _revolveSelectedStroke,
-                      child: const Text('Revolve 360°'),
-                    ),
-                    UiButton(
-                      key: const ValueKey('feather-3d-bend-guide-btn'),
-                      size: UiButtonSize.xs,
-                      variant: UiButtonVariant.outline,
-                      onPressed: _bendGuideFromSelectedStroke,
-                      child: const Text('Bend Guide'),
-                    ),
-                    UiButton(
-                      key: const ValueKey('feather-3d-quickshape-btn'),
-                      size: UiButtonSize.xs,
-                      variant: scene.quickShapeEnabled
-                          ? UiButtonVariant.primary
-                          : UiButtonVariant.outline,
-                      onPressed: () => _notifier.updateScene3d(
-                        (s) =>
-                            s.copyWith(quickShapeEnabled: !s.quickShapeEnabled),
-                      ),
-                      child: const Text('QuickShape'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: AppSpacing.sm),
-                Text(
-                  'Symmetry & Camera Rig',
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: tokens.textMuted,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: AppSpacing.xs),
-                Wrap(
-                  spacing: AppSpacing.xs,
-                  runSpacing: AppSpacing.xs,
-                  children: [
-                    UiButton(
-                      size: UiButtonSize.xs,
-                      variant: scene.mirrorX
-                          ? UiButtonVariant.primary
-                          : UiButtonVariant.outline,
-                      onPressed: () => _notifier.updateScene3d(
-                        (s) => s.copyWith(mirrorX: !s.mirrorX),
-                      ),
-                      child: const Text('Mirror X'),
-                    ),
-                    UiButton(
-                      size: UiButtonSize.xs,
-                      variant: scene.mirrorZ
-                          ? UiButtonVariant.primary
-                          : UiButtonVariant.outline,
-                      onPressed: () => _notifier.updateScene3d(
-                        (s) => s.copyWith(mirrorZ: !s.mirrorZ),
-                      ),
-                      child: const Text('Mirror Z'),
-                    ),
-                    for (final radial in const [1, 4, 6, 8, 12])
+                  const SizedBox(height: AppSpacing.xs),
+                  Wrap(
+                    spacing: AppSpacing.xs,
+                    runSpacing: AppSpacing.xs,
+                    children: [
+                      for (final kind in Feather3DPrimitiveKind.values)
+                        UiButton(
+                          key: ValueKey('feather-3d-prim-${kind.name}'),
+                          size: UiButtonSize.xs,
+                          variant: UiButtonVariant.outline,
+                          onPressed: () => _insertPrimitive(kind),
+                          child: Text(kind.label),
+                        ),
                       UiButton(
-                        key: ValueKey('feather-3d-radial-$radial'),
+                        key: const ValueKey('feather-3d-mannequin-btn'),
                         size: UiButtonSize.xs,
-                        variant: scene.radialSymmetryCount == radial
+                        variant: UiButtonVariant.secondary,
+                        onPressed: _openMannequinDialog,
+                        child: const Text('Mannequin'),
+                      ),
+                      UiButton(
+                        key: const ValueKey('feather-3d-import-model-btn'),
+                        size: UiButtonSize.xs,
+                        variant: UiButtonVariant.primary,
+                        onPressed: _import3DModelFile,
+                        child: const Text('Import .GLB/.OBJ'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  Text(
+                    '3D Volume, Stamps, Text & Color Grading',
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: tokens.textMuted,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.xs),
+                  Wrap(
+                    spacing: AppSpacing.xs,
+                    runSpacing: AppSpacing.xs,
+                    children: [
+                      UiButton(
+                        key: const ValueKey('feather-3d-loft-btn'),
+                        size: UiButtonSize.xs,
+                        variant: UiButtonVariant.outline,
+                        onPressed: _loftSelectedStrokes,
+                        child: const Text('Loft Surface'),
+                      ),
+                      UiButton(
+                        key: const ValueKey('feather-3d-fill-btn'),
+                        size: UiButtonSize.xs,
+                        variant: UiButtonVariant.outline,
+                        onPressed: _fillSelectedStroke,
+                        child: const Text('3D Fill'),
+                      ),
+                      UiButton(
+                        key: const ValueKey('feather-3d-revolve-btn'),
+                        size: UiButtonSize.xs,
+                        variant: UiButtonVariant.outline,
+                        onPressed: _revolveSelectedStroke,
+                        child: const Text('Revolve 360°'),
+                      ),
+                      UiButton(
+                        key: const ValueKey('feather-3d-bend-guide-btn'),
+                        size: UiButtonSize.xs,
+                        variant: UiButtonVariant.outline,
+                        onPressed: _bendGuideFromSelectedStroke,
+                        child: const Text('Bend Guide'),
+                      ),
+                      UiButton(
+                        key: const ValueKey('feather-3d-extrude-btn'),
+                        size: UiButtonSize.xs,
+                        variant: UiButtonVariant.outline,
+                        onPressed: _extrudeSelectedOrLastMesh,
+                        child: const Text('Extrude Shell'),
+                      ),
+                      UiButton(
+                        key: const ValueKey('feather-3d-quickshape-btn'),
+                        size: UiButtonSize.xs,
+                        variant: scene.quickShapeEnabled
                             ? UiButtonVariant.primary
                             : UiButtonVariant.outline,
                         onPressed: () => _notifier.updateScene3d(
-                          (s) => s.copyWith(radialSymmetryCount: radial),
+                          (s) => s.copyWith(
+                            quickShapeEnabled: !s.quickShapeEnabled,
+                          ),
                         ),
-                        child: Text(radial == 1 ? 'Radial Off' : '$radial×'),
+                        child: const Text('QuickShape'),
                       ),
-                    UiButton(
-                      key: const ValueKey('feather-3d-joystick-toggle'),
-                      size: UiButtonSize.xs,
-                      variant: _showJoystick
-                          ? UiButtonVariant.primary
-                          : UiButtonVariant.outline,
-                      onPressed: () => setState(() {
-                        _showJoystick = !_showJoystick;
-                        _openPopover = null;
-                      }),
-                      child: const Text('Joystick'),
-                    ),
-                    UiButton(
-                      key: const ValueKey('feather-3d-turntable-btn'),
-                      size: UiButtonSize.xs,
-                      variant: _turntableSpinning
-                          ? UiButtonVariant.primary
-                          : UiButtonVariant.outline,
-                      onPressed: () {
-                        setState(() => _openPopover = null);
-                        _toggleTurntable();
-                      },
-                      child: const Text('Turntable 360°'),
-                    ),
-                    if (scene.sequenceShots.length >= 2)
                       UiButton(
-                        key: const ValueKey('feather-3d-sequence-play'),
+                        key: const ValueKey('feather-3d-decal-btn'),
                         size: UiButtonSize.xs,
-                        variant: _playingSequence
+                        variant: UiButtonVariant.outline,
+                        onPressed: _importDecalStamp,
+                        child: const Text('3D Decal'),
+                      ),
+                      UiButton(
+                        key: const ValueKey('feather-3d-add-text-btn'),
+                        size: UiButtonSize.xs,
+                        variant: UiButtonVariant.outline,
+                        onPressed: () {
+                          setState(() => _openPopover = null);
+                          unawaited(
+                            _addTextAnnotationAt(
+                              Vec3(0, 1.5, 0),
+                              isSpeechBalloon: false,
+                            ),
+                          );
+                        },
+                        child: const Text('3D Text'),
+                      ),
+                      UiButton(
+                        key: const ValueKey('feather-3d-add-balloon-btn'),
+                        size: UiButtonSize.xs,
+                        variant: UiButtonVariant.outline,
+                        onPressed: () {
+                          setState(() => _openPopover = null);
+                          unawaited(
+                            _addTextAnnotationAt(
+                              Vec3(0, 1.8, 0),
+                              isSpeechBalloon: true,
+                            ),
+                          );
+                        },
+                        child: const Text('Speech Balloon'),
+                      ),
+                      UiButton(
+                        key: const ValueKey('feather-3d-adjustments-btn'),
+                        size: UiButtonSize.xs,
+                        variant: UiButtonVariant.secondary,
+                        onPressed: _openAdjustmentsDialog,
+                        child: const Text('3D Color Adjust'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  Text(
+                    'Pattern Brush Stamp',
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: tokens.textMuted,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.xs),
+                  Wrap(
+                    spacing: AppSpacing.xs,
+                    runSpacing: AppSpacing.xs,
+                    children: [
+                      for (final stamp in Feather3DPatternStamp.values)
+                        UiButton(
+                          key: ValueKey('feather-3d-pattern-${stamp.name}'),
+                          size: UiButtonSize.xs,
+                          variant: scene.activePatternStamp == stamp
+                              ? UiButtonVariant.primary
+                              : UiButtonVariant.outline,
+                          onPressed: () => _notifier.updateScene3d(
+                            (s) => s.copyWith(activePatternStamp: stamp),
+                          ),
+                          child: Text(stamp.label),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  Text(
+                    'Symmetry, Keyframes & Camera Rig',
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: tokens.textMuted,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.xs),
+                  Wrap(
+                    spacing: AppSpacing.xs,
+                    runSpacing: AppSpacing.xs,
+                    children: [
+                      UiButton(
+                        size: UiButtonSize.xs,
+                        variant: scene.mirrorX
+                            ? UiButtonVariant.primary
+                            : UiButtonVariant.outline,
+                        onPressed: () => _notifier.updateScene3d(
+                          (s) => s.copyWith(mirrorX: !s.mirrorX),
+                        ),
+                        child: const Text('Mirror X'),
+                      ),
+                      UiButton(
+                        size: UiButtonSize.xs,
+                        variant: scene.mirrorZ
+                            ? UiButtonVariant.primary
+                            : UiButtonVariant.outline,
+                        onPressed: () => _notifier.updateScene3d(
+                          (s) => s.copyWith(mirrorZ: !s.mirrorZ),
+                        ),
+                        child: const Text('Mirror Z'),
+                      ),
+                      for (final radial in const [1, 4, 6, 8, 12])
+                        UiButton(
+                          key: ValueKey('feather-3d-radial-$radial'),
+                          size: UiButtonSize.xs,
+                          variant: scene.radialSymmetryCount == radial
+                              ? UiButtonVariant.primary
+                              : UiButtonVariant.outline,
+                          onPressed: () => _notifier.updateScene3d(
+                            (s) => s.copyWith(radialSymmetryCount: radial),
+                          ),
+                          child: Text(radial == 1 ? 'Radial Off' : '$radial×'),
+                        ),
+                      UiButton(
+                        key: const ValueKey('feather-3d-keyframe-add-btn'),
+                        size: UiButtonSize.xs,
+                        variant: UiButtonVariant.outline,
+                        onPressed: _captureLayerKeyframe,
+                        child: Text('+ Keyframe (${scene.keyframes.length})'),
+                      ),
+                      UiButton(
+                        key: const ValueKey('feather-3d-keyframe-play-btn'),
+                        size: UiButtonSize.xs,
+                        variant: _playingKeyframes
                             ? UiButtonVariant.primary
                             : UiButtonVariant.outline,
                         onPressed: () {
                           setState(() => _openPopover = null);
-                          _toggleSequencePlayback(scene);
+                          _toggleKeyframePlayback();
                         },
                         child: Text(
-                          _playingSequence ? 'Stop Sequence' : 'Play Sequence',
+                          _playingKeyframes
+                              ? 'Stop Keyframes'
+                              : 'Play Keyframes',
                         ),
                       ),
-                  ],
-                ),
-              ],
+                      UiButton(
+                        key: const ValueKey('feather-3d-joystick-toggle'),
+                        size: UiButtonSize.xs,
+                        variant: _showJoystick
+                            ? UiButtonVariant.primary
+                            : UiButtonVariant.outline,
+                        onPressed: () => setState(() {
+                          _showJoystick = !_showJoystick;
+                          _openPopover = null;
+                        }),
+                        child: const Text('Joystick'),
+                      ),
+                      UiButton(
+                        key: const ValueKey('feather-3d-turntable-btn'),
+                        size: UiButtonSize.xs,
+                        variant: _turntableSpinning
+                            ? UiButtonVariant.primary
+                            : UiButtonVariant.outline,
+                        onPressed: () {
+                          setState(() => _openPopover = null);
+                          _toggleTurntable();
+                        },
+                        child: const Text('Turntable 360°'),
+                      ),
+                      if (scene.sequenceShots.length >= 2)
+                        UiButton(
+                          key: const ValueKey('feather-3d-sequence-play'),
+                          size: UiButtonSize.xs,
+                          variant: _playingSequence
+                              ? UiButtonVariant.primary
+                              : UiButtonVariant.outline,
+                          onPressed: () {
+                            setState(() => _openPopover = null);
+                            _toggleSequencePlayback(scene);
+                          },
+                          child: Text(
+                            _playingSequence
+                                ? 'Stop Sequence'
+                                : 'Play Sequence',
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
         );
@@ -2093,7 +3093,7 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
           borderRadius: BorderRadius.circular(AppRadius.panel),
           padding: const EdgeInsets.all(AppSpacing.sm),
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 360),
+            constraints: const BoxConstraints(maxWidth: 380),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2104,7 +3104,7 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
                   variant: UiButtonVariant.primary,
                   prefix: const Icon(shadcn.LucideIcons.sparkles, size: 13),
                   onPressed: _openPbrPreview,
-                  child: const Text('PBR 3D Preview (three_js WebGL)'),
+                  child: const Text('PBR 3D Preview Dialog (three_js)'),
                 ),
                 const SizedBox(height: AppSpacing.xs),
                 Wrap(
@@ -2146,6 +3146,22 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
                       onPressed: () => _export3D('png_alpha'),
                       child: const Text('PNG Alpha'),
                     ),
+                    UiButton(
+                      key: const ValueKey(
+                        'feather-3d-export-turntable-gif-btn',
+                      ),
+                      size: UiButtonSize.xs,
+                      variant: UiButtonVariant.secondary,
+                      onPressed: () => _exportAnimatedGif(turntable: true),
+                      child: const Text('Turntable GIF'),
+                    ),
+                    UiButton(
+                      key: const ValueKey('feather-3d-export-anim-gif-btn'),
+                      size: UiButtonSize.xs,
+                      variant: UiButtonVariant.secondary,
+                      onPressed: () => _exportAnimatedGif(turntable: false),
+                      child: const Text('3D Anim GIF'),
+                    ),
                   ],
                 ),
               ],
@@ -2164,99 +3180,171 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: UiSurface(
-            key: const ValueKey('feather-3d-selection-bar'),
-            color: tokens.panelElevated.withValues(alpha: 0.96),
-            borderRadius: BorderRadius.circular(AppRadius.panel),
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.sm,
-              vertical: AppSpacing.xxs,
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  '$totalSelected selected',
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: tokens.text,
-                    fontWeight: FontWeight.w600,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
+        UiSurface(
+          key: const ValueKey('feather-3d-selection-bar'),
+          color: tokens.panelElevated.withValues(alpha: 0.96),
+          borderRadius: BorderRadius.circular(AppRadius.panel),
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.sm,
+            vertical: AppSpacing.xxs,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      '$totalSelected selected',
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: tokens.text,
+                        fontWeight: FontWeight.w600,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    _hudDivider(tokens),
+                    if (strokeSelectedCount >= 2)
+                      UiButton(
+                        key: const ValueKey('feather-3d-selection-loft'),
+                        size: UiButtonSize.xs,
+                        variant: UiButtonVariant.ghost,
+                        onPressed: _loftSelectedStrokes,
+                        child: const Text('Loft'),
+                      ),
+                    if (strokeSelectedCount >= 1) ...[
+                      UiButton(
+                        key: const ValueKey('feather-3d-selection-fill'),
+                        size: UiButtonSize.xs,
+                        variant: UiButtonVariant.ghost,
+                        onPressed: _fillSelectedStroke,
+                        child: const Text('Fill'),
+                      ),
+                      UiButton(
+                        key: const ValueKey('feather-3d-selection-revolve'),
+                        size: UiButtonSize.xs,
+                        variant: UiButtonVariant.ghost,
+                        onPressed: _revolveSelectedStroke,
+                        child: const Text('Revolve'),
+                      ),
+                    ],
+                    UiButton(
+                      key: const ValueKey('feather-3d-selection-material'),
+                      size: UiButtonSize.xs,
+                      variant: _showMaterialPicker
+                          ? UiButtonVariant.primary
+                          : UiButtonVariant.ghost,
+                      onPressed: () => setState(
+                        () => _showMaterialPicker = !_showMaterialPicker,
+                      ),
+                      child: const Text('Material'),
+                    ),
+                    UiButton(
+                      key: const ValueKey('feather-3d-selection-recolor'),
+                      size: UiButtonSize.xs,
+                      variant: UiButtonVariant.ghost,
+                      onPressed: _recolorSelection,
+                      child: const Text('Recolor'),
+                    ),
+                    UiButton(
+                      key: const ValueKey('feather-3d-selection-duplicate'),
+                      size: UiButtonSize.xs,
+                      variant: UiButtonVariant.ghost,
+                      prefix: const Icon(shadcn.LucideIcons.copy, size: 12),
+                      onPressed: _duplicateSelection,
+                      child: const Text('Duplicate'),
+                    ),
+                    UiButton(
+                      key: const ValueKey('feather-3d-selection-delete'),
+                      size: UiButtonSize.xs,
+                      variant: UiButtonVariant.ghost,
+                      prefix: const Icon(shadcn.LucideIcons.trash2, size: 12),
+                      onPressed: _deleteSelection,
+                      child: const Text('Delete'),
+                    ),
+                    UiButton(
+                      key: const ValueKey('feather-3d-selection-clear'),
+                      size: UiButtonSize.xs,
+                      variant: UiButtonVariant.ghost,
+                      onPressed: () => setState(() {
+                        _selectedStrokeIds.clear();
+                        _selectedMeshIds.clear();
+                        _showMaterialPicker = false;
+                      }),
+                      child: const Text('Done'),
+                    ),
+                  ],
                 ),
-                _hudDivider(tokens),
-                if (strokeSelectedCount >= 2)
-                  UiButton(
-                    key: const ValueKey('feather-3d-selection-loft'),
-                    size: UiButtonSize.xs,
-                    variant: UiButtonVariant.ghost,
-                    onPressed: _loftSelectedStrokes,
-                    child: const Text('Loft'),
-                  ),
-                if (strokeSelectedCount >= 1) ...[
-                  UiButton(
-                    key: const ValueKey('feather-3d-selection-fill'),
-                    size: UiButtonSize.xs,
-                    variant: UiButtonVariant.ghost,
-                    onPressed: _fillSelectedStroke,
-                    child: const Text('Fill'),
-                  ),
-                  UiButton(
-                    key: const ValueKey('feather-3d-selection-revolve'),
-                    size: UiButtonSize.xs,
-                    variant: UiButtonVariant.ghost,
-                    onPressed: _revolveSelectedStroke,
-                    child: const Text('Revolve'),
-                  ),
-                ],
-                UiButton(
-                  key: const ValueKey('feather-3d-selection-material'),
-                  size: UiButtonSize.xs,
-                  variant: _showMaterialPicker
-                      ? UiButtonVariant.primary
-                      : UiButtonVariant.ghost,
-                  onPressed: () => setState(
-                    () => _showMaterialPicker = !_showMaterialPicker,
-                  ),
-                  child: const Text('Material'),
+              ),
+              const SizedBox(height: 2),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Gizmo:',
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: tokens.textMuted,
+                        fontSize: 10.5,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    for (final gm in Feather3DGizmoMode.values)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 2),
+                        child: UiButton(
+                          key: ValueKey('feather-3d-gizmo-${gm.name}'),
+                          size: UiButtonSize.xs,
+                          variant: _gizmoMode == gm
+                              ? UiButtonVariant.primary
+                              : UiButtonVariant.ghost,
+                          onPressed: () => setState(() => _gizmoMode = gm),
+                          child: Text(gm.label),
+                        ),
+                      ),
+                    _hudDivider(tokens),
+                    UiButton(
+                      key: const ValueKey('feather-3d-selection-floor'),
+                      size: UiButtonSize.xs,
+                      variant: UiButtonVariant.ghost,
+                      onPressed: () {
+                        _notifier.updateScene3d(
+                          (s) => Feather3DTransformService.snapToFloor(
+                            s,
+                            selectedStrokeIds: _selectedStrokeIds,
+                            selectedMeshIds: _selectedMeshIds,
+                          ),
+                          recordHistory: true,
+                          historyLabel: 'Snap 3D Selection to Floor',
+                        );
+                        _notifySceneMutated();
+                      },
+                      child: const Text('Snap Floor'),
+                    ),
+                    UiButton(
+                      key: const ValueKey('feather-3d-selection-mirror'),
+                      size: UiButtonSize.xs,
+                      variant: UiButtonVariant.ghost,
+                      onPressed: () {
+                        _notifier.updateScene3d(
+                          (s) => Feather3DTransformService.mirrorDuplicateX(
+                            s,
+                            selectedStrokeIds: _selectedStrokeIds,
+                            selectedMeshIds: _selectedMeshIds,
+                          ),
+                          recordHistory: true,
+                          historyLabel: 'Mirror 3D Selection',
+                        );
+                        _notifySceneMutated();
+                      },
+                      child: const Text('Mirror X'),
+                    ),
+                  ],
                 ),
-                UiButton(
-                  key: const ValueKey('feather-3d-selection-recolor'),
-                  size: UiButtonSize.xs,
-                  variant: UiButtonVariant.ghost,
-                  onPressed: _recolorSelection,
-                  child: const Text('Recolor'),
-                ),
-                UiButton(
-                  key: const ValueKey('feather-3d-selection-duplicate'),
-                  size: UiButtonSize.xs,
-                  variant: UiButtonVariant.ghost,
-                  prefix: const Icon(shadcn.LucideIcons.copy, size: 12),
-                  onPressed: _duplicateSelection,
-                  child: const Text('Duplicate'),
-                ),
-                UiButton(
-                  key: const ValueKey('feather-3d-selection-delete'),
-                  size: UiButtonSize.xs,
-                  variant: UiButtonVariant.ghost,
-                  prefix: const Icon(shadcn.LucideIcons.trash2, size: 12),
-                  onPressed: _deleteSelection,
-                  child: const Text('Delete'),
-                ),
-                UiButton(
-                  key: const ValueKey('feather-3d-selection-clear'),
-                  size: UiButtonSize.xs,
-                  variant: UiButtonVariant.ghost,
-                  onPressed: () => setState(() {
-                    _selectedStrokeIds.clear();
-                    _selectedMeshIds.clear();
-                    _showMaterialPicker = false;
-                  }),
-                  child: const Text('Done'),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
         if (_showMaterialPicker) ...[
@@ -2347,6 +3435,51 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  Text(
+                    'PBR:',
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: tokens.textMuted,
+                      fontSize: 10.5,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  for (final ch in Feather3DPbrChannel.values)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 3),
+                      child: Tooltip(
+                        message: ch.description,
+                        child: UiButton(
+                          key: ValueKey('feather-3d-pbr-channel-${ch.name}'),
+                          size: UiButtonSize.xs,
+                          variant: _pbrChannel == ch
+                              ? UiButtonVariant.primary
+                              : UiButtonVariant.outline,
+                          onPressed: () => setState(() {
+                            _pbrChannel = ch;
+                            _pbrTargetValue = switch (ch) {
+                              Feather3DPbrChannel.roughness => 0.12,
+                              Feather3DPbrChannel.metallic => 0.92,
+                              Feather3DPbrChannel.emissive => 0.95,
+                              Feather3DPbrChannel.albedo => 0.85,
+                            };
+                          }),
+                          child: Text(ch.label),
+                        ),
+                      ),
+                    ),
+                  _hudDivider(tokens),
+                  UiButton(
+                    key: const ValueKey('feather-3d-paint-alphalock-btn'),
+                    size: UiButtonSize.xs,
+                    variant: scene.alphaLockPaint
+                        ? UiButtonVariant.primary
+                        : UiButtonVariant.outline,
+                    onPressed: () => _notifier.updateScene3d(
+                      (s) => s.copyWith(alphaLockPaint: !s.alphaLockPaint),
+                    ),
+                    child: const Text('Alpha Lock'),
+                  ),
+                  _hudDivider(tokens),
                   Text(
                     'Mix:',
                     style: Theme.of(context).textTheme.labelSmall?.copyWith(

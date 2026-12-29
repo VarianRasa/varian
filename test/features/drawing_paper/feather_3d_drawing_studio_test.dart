@@ -20,9 +20,15 @@ import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
 import 'package:varian/features/canvas/utils/canvas_image_cache.dart';
 import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
 import 'package:varian/features/drawing_paper/domain/models/feather_3d_scene.dart';
+import 'package:varian/features/drawing_paper/domain/services/feather_3d_adjustment_service.dart';
+import 'package:varian/features/drawing_paper/domain/services/feather_3d_animation_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/feather_3d_exporter.dart';
+import 'package:varian/features/drawing_paper/domain/services/feather_3d_import_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/feather_3d_mesh_ops.dart';
 import 'package:varian/features/drawing_paper/domain/services/feather_3d_paint_engine.dart';
+import 'package:varian/features/drawing_paper/domain/services/feather_3d_primitives_service.dart';
+import 'package:varian/features/drawing_paper/domain/services/feather_3d_sculpt_engine.dart';
+import 'package:varian/features/drawing_paper/domain/services/feather_3d_transform_service.dart';
 import 'package:varian/features/drawing_paper/presentation/studio/feather_3d_canvas.dart';
 
 import '../../test_app.dart';
@@ -1150,6 +1156,335 @@ void main() {
         expect(
           savedStrokes.single.points.any((pt) => pt.color != null),
           isTrue,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    test(
+      'Milestone 1-3 pure-Dart 3D suite: Primitives, Mannequin, Lasso Fill, Surface Snap, Sculpt, Extrude, Lattice, Full Transform, PBR Paint, GLB/OBJ Import, Color Adjustments, Keyframes',
+      () {
+        // 1. All 7 Primitives + 4 Poseable Mannequins + 3D Lasso Fill
+        for (final kind in Feather3DPrimitiveKind.values) {
+          final prim = Feather3DPrimitivesService.createPrimitive(
+            kind,
+            layerId: 'layer_1',
+            color: const Color(0xFF4F6EF7),
+          );
+          expect(prim.vertices, isNotEmpty);
+          expect(prim.indices.length % 3, 0);
+        }
+        for (final preset in Feather3DMannequinPreset.values) {
+          final mq = Feather3DPrimitivesService.createMannequin(
+            preset,
+            layerId: 'layer_1',
+            headYawDeg: 20,
+            leftArmPitchDeg: 30,
+          );
+          expect(mq.kind, Feather3DMeshKind.mannequin);
+          expect(mq.vertices.length, greaterThan(40));
+        }
+        final lasso = Feather3DPrimitivesService.createLassoFillMesh(
+          const [
+            Vec3(-0.6, 0.2, 0),
+            Vec3(0.6, 0.2, 0),
+            Vec3(0.5, 1.2, 0),
+            Vec3(-0.5, 1.2, 0),
+          ],
+          layerId: 'layer_1',
+          color: const Color(0xFF22C55E),
+          thickness: 0.16,
+        )!;
+        expect(lasso.kind, Feather3DMeshKind.lassoFill);
+        expect(lasso.vertices.length, greaterThan(16));
+
+        // 2. Draw-on-Surface raycast hit + Per-Vertex Eyedropper
+        final sphere = Feather3DPrimitivesService.createPrimitive(
+          Feather3DPrimitiveKind.sphere,
+          layerId: 'layer_1',
+          color: const Color(0xFFEF4444),
+          center: const Vec3(0, 0.5, 0),
+        );
+        final scene = Feather3DSceneData(
+          surfaceSnapEnabled: true,
+          meshes: [sphere],
+        );
+        final ray = scene.camera.unprojectRay(
+          const Offset(400, 300),
+          const Size(800, 600),
+        );
+        final meshHit = Feather3DRaycaster.intersectMeshes(ray, [sphere]);
+        expect(meshHit, isNotNull);
+        expect(meshHit!.meshId, sphere.id);
+        final sampled = Feather3DPaintEngine.sampleColorAtScreen(
+          scene: scene,
+          visibleLayerIds: const {'layer_1'},
+          viewportSize: const Size(800, 600),
+          screenPos: const Offset(400, 300),
+        );
+        expect(sampled, isNotNull);
+
+        // 3. Sculpt all 7 brushes + Extrude Shell + Lattice Warp
+        for (final sm in Feather3DSculptMode.values) {
+          final sculpted = Feather3DSculptEngine.sculptAtScreen(
+            scene: scene,
+            visibleLayerIds: const {'layer_1'},
+            viewportSize: const Size(800, 600),
+            screenPos: const Offset(400, 300),
+            screenDelta: const Offset(8, -6),
+            mode: sm,
+            radiusPx: 90,
+            strength: 0.7,
+          );
+          expect(sculpted.changed, isTrue);
+        }
+        final shelled = Feather3DSculptEngine.extrudeMeshShell(sphere);
+        expect(shelled.vertices.length, equals(sphere.vertices.length * 2));
+        for (final lm in Feather3DLatticeMode.values) {
+          final warped = Feather3DSculptEngine.applyLatticeWarp(
+            scene: scene,
+            mode: lm,
+            amount: 0.5,
+          );
+          expect(
+            warped.meshes.single.vertices,
+            hasLength(sphere.vertices.length),
+          );
+        }
+
+        // 4. Full 3D Transform (Rotate, Scale, Snap to Floor, Mirror X)
+        final rotated = Feather3DTransformService.rotateSelection(
+          scene,
+          selectedStrokeIds: const {},
+          selectedMeshIds: {sphere.id},
+          pivot: const Vec3(0, 0.5, 0),
+          axis: 'y',
+          radians: 0.5,
+        );
+        final scaled = Feather3DTransformService.scaleSelection(
+          rotated,
+          selectedStrokeIds: const {},
+          selectedMeshIds: {sphere.id},
+          pivot: const Vec3(0, 0.5, 0),
+          scaleFactors: const Vec3(1.2, 1.2, 1.2),
+        );
+        final floored = Feather3DTransformService.snapToFloor(scaled);
+        final minY = floored.meshes.single.vertices
+            .map((v) => v.y)
+            .reduce((a, b) => a < b ? a : b);
+        expect(minY.abs(), lessThan(1e-4));
+        final mirrored = Feather3DTransformService.mirrorDuplicateX(
+          floored,
+          selectedStrokeIds: const {},
+          selectedMeshIds: {sphere.id},
+        );
+        expect(mirrored.meshes, hasLength(2));
+
+        // 5. PBR Channel Painting (Roughness, Metallic, Emissive) + Subdivide preserves PBR
+        final carry = Feather3DWetPaintCarry()..reset(const Color(0xFFFFFFFF));
+        final metalPainted = Feather3DPaintEngine.paintAtScreen(
+          scene: scene,
+          visibleLayerIds: const {'layer_1'},
+          viewportSize: const Size(800, 600),
+          screenPos: const Offset(400, 300),
+          paintColor: const Color(0xFFFFFFFF),
+          mode: Feather3DPaintMode.pigment,
+          blendMode: Feather3DPaintBlendMode.normal,
+          radiusPx: 120,
+          flow: 1.0,
+          grainTexture: CapyPaperTexture.none,
+          wetCarry: carry,
+          pbrChannel: Feather3DPbrChannel.metallic,
+          pbrValue: 0.95,
+        );
+        expect(metalPainted.changed, isTrue);
+        expect(metalPainted.meshes.single.vertexMetallic, isNotNull);
+        final subPbr = Feather3DPaintEngine.subdivideMeshForPainting(
+          metalPainted.meshes.single,
+        );
+        expect(subPbr.vertexMetallic, hasLength(subPbr.vertices.length));
+
+        // 6. GLB & OBJ Round-Trip Import
+        final glbBytes = Feather3DExporter.exportGlb(
+          scene.copyWith(meshes: metalPainted.meshes),
+        );
+        final importedGlb = Feather3DImportService.importBytes(
+          glbBytes,
+          fileName: 'roundtrip.glb',
+          layerId: 'layer_1',
+        );
+        expect(importedGlb, isNotNull);
+        expect(importedGlb!.vertices, isNotEmpty);
+        expect(importedGlb.indices.length, greaterThanOrEqualTo(3));
+
+        final objBytes = Feather3DExporter.exportObj(scene);
+        final importedObj = Feather3DImportService.importBytes(
+          objBytes,
+          fileName: 'roundtrip.obj',
+          layerId: 'layer_1',
+        );
+        expect(importedObj, isNotNull);
+        expect(importedObj!.vertices, isNotEmpty);
+
+        // 7. 3D Color Adjustments (HSL, Balance, Curves, Gradient Map) & Color Blur
+        final hsl = Feather3DAdjustmentService.applyHsl(
+          scene,
+          hueShiftDeg: 120,
+          saturationDelta: 0.1,
+        );
+        expect(hsl.meshes.single.color, isNot(equals(sphere.color)));
+        final bal = Feather3DAdjustmentService.applyColorBalance(
+          scene,
+          blueShift: 0.4,
+        );
+        expect(bal.meshes.single.color.b, greaterThan(sphere.color.b));
+        final crv = Feather3DAdjustmentService.applyCurves(
+          scene,
+          contrast: 0.35,
+          gamma: 1.3,
+        );
+        expect(crv.meshes.single.color, isNot(equals(sphere.color)));
+        final gmap = Feather3DAdjustmentService.applyGradientMap(
+          scene,
+          shadowColor: const Color(0xFF000000),
+          midtoneColor: const Color(0xFF0EA5E9),
+          highlightColor: const Color(0xFFFFFFFF),
+        );
+        expect(gmap.meshes.single.color, isNot(equals(sphere.color)));
+
+        // 8. 3D Keyframe Evaluation + JSON Round-Trip of Text, Decal, Keyframes
+        final richScene = scene.copyWith(
+          textAnnotations: const [
+            Feather3DTextAnnotation(
+              id: 't1',
+              layerId: 'layer_1',
+              text: 'Hello 3D!',
+              position: Vec3(0, 1.8, 0),
+              isSpeechBalloon: true,
+            ),
+          ],
+          decals: const [
+            Feather3DDecalStamp(
+              id: 'd1',
+              layerId: 'layer_1',
+              label: 'Badge',
+              imageBase64: '',
+              position: Vec3(0, 1.0, 0.8),
+            ),
+          ],
+          keyframes: const [
+            Feather3DLayerKeyframe(
+              id: 'k0',
+              layerId: 'layer_1',
+              timeSeconds: 0.0,
+              translation: Vec3.zero,
+            ),
+            Feather3DLayerKeyframe(
+              id: 'k1',
+              layerId: 'layer_1',
+              timeSeconds: 2.0,
+              translation: Vec3(0, 1.0, 0),
+              rotationEuler: Vec3(0, 1.0, 0),
+            ),
+          ],
+        );
+        final roundTripped = Feather3DSceneData.fromJson(richScene.toJson());
+        expect(roundTripped.textAnnotations.single.text, 'Hello 3D!');
+        expect(roundTripped.decals, hasLength(1));
+        expect(roundTripped.keyframes, hasLength(2));
+        final midFrame = Feather3DAnimationService.evaluateAtTime(
+          roundTripped,
+          1.0,
+        );
+        expect(
+          midFrame.meshes.single.vertices.first.y,
+          greaterThan(roundTripped.meshes.single.vertices.first.y + 0.2),
+        );
+      },
+    );
+
+    testWidgets(
+      'Dual-Engine UI opens 3D Primitives, 3D Sculpt Bar, PBR Paint Channels, and Split Live three_js PBR Viewport cleanly',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: testApp(
+              const CanvasEditorSurface(
+                projectId: 'feather-3d-dual-engine-suite-test',
+                services: CanvasEditorServices.embedded,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await selectWorkspaceStudio(tester, WorkspaceStudioMode.drawing);
+        await tester.pumpAndSettle();
+
+        // 1. Insert a 3D Sphere Primitive via 3D Tools popover
+        await tester.tap(
+          find.byKey(const ValueKey('feather-3d-tools-menu-btn')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('feather-3d-prim-sphere')));
+        await tester.pumpAndSettle();
+
+        // 2. Toggle 3D Sculpt Bar
+        await tester.tap(
+          find.byKey(const ValueKey('feather-3d-sculpt-toggle-btn')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('feather-3d-sculpt-bar')),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('feather-3d-sculpt-clayBuildup')),
+        );
+        await tester.pumpAndSettle();
+
+        // 3. Toggle 3D Paint Bar and verify PBR Channel chips & Alpha Lock
+        await tester.tap(
+          find.byKey(const ValueKey('feather-3d-paint-toggle-btn')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('feather-3d-pbr-channel-metallic')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('feather-3d-paint-alphalock-btn')),
+          findsOneWidget,
+        );
+
+        // 4. Switch to Split PBR Live three_js Viewport!
+        await tester.tap(
+          find.byKey(const ValueKey('feather-3d-viewport-mode-btn')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('feather-3d-live-pbr-viewport')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('live-pbr-test-ready-stage')),
+          findsOneWidget,
+        );
+
+        // Close Live PBR Viewport cleanly
+        await tester.tap(find.byKey(const ValueKey('live-pbr-close-btn')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('feather-3d-live-pbr-viewport')),
+          findsNothing,
         );
         expect(tester.takeException(), isNull);
       },

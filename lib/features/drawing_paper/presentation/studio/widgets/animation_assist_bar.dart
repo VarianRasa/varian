@@ -10,6 +10,7 @@ import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 import 'package:varian/features/canvas/state/motion_timeline_provider.dart';
 import 'package:varian/features/drawing_paper/domain/services/animation_export_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_studio_bridge_service.dart';
+import 'package:varian/features/drawing_paper/domain/services/feather_3d_animation_service.dart';
 import 'package:varian/features/drawing_paper/state/drawing_paper_provider.dart';
 import 'package:varian/features/export/data/export_file_saver.dart';
 
@@ -237,12 +238,24 @@ class _AnimationAssistBarState extends ConsumerState<AnimationAssistBar> {
     required bool asGif,
   }) async {
     final saver = ExportFileSaver();
-    final bytes = asGif
-        ? AnimationExportService.exportAnimatedGif(
-            state.payload,
-            fps: state.animationFps,
-          )
-        : AnimationExportService.exportSpriteSheetPng(state.payload);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bytes = state.payload.scene3d.enabled
+        ? (asGif
+              ? await Feather3DAnimationService.exportAnimationGif(
+                  state.payload,
+                  fps: state.animationFps,
+                  isDark: isDark,
+                )
+              : await Feather3DAnimationService.exportSpriteSheetPng(
+                  state.payload,
+                  isDark: isDark,
+                ))
+        : (asGif
+              ? AnimationExportService.exportAnimatedGif(
+                  state.payload,
+                  fps: state.animationFps,
+                )
+              : AnimationExportService.exportSpriteSheetPng(state.payload));
     if (!context.mounted) return;
     if (bytes == null || bytes.isEmpty) {
       showUiToast(

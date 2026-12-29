@@ -49,6 +49,18 @@ enum Feather3DPaintBlendMode {
   const Feather3DPaintBlendMode(this.label);
 }
 
+/// Target PBR material channel for Procreate 3D-style surface painting.
+enum Feather3DPbrChannel {
+  albedo('Color', 'Paint base pigment color (Albedo)'),
+  roughness('Rough', 'Paint matte (high) vs glossy mirror (low) finish'),
+  metallic('Metal', 'Paint raw metallic reflectance locally'),
+  emissive('Glow', 'Paint self-illuminating neon emissive glow');
+
+  final String label;
+  final String description;
+  const Feather3DPbrChannel(this.label, this.description);
+}
+
 /// Mutable state carried across a single wet-oil or wet-smudge paint dab.
 class Feather3DWetPaintCarry {
   Color? carriedColor;
@@ -148,6 +160,9 @@ abstract final class Feather3DPaintEngine {
     required double flow,
     required CapyPaperTexture grainTexture,
     required Feather3DWetPaintCarry wetCarry,
+    Feather3DPbrChannel pbrChannel = Feather3DPbrChannel.albedo,
+    double pbrValue = 0.85,
+    bool alphaLock = false,
     Set<String> selectedStrokeIds = const {},
     Set<String> selectedMeshIds = const {},
   }) {
@@ -159,6 +174,65 @@ abstract final class Feather3DPaintEngine {
       Feather3DPaintMode.wetSmudge => radiusPx * 1.2,
       _ => radiusPx,
     }.clamp(10.0, 180.0);
+
+    // Procreate 3D-style local PBR Channel painting (Roughness / Metallic / Emissive)
+    if (pbrChannel != Feather3DPbrChannel.albedo) {
+      var changed = false;
+      final target = pbrValue.clamp(0.0, 1.0);
+      final nextMeshes = <Feather3DMeshSurface>[];
+      for (final mesh in scene.meshes) {
+        final eligible =
+            visibleLayerIds.contains(mesh.layerId) &&
+            (!scoped || selectedMeshIds.contains(mesh.id));
+        if (!eligible || mesh.vertices.isEmpty) {
+          nextMeshes.add(mesh);
+          continue;
+        }
+        final values = List<double>.generate(mesh.vertices.length, (i) {
+          return switch (pbrChannel) {
+            Feather3DPbrChannel.roughness => mesh.roughnessAtVertex(i),
+            Feather3DPbrChannel.metallic => mesh.metallicAtVertex(i),
+            Feather3DPbrChannel.emissive => mesh.emissiveAtVertex(i),
+            Feather3DPbrChannel.albedo => 0.0,
+          };
+        });
+        var meshChanged = false;
+        for (var i = 0; i < mesh.vertices.length; i++) {
+          final proj = cam.project(mesh.vertices[i], viewportSize);
+          if (proj == null) continue;
+          final dist = (proj.screen - screenPos).distance;
+          if (dist > effectiveRadius) continue;
+          final falloff = (1.0 - dist / effectiveRadius).clamp(0.0, 1.0);
+          final alpha = (flow * falloff * falloff).clamp(0.0, 1.0);
+          final nextVal = (values[i] + (target - values[i]) * alpha).clamp(
+            0.0,
+            1.0,
+          );
+          if ((nextVal - values[i]).abs() > 0.002) {
+            values[i] = nextVal;
+            meshChanged = true;
+            changed = true;
+          }
+        }
+        if (meshChanged) {
+          nextMeshes.add(switch (pbrChannel) {
+            Feather3DPbrChannel.roughness => mesh.copyWith(
+              vertexRoughness: values,
+            ),
+            Feather3DPbrChannel.metallic => mesh.copyWith(
+              vertexMetallic: values,
+            ),
+            Feather3DPbrChannel.emissive => mesh.copyWith(
+              vertexEmissive: values,
+            ),
+            Feather3DPbrChannel.albedo => mesh,
+          });
+        } else {
+          nextMeshes.add(mesh);
+        }
+      }
+      return (strokes: scene.strokes, meshes: nextMeshes, changed: changed);
+    }
 
     // Sample average existing surface color under brush for Wet Oil / Wet Mix.
     Color? sampledSurface;
@@ -347,6 +421,10 @@ abstract final class Feather3DPaintEngine {
         if (proj != null) {
           final dist = (proj.screen - screenPos).distance;
           if (dist <= effectiveRadius) {
+            if (alphaLock && pt.color == null && !scoped) {
+              nextPts.add(pt);
+              continue;
+            }
             final normDist = (dist / effectiveRadius).clamp(0.0, 1.0);
             final curColor = pt.color ?? stroke.color;
             final painted = evaluatePaint(curColor, pt.position, normDist);
@@ -384,6 +462,12 @@ abstract final class Feather3DPaintEngine {
         if (proj == null) continue;
         final dist = (proj.screen - screenPos).distance;
         if (dist <= effectiveRadius) {
+          if (alphaLock &&
+              mesh.vertexColors != null &&
+              mesh.vertexColors![i].toARGB32() == mesh.color.toARGB32() &&
+              !scoped) {
+            continue;
+          }
           final normDist = (dist / effectiveRadius).clamp(0.0, 1.0);
           final painted = evaluatePaint(colors[i], mesh.vertices[i], normDist);
           if (painted.toARGB32() != colors[i].toARGB32()) {
@@ -683,6 +767,27 @@ abstract final class Feather3DPaintEngine {
     final newColors = <Color>[
       for (var i = 0; i < mesh.vertices.length; i++) mesh.colorAtVertex(i),
     ];
+    final hasRough = mesh.vertexRoughness != null;
+    final hasMetal = mesh.vertexMetallic != null;
+    final hasEmissive = mesh.vertexEmissive != null;
+    final newRough = hasRough
+        ? <double>[
+            for (var i = 0; i < mesh.vertices.length; i++)
+              mesh.roughnessAtVertex(i),
+          ]
+        : null;
+    final newMetal = hasMetal
+        ? <double>[
+            for (var i = 0; i < mesh.vertices.length; i++)
+              mesh.metallicAtVertex(i),
+          ]
+        : null;
+    final newEmissive = hasEmissive
+        ? <double>[
+            for (var i = 0; i < mesh.vertices.length; i++)
+              mesh.emissiveAtVertex(i),
+          ]
+        : null;
     final midpointCache = <(int, int), int>{};
 
     int midpoint(int a, int b) {
@@ -694,6 +799,11 @@ abstract final class Feather3DPaintEngine {
       final n = (newNorms[a] + newNorms[b]).normalized();
       newNorms.add(n.lengthSquared > 1e-6 ? n : Vec3.unitY);
       newColors.add(Color.lerp(newColors[a], newColors[b], 0.5)!);
+      if (newRough != null) newRough.add((newRough[a] + newRough[b]) * 0.5);
+      if (newMetal != null) newMetal.add((newMetal[a] + newMetal[b]) * 0.5);
+      if (newEmissive != null) {
+        newEmissive.add((newEmissive[a] + newEmissive[b]) * 0.5);
+      }
       midpointCache[key] = idx;
       return idx;
     }
@@ -713,7 +823,50 @@ abstract final class Feather3DPaintEngine {
       normals: newNorms,
       indices: newIndices,
       vertexColors: newColors,
+      vertexRoughness: newRough,
+      vertexMetallic: newMetal,
+      vertexEmissive: newEmissive,
     );
+  }
+
+  /// Exact Per-Vertex & Per-Point 3D Eyedropper: samples the blended Kubelka-Munk
+  /// color directly at the hit triangle barycentric point or nearest stroke sample.
+  static Color? sampleColorAtScreen({
+    required Feather3DSceneData scene,
+    required Set<String> visibleLayerIds,
+    required Size viewportSize,
+    required Offset screenPos,
+  }) {
+    final cam = scene.camera;
+    final ray = cam.unprojectRay(screenPos, viewportSize);
+    final meshHit = Feather3DRaycaster.intersectMeshes(
+      ray,
+      scene.meshes,
+      visibleLayerIds: visibleLayerIds,
+    );
+
+    Color? bestStrokeColor;
+    var bestStrokeDist = 22.0;
+    var bestStrokeDepth = double.infinity;
+    for (final stroke in scene.strokes) {
+      if (!visibleLayerIds.contains(stroke.layerId)) continue;
+      for (final pt in stroke.points) {
+        final proj = cam.project(pt.position, viewportSize);
+        if (proj == null) continue;
+        final d = (proj.screen - screenPos).distance;
+        if (d < bestStrokeDist && proj.depth < bestStrokeDepth) {
+          bestStrokeDist = d;
+          bestStrokeDepth = proj.depth;
+          bestStrokeColor = pt.color ?? stroke.color;
+        }
+      }
+    }
+
+    if (meshHit != null && bestStrokeColor != null) {
+      final meshDepth = (meshHit.point - cam.eyePosition).dot(cam.forward);
+      return bestStrokeDepth < meshDepth ? bestStrokeColor : meshHit.color;
+    }
+    return bestStrokeColor ?? meshHit?.color;
   }
 
   static List<Feather3DStrokePoint> _densifyTouchedSegments(

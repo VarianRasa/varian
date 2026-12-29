@@ -2776,16 +2776,50 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
           fit: StackFit.expand,
           children: [
             if (useFeather3dCanvas)
-              Feather3DCanvasWidget(
-                initialPayload: widget.initialPayload,
-                leftInset:
-                    widget.leftContentInset +
-                    (showInlineSideSliders ? 56.0 : 0.0),
-                topInset: widget.topContentInset,
-                rightInset: widget.rightContentInset,
-                bottomInset: widget.bottomContentInset,
-                onSceneMutated: () =>
-                    _scheduleLiveDraftEmit(ref.read(provider)),
+              Transform.flip(
+                flipX: state.canvasFlippedH,
+                child: ColorFiltered(
+                  colorFilter: state.valueCheckEnabled
+                      ? ColorHarmonyService.grayscaleValueCheckFilter
+                      : (state.cmykSoftProof
+                            ? const ColorFilter.matrix(<double>[
+                                0.90,
+                                0.05,
+                                0.05,
+                                0,
+                                4,
+                                0.03,
+                                0.91,
+                                0.06,
+                                0,
+                                4,
+                                0.05,
+                                0.07,
+                                0.84,
+                                0,
+                                6,
+                                0,
+                                0,
+                                0,
+                                1,
+                                0,
+                              ])
+                            : const ColorFilter.mode(
+                                Colors.transparent,
+                                BlendMode.dst,
+                              )),
+                  child: Feather3DCanvasWidget(
+                    initialPayload: widget.initialPayload,
+                    leftInset:
+                        widget.leftContentInset +
+                        (showInlineSideSliders ? 56.0 : 0.0),
+                    topInset: widget.topContentInset,
+                    rightInset: widget.rightContentInset,
+                    bottomInset: widget.bottomContentInset,
+                    onSceneMutated: () =>
+                        _scheduleLiveDraftEmit(ref.read(provider)),
+                  ),
+                ),
               )
             else
               interactiveCanvasViewport,

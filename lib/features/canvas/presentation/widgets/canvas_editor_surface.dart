@@ -50,6 +50,7 @@ import 'package:varian/domain/models/connector_edge.dart';
 import 'package:varian/domain/models/document.dart';
 import 'package:varian/domain/models/document_asset.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
+import 'package:varian/features/drawing_paper/domain/services/feather_3d_import_service.dart';
 import 'package:varian/features/drawing_paper/state/drawing_paper_provider.dart';
 import 'package:varian/domain/models/drawing_payload.dart';
 import 'package:varian/domain/models/ai_job.dart';
@@ -19572,9 +19573,87 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           onAutoRotateChanged: (value) => _setModel3DAutoRotate(node, value),
           onCameraAction: (action) =>
               _dispatchModel3DCameraAction(node, action),
+          onPaintIn3DStudio: canEdit
+              ? () => unawaited(_openModel3DInDrawingStudio(node))
+              : null,
         ),
       ),
     );
+  }
+
+  Future<void> _openModel3DInDrawingStudio(CanvasNode node) async {
+    if (_collaborationReadOnly || node.type != NodeType.model3d) return;
+    final payload = node.payload;
+    if (payload is! Model3DPayload) return;
+    try {
+      Uint8List? bytes;
+      final store = createModel3DArtifactStore();
+      final refId = payload.artifactReference;
+      if (refId != null && refId.isNotEmpty) {
+        final hydrated = await store.hydrate(refId, fileName: payload.fileName);
+        if (hydrated != null) {
+          bytes = hydrated.bytes ?? await store.read(hydrated);
+        }
+      }
+      if (bytes == null || bytes.isEmpty) {
+        if (mounted) {
+          showUiToast(
+            context,
+            '3D model binary is not cached locally yet. Try importing .GLB/.OBJ in 3D Tools.',
+          );
+        }
+        return;
+      }
+      final mesh = Feather3DImportService.importBytes(
+        bytes,
+        fileName: payload.fileName,
+        layerId: 'layer_1',
+      );
+      if (mesh == null) {
+        if (mounted) {
+          showUiToast(
+            context,
+            'Could not parse 3D mesh from ${payload.displayName}.',
+          );
+        }
+        return;
+      }
+      final basePaper = DrawingPaperPayload();
+      final targetLayerId = basePaper.layers.firstOrNull?.id ?? 'layer_1';
+      final importedMesh = mesh.copyWith(layerId: targetLayerId);
+      final paperWithModel = basePaper.copyWith(
+        scene3d: basePaper.scene3d.copyWith(
+          enabled: true,
+          surfaceSnapEnabled: true,
+          meshes: [importedMesh],
+        ),
+      );
+      final paperNode = CanvasNode(
+        id: const Uuid().v4(),
+        type: NodeType.drawingPaper,
+        x: node.x + node.width + 48,
+        y: node.y,
+        width: 460,
+        height: 360,
+        payload: paperWithModel,
+      );
+      ref.read(documentNodesProvider.notifier).addNode(paperNode);
+      if (!mounted) return;
+      _activateInlineDrawingStudio(preferredNode: paperNode);
+      if (ref.read(workspaceStudioModeProvider) !=
+          WorkspaceStudioMode.drawing) {
+        ref.read(workspaceStudioModeProvider.notifier).state =
+            WorkspaceStudioMode.drawing;
+      }
+      showUiToast(
+        context,
+        'Opened ${payload.displayName} in 3D Drawing Studio (Surface Snap active)',
+      );
+    } catch (e) {
+      if (mounted) {
+        showUiToast(context, 'Could not open 3D model in Drawing Studio: $e');
+      }
+    }
   }
 
   void _setModel3DAutoRotate(CanvasNode node, bool value) {

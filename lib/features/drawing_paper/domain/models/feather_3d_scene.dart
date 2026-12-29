@@ -53,6 +53,12 @@ class Vec3 {
     return Vec3(x, y * c - z * s, y * s + z * c);
   }
 
+  Vec3 rotateZ(double radians) {
+    final c = math.cos(radians);
+    final s = math.sin(radians);
+    return Vec3(x * c - y * s, x * s + y * c, z);
+  }
+
   List<double> toJson() => [x, y, z];
 
   factory Vec3.fromJson(dynamic raw, {Vec3 fallback = Vec3.zero}) {
@@ -98,7 +104,11 @@ enum Feather3DGuideKind {
   cylinder('Cylinder', 'Wrap strokes around a 3D cylinder'),
   box('Box', 'Sketch on all 6 faces of a 3D box'),
   cone('Cone', 'Wrap strokes around a 3D cone'),
-  curvedSurface('Bend Guide', 'Draw on a custom bent 3D curved surface');
+  curvedSurface('Bend Guide', 'Draw on a custom bent 3D curved surface'),
+  surfaceSnap(
+    'On Surface',
+    'Snap and draw strokes directly onto existing 3D meshes',
+  );
 
   final String label;
   final String description;
@@ -129,6 +139,26 @@ enum Feather3DBrushStyle {
       if (value.name == name) return value;
     }
     return Feather3DBrushStyle.smoothTube;
+  }
+}
+
+/// 3D repeating motif stamps applied along a 3D stroke path.
+enum Feather3DPatternStamp {
+  none('Plain'),
+  leaf('Leaves'),
+  chain('Chain'),
+  stitch('Stitch'),
+  sparkle('Sparkle'),
+  grass('Grass');
+
+  final String label;
+  const Feather3DPatternStamp(this.label);
+
+  static Feather3DPatternStamp fromName(String? name) {
+    for (final value in Feather3DPatternStamp.values) {
+      if (value.name == name) return value;
+    }
+    return Feather3DPatternStamp.none;
   }
 }
 
@@ -460,6 +490,7 @@ class Feather3DStroke {
   final double opacity;
   final Feather3DBrushStyle brushStyle;
   final Feather3DMaterialKind material;
+  final Feather3DPatternStamp patternStamp;
   final String? studioBrushName;
   final Map<String, dynamic>? engineConfigJson;
   final List<Feather3DStrokePoint> points;
@@ -472,6 +503,7 @@ class Feather3DStroke {
     this.opacity = 1.0,
     this.brushStyle = Feather3DBrushStyle.smoothTube,
     this.material = Feather3DMaterialKind.matteClay,
+    this.patternStamp = Feather3DPatternStamp.none,
     this.studioBrushName,
     this.engineConfigJson,
     required this.points,
@@ -517,6 +549,7 @@ class Feather3DStroke {
       opacity: opacity,
       brushStyle: brushStyle,
       material: material,
+      patternStamp: patternStamp,
       studioBrushName: studioBrushName,
       engineConfigJson: engineConfigJson,
       points: [
@@ -543,6 +576,7 @@ class Feather3DStroke {
     double? opacity,
     Feather3DBrushStyle? brushStyle,
     Feather3DMaterialKind? material,
+    Feather3DPatternStamp? patternStamp,
     String? studioBrushName,
     Map<String, dynamic>? engineConfigJson,
     List<Feather3DStrokePoint>? points,
@@ -554,6 +588,7 @@ class Feather3DStroke {
     opacity: opacity ?? this.opacity,
     brushStyle: brushStyle ?? this.brushStyle,
     material: material ?? this.material,
+    patternStamp: patternStamp ?? this.patternStamp,
     studioBrushName: studioBrushName ?? this.studioBrushName,
     engineConfigJson: engineConfigJson ?? this.engineConfigJson,
     points: points ?? this.points,
@@ -567,6 +602,8 @@ class Feather3DStroke {
     'opacity': opacity,
     'brushStyle': brushStyle.name,
     if (material != Feather3DMaterialKind.matteClay) 'material': material.name,
+    if (patternStamp != Feather3DPatternStamp.none)
+      'patternStamp': patternStamp.name,
     if (studioBrushName != null) 'studioBrushName': studioBrushName,
     if (engineConfigJson != null) 'engineConfigJson': engineConfigJson,
     'points': points.map((p) => p.toJson()).toList(growable: false),
@@ -595,6 +632,9 @@ class Feather3DStroke {
       opacity: ((raw['opacity'] as num?)?.toDouble() ?? 1.0).clamp(0.05, 1.0),
       brushStyle: Feather3DBrushStyle.fromName(raw['brushStyle'] as String?),
       material: Feather3DMaterialKind.fromName(raw['material'] as String?),
+      patternStamp: Feather3DPatternStamp.fromName(
+        raw['patternStamp'] as String?,
+      ),
       studioBrushName: raw['studioBrushName'] as String?,
       engineConfigJson: rawEngine is Map
           ? Map<String, dynamic>.from(rawEngine)
@@ -606,11 +646,17 @@ class Feather3DStroke {
   }
 }
 
-/// Generated 3D polygonal surface created by Loft, 3D Fill, or Revolve/Lathe.
+/// Generated 3D polygonal surface created by Loft, 3D Fill, Revolve, Primitives,
+/// Lasso Fill, Extrude Shell, Imported GLB/OBJ, or Poseable Mannequin.
 enum Feather3DMeshKind {
   loft('Loft'),
   fill('3D Fill'),
-  revolve('Revolve');
+  revolve('Revolve'),
+  primitive('Primitive'),
+  lassoFill('Lasso Fill'),
+  extruded('Extruded'),
+  imported('Imported'),
+  mannequin('Mannequin');
 
   final String label;
   const Feather3DMeshKind(this.label);
@@ -635,6 +681,9 @@ class Feather3DMeshSurface {
   final List<Vec3> normals;
   final List<int> indices;
   final List<Color>? vertexColors;
+  final List<double>? vertexRoughness;
+  final List<double>? vertexMetallic;
+  final List<double>? vertexEmissive;
 
   const Feather3DMeshSurface({
     required this.id,
@@ -647,6 +696,9 @@ class Feather3DMeshSurface {
     required this.normals,
     required this.indices,
     this.vertexColors,
+    this.vertexRoughness,
+    this.vertexMetallic,
+    this.vertexEmissive,
   });
 
   Color colorAtVertex(int index) {
@@ -655,6 +707,43 @@ class Feather3DMeshSurface {
       return vc[index];
     }
     return color;
+  }
+
+  double defaultRoughness() => switch (material) {
+    Feather3DMaterialKind.matteClay => 0.82,
+    Feather3DMaterialKind.smoothPlastic => 0.24,
+    Feather3DMaterialKind.metallic => 0.28,
+    Feather3DMaterialKind.toonCel => 0.9,
+    Feather3DMaterialKind.emissiveGlow => 0.35,
+    Feather3DMaterialKind.watercolorPaper => 0.95,
+  };
+
+  double defaultMetallic() => switch (material) {
+    Feather3DMaterialKind.metallic => 0.88,
+    _ => 0.04,
+  };
+
+  double defaultEmissive() => switch (material) {
+    Feather3DMaterialKind.emissiveGlow => 0.85,
+    _ => 0.0,
+  };
+
+  double roughnessAtVertex(int index) {
+    final vr = vertexRoughness;
+    if (vr != null && index >= 0 && index < vr.length) return vr[index];
+    return defaultRoughness();
+  }
+
+  double metallicAtVertex(int index) {
+    final vm = vertexMetallic;
+    if (vm != null && index >= 0 && index < vm.length) return vm[index];
+    return defaultMetallic();
+  }
+
+  double emissiveAtVertex(int index) {
+    final ve = vertexEmissive;
+    if (ve != null && index >= 0 && index < ve.length) return ve[index];
+    return defaultEmissive();
   }
 
   Feather3DMeshSurface copyWith({
@@ -668,6 +757,9 @@ class Feather3DMeshSurface {
     List<Vec3>? normals,
     List<int>? indices,
     List<Color>? vertexColors,
+    List<double>? vertexRoughness,
+    List<double>? vertexMetallic,
+    List<double>? vertexEmissive,
     bool clearVertexColors = false,
   }) => Feather3DMeshSurface(
     id: id ?? this.id,
@@ -682,6 +774,9 @@ class Feather3DMeshSurface {
     vertexColors: clearVertexColors
         ? null
         : (vertexColors ?? this.vertexColors),
+    vertexRoughness: vertexRoughness ?? this.vertexRoughness,
+    vertexMetallic: vertexMetallic ?? this.vertexMetallic,
+    vertexEmissive: vertexEmissive ?? this.vertexEmissive,
   );
 
   Feather3DMeshSurface translated(Vec3 delta) =>
@@ -699,6 +794,12 @@ class Feather3DMeshSurface {
     'indices': indices,
     if (vertexColors != null && vertexColors!.length == vertices.length)
       'vertexColors': [for (final c in vertexColors!) c.toARGB32()],
+    if (vertexRoughness != null && vertexRoughness!.length == vertices.length)
+      'vertexRoughness': vertexRoughness,
+    if (vertexMetallic != null && vertexMetallic!.length == vertices.length)
+      'vertexMetallic': vertexMetallic,
+    if (vertexEmissive != null && vertexEmissive!.length == vertices.length)
+      'vertexEmissive': vertexEmissive,
   };
 
   factory Feather3DMeshSurface.fromJson(dynamic raw) {
@@ -717,9 +818,21 @@ class Feather3DMeshSurface {
     final rawNorms = raw['normals'] as List<dynamic>? ?? const [];
     final rawIdx = raw['indices'] as List<dynamic>? ?? const [];
     final rawVc = raw['vertexColors'] as List<dynamic>?;
+    final rawVr = raw['vertexRoughness'] as List<dynamic>?;
+    final rawVm = raw['vertexMetallic'] as List<dynamic>?;
+    final rawVe = raw['vertexEmissive'] as List<dynamic>?;
     final verts = rawVerts.map(Vec3.fromJson).toList(growable: false);
     final vc = rawVc != null && rawVc.length == verts.length
         ? [for (final c in rawVc) Color((c as num).toInt())]
+        : null;
+    final vr = rawVr != null && rawVr.length == verts.length
+        ? [for (final v in rawVr) (v as num).toDouble().clamp(0.0, 1.0)]
+        : null;
+    final vm = rawVm != null && rawVm.length == verts.length
+        ? [for (final v in rawVm) (v as num).toDouble().clamp(0.0, 1.0)]
+        : null;
+    final ve = rawVe != null && rawVe.length == verts.length
+        ? [for (final v in rawVe) (v as num).toDouble().clamp(0.0, 1.0)]
         : null;
     return Feather3DMeshSurface(
       id: raw['id'] as String? ?? 'mesh',
@@ -734,6 +847,251 @@ class Feather3DMeshSurface {
           .toList(growable: false),
       indices: [for (final i in rawIdx) (i as num).toInt()],
       vertexColors: vc,
+      vertexRoughness: vr,
+      vertexMetallic: vm,
+      vertexEmissive: ve,
+    );
+  }
+}
+
+/// 3D Text label or comic Speech Balloon floating in 3D space.
+@immutable
+class Feather3DTextAnnotation {
+  final String id;
+  final String layerId;
+  final String text;
+  final Vec3 position;
+  final Color color;
+  final Color backgroundColor;
+  final double fontSize;
+  final bool isSpeechBalloon;
+  final Offset tailOffset;
+
+  const Feather3DTextAnnotation({
+    required this.id,
+    required this.layerId,
+    required this.text,
+    required this.position,
+    this.color = const Color(0xFF0F172A),
+    this.backgroundColor = const Color(0xFFFFFFFF),
+    this.fontSize = 18.0,
+    this.isSpeechBalloon = false,
+    this.tailOffset = const Offset(0, 22),
+  });
+
+  Feather3DTextAnnotation copyWith({
+    String? id,
+    String? layerId,
+    String? text,
+    Vec3? position,
+    Color? color,
+    Color? backgroundColor,
+    double? fontSize,
+    bool? isSpeechBalloon,
+    Offset? tailOffset,
+  }) => Feather3DTextAnnotation(
+    id: id ?? this.id,
+    layerId: layerId ?? this.layerId,
+    text: text ?? this.text,
+    position: position ?? this.position,
+    color: color ?? this.color,
+    backgroundColor: backgroundColor ?? this.backgroundColor,
+    fontSize: (fontSize ?? this.fontSize).clamp(10.0, 64.0),
+    isSpeechBalloon: isSpeechBalloon ?? this.isSpeechBalloon,
+    tailOffset: tailOffset ?? this.tailOffset,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'layerId': layerId,
+    'text': text,
+    'position': position.toJson(),
+    'color': color.toARGB32(),
+    'backgroundColor': backgroundColor.toARGB32(),
+    'fontSize': fontSize,
+    'isSpeechBalloon': isSpeechBalloon,
+    'tailOffset': [tailOffset.dx, tailOffset.dy],
+  };
+
+  factory Feather3DTextAnnotation.fromJson(dynamic raw) {
+    if (raw is! Map) {
+      return const Feather3DTextAnnotation(
+        id: 'txt',
+        layerId: 'layer_1',
+        text: 'Note',
+        position: Vec3(0, 1.2, 0),
+      );
+    }
+    final rawTail = raw['tailOffset'] as List<dynamic>?;
+    return Feather3DTextAnnotation(
+      id: raw['id'] as String? ?? 'txt',
+      layerId: raw['layerId'] as String? ?? 'layer_1',
+      text: raw['text'] as String? ?? '',
+      position: Vec3.fromJson(raw['position'], fallback: const Vec3(0, 1.2, 0)),
+      color: Color((raw['color'] as num?)?.toInt() ?? 0xFF0F172A),
+      backgroundColor: Color(
+        (raw['backgroundColor'] as num?)?.toInt() ?? 0xFFFFFFFF,
+      ),
+      fontSize: ((raw['fontSize'] as num?)?.toDouble() ?? 18.0).clamp(
+        10.0,
+        64.0,
+      ),
+      isSpeechBalloon: raw['isSpeechBalloon'] as bool? ?? false,
+      tailOffset: rawTail != null && rawTail.length >= 2
+          ? Offset(
+              (rawTail[0] as num).toDouble(),
+              (rawTail[1] as num).toDouble(),
+            )
+          : const Offset(0, 22),
+    );
+  }
+}
+
+/// 3D Image Decal / Sticker projected onto a 3D surface point & normal.
+@immutable
+class Feather3DDecalStamp {
+  final String id;
+  final String layerId;
+  final String label;
+  final String imageBase64;
+  final Vec3 position;
+  final Vec3 normal;
+  final double size;
+  final double rotation;
+  final double opacity;
+
+  const Feather3DDecalStamp({
+    required this.id,
+    required this.layerId,
+    required this.label,
+    required this.imageBase64,
+    required this.position,
+    this.normal = Vec3.unitZ,
+    this.size = 0.8,
+    this.rotation = 0.0,
+    this.opacity = 0.95,
+  });
+
+  Feather3DDecalStamp copyWith({
+    String? id,
+    String? layerId,
+    String? label,
+    String? imageBase64,
+    Vec3? position,
+    Vec3? normal,
+    double? size,
+    double? rotation,
+    double? opacity,
+  }) => Feather3DDecalStamp(
+    id: id ?? this.id,
+    layerId: layerId ?? this.layerId,
+    label: label ?? this.label,
+    imageBase64: imageBase64 ?? this.imageBase64,
+    position: position ?? this.position,
+    normal: normal ?? this.normal,
+    size: (size ?? this.size).clamp(0.15, 6.0),
+    rotation: rotation ?? this.rotation,
+    opacity: (opacity ?? this.opacity).clamp(0.05, 1.0),
+  );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'layerId': layerId,
+    'label': label,
+    'imageBase64': imageBase64,
+    'position': position.toJson(),
+    'normal': normal.toJson(),
+    'size': size,
+    'rotation': rotation,
+    'opacity': opacity,
+  };
+
+  factory Feather3DDecalStamp.fromJson(dynamic raw) {
+    if (raw is! Map) {
+      return const Feather3DDecalStamp(
+        id: 'decal',
+        layerId: 'layer_1',
+        label: 'Decal',
+        imageBase64: '',
+        position: Vec3(0, 1.0, 0),
+      );
+    }
+    return Feather3DDecalStamp(
+      id: raw['id'] as String? ?? 'decal',
+      layerId: raw['layerId'] as String? ?? 'layer_1',
+      label: raw['label'] as String? ?? 'Decal',
+      imageBase64: raw['imageBase64'] as String? ?? '',
+      position: Vec3.fromJson(raw['position'], fallback: const Vec3(0, 1.0, 0)),
+      normal: Vec3.fromJson(raw['normal'], fallback: Vec3.unitZ),
+      size: ((raw['size'] as num?)?.toDouble() ?? 0.8).clamp(0.15, 6.0),
+      rotation: (raw['rotation'] as num?)?.toDouble() ?? 0.0,
+      opacity: ((raw['opacity'] as num?)?.toDouble() ?? 0.95).clamp(0.05, 1.0),
+    );
+  }
+}
+
+/// 3D Keyframe Transform for animating an entire layer over time.
+@immutable
+class Feather3DLayerKeyframe {
+  final String id;
+  final String layerId;
+  final double timeSeconds;
+  final Vec3 translation;
+  final Vec3 rotationEuler;
+  final double scale;
+
+  const Feather3DLayerKeyframe({
+    required this.id,
+    required this.layerId,
+    required this.timeSeconds,
+    this.translation = Vec3.zero,
+    this.rotationEuler = Vec3.zero,
+    this.scale = 1.0,
+  });
+
+  Feather3DLayerKeyframe copyWith({
+    String? id,
+    String? layerId,
+    double? timeSeconds,
+    Vec3? translation,
+    Vec3? rotationEuler,
+    double? scale,
+  }) => Feather3DLayerKeyframe(
+    id: id ?? this.id,
+    layerId: layerId ?? this.layerId,
+    timeSeconds: (timeSeconds ?? this.timeSeconds).clamp(0.0, 60.0),
+    translation: translation ?? this.translation,
+    rotationEuler: rotationEuler ?? this.rotationEuler,
+    scale: (scale ?? this.scale).clamp(0.1, 10.0),
+  );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'layerId': layerId,
+    'timeSeconds': timeSeconds,
+    'translation': translation.toJson(),
+    'rotationEuler': rotationEuler.toJson(),
+    'scale': scale,
+  };
+
+  factory Feather3DLayerKeyframe.fromJson(dynamic raw) {
+    if (raw is! Map) {
+      return const Feather3DLayerKeyframe(
+        id: 'kf',
+        layerId: 'layer_1',
+        timeSeconds: 0.0,
+      );
+    }
+    return Feather3DLayerKeyframe(
+      id: raw['id'] as String? ?? 'kf',
+      layerId: raw['layerId'] as String? ?? 'layer_1',
+      timeSeconds: ((raw['timeSeconds'] as num?)?.toDouble() ?? 0.0).clamp(
+        0.0,
+        60.0,
+      ),
+      translation: Vec3.fromJson(raw['translation']),
+      rotationEuler: Vec3.fromJson(raw['rotationEuler']),
+      scale: ((raw['scale'] as num?)?.toDouble() ?? 1.0).clamp(0.1, 10.0),
     );
   }
 }
@@ -889,6 +1247,11 @@ class Feather3DSceneData {
   final bool mirrorZ;
   final int radialSymmetryCount;
   final bool quickShapeEnabled;
+  final bool surfaceSnapEnabled;
+  final bool alphaLockPaint;
+  final bool rulerSnapEnabled;
+  final double rulerAngleSnapDeg;
+  final Feather3DPatternStamp activePatternStamp;
   final bool lightingEnabled;
   final bool floorShadowEnabled;
   final Vec3 lightDirection;
@@ -902,6 +1265,9 @@ class Feather3DSceneData {
   final List<Feather3DMeshSurface> meshes;
   final List<Feather3DReferencePlane> referencePlanes;
   final List<Feather3DCameraShot> sequenceShots;
+  final List<Feather3DTextAnnotation> textAnnotations;
+  final List<Feather3DDecalStamp> decals;
+  final List<Feather3DLayerKeyframe> keyframes;
 
   const Feather3DSceneData({
     this.enabled = true,
@@ -918,6 +1284,11 @@ class Feather3DSceneData {
     this.mirrorZ = false,
     this.radialSymmetryCount = 1,
     this.quickShapeEnabled = false,
+    this.surfaceSnapEnabled = false,
+    this.alphaLockPaint = false,
+    this.rulerSnapEnabled = false,
+    this.rulerAngleSnapDeg = 15.0,
+    this.activePatternStamp = Feather3DPatternStamp.none,
     this.lightingEnabled = true,
     this.floorShadowEnabled = true,
     this.lightDirection = const Vec3(0.45, 0.78, 0.42),
@@ -931,6 +1302,9 @@ class Feather3DSceneData {
     this.meshes = const [],
     this.referencePlanes = const [],
     this.sequenceShots = const [],
+    this.textAnnotations = const [],
+    this.decals = const [],
+    this.keyframes = const [],
   });
 
   Feather3DSceneData clone() => Feather3DSceneData(
@@ -948,6 +1322,11 @@ class Feather3DSceneData {
     mirrorZ: mirrorZ,
     radialSymmetryCount: radialSymmetryCount,
     quickShapeEnabled: quickShapeEnabled,
+    surfaceSnapEnabled: surfaceSnapEnabled,
+    alphaLockPaint: alphaLockPaint,
+    rulerSnapEnabled: rulerSnapEnabled,
+    rulerAngleSnapDeg: rulerAngleSnapDeg,
+    activePatternStamp: activePatternStamp,
     lightingEnabled: lightingEnabled,
     floorShadowEnabled: floorShadowEnabled,
     lightDirection: lightDirection,
@@ -961,6 +1340,9 @@ class Feather3DSceneData {
     meshes: List<Feather3DMeshSurface>.of(meshes),
     referencePlanes: List<Feather3DReferencePlane>.of(referencePlanes),
     sequenceShots: List<Feather3DCameraShot>.of(sequenceShots),
+    textAnnotations: List<Feather3DTextAnnotation>.of(textAnnotations),
+    decals: List<Feather3DDecalStamp>.of(decals),
+    keyframes: List<Feather3DLayerKeyframe>.of(keyframes),
   );
 
   Feather3DSceneData copyWith({
@@ -978,6 +1360,11 @@ class Feather3DSceneData {
     bool? mirrorZ,
     int? radialSymmetryCount,
     bool? quickShapeEnabled,
+    bool? surfaceSnapEnabled,
+    bool? alphaLockPaint,
+    bool? rulerSnapEnabled,
+    double? rulerAngleSnapDeg,
+    Feather3DPatternStamp? activePatternStamp,
     bool? lightingEnabled,
     bool? floorShadowEnabled,
     Vec3? lightDirection,
@@ -991,6 +1378,9 @@ class Feather3DSceneData {
     List<Feather3DMeshSurface>? meshes,
     List<Feather3DReferencePlane>? referencePlanes,
     List<Feather3DCameraShot>? sequenceShots,
+    List<Feather3DTextAnnotation>? textAnnotations,
+    List<Feather3DDecalStamp>? decals,
+    List<Feather3DLayerKeyframe>? keyframes,
   }) => Feather3DSceneData(
     enabled: enabled ?? this.enabled,
     camera: camera ?? this.camera,
@@ -1010,6 +1400,14 @@ class Feather3DSceneData {
     radialSymmetryCount: (radialSymmetryCount ?? this.radialSymmetryCount)
         .clamp(1, 12),
     quickShapeEnabled: quickShapeEnabled ?? this.quickShapeEnabled,
+    surfaceSnapEnabled: surfaceSnapEnabled ?? this.surfaceSnapEnabled,
+    alphaLockPaint: alphaLockPaint ?? this.alphaLockPaint,
+    rulerSnapEnabled: rulerSnapEnabled ?? this.rulerSnapEnabled,
+    rulerAngleSnapDeg: (rulerAngleSnapDeg ?? this.rulerAngleSnapDeg).clamp(
+      5.0,
+      90.0,
+    ),
+    activePatternStamp: activePatternStamp ?? this.activePatternStamp,
     lightingEnabled: lightingEnabled ?? this.lightingEnabled,
     floorShadowEnabled: floorShadowEnabled ?? this.floorShadowEnabled,
     lightDirection: lightDirection ?? this.lightDirection,
@@ -1023,6 +1421,9 @@ class Feather3DSceneData {
     meshes: meshes ?? this.meshes,
     referencePlanes: referencePlanes ?? this.referencePlanes,
     sequenceShots: sequenceShots ?? this.sequenceShots,
+    textAnnotations: textAnnotations ?? this.textAnnotations,
+    decals: decals ?? this.decals,
+    keyframes: keyframes ?? this.keyframes,
   );
 
   Map<String, dynamic> toJson() => {
@@ -1043,6 +1444,12 @@ class Feather3DSceneData {
     'mirrorZ': mirrorZ,
     if (radialSymmetryCount > 1) 'radialSymmetryCount': radialSymmetryCount,
     if (quickShapeEnabled) 'quickShapeEnabled': true,
+    if (surfaceSnapEnabled) 'surfaceSnapEnabled': true,
+    if (alphaLockPaint) 'alphaLockPaint': true,
+    if (rulerSnapEnabled) 'rulerSnapEnabled': true,
+    if (rulerAngleSnapDeg != 15.0) 'rulerAngleSnapDeg': rulerAngleSnapDeg,
+    if (activePatternStamp != Feather3DPatternStamp.none)
+      'activePatternStamp': activePatternStamp.name,
     'lightingEnabled': lightingEnabled,
     'floorShadowEnabled': floorShadowEnabled,
     'lightDirection': lightDirection.toJson(),
@@ -1062,6 +1469,14 @@ class Feather3DSceneData {
     'sequenceShots': sequenceShots
         .map((s) => s.toJson())
         .toList(growable: false),
+    if (textAnnotations.isNotEmpty)
+      'textAnnotations': textAnnotations
+          .map((t) => t.toJson())
+          .toList(growable: false),
+    if (decals.isNotEmpty)
+      'decals': decals.map((d) => d.toJson()).toList(growable: false),
+    if (keyframes.isNotEmpty)
+      'keyframes': keyframes.map((k) => k.toJson()).toList(growable: false),
   };
 
   factory Feather3DSceneData.fromJson(dynamic raw) {
@@ -1071,6 +1486,9 @@ class Feather3DSceneData {
     final rawRefs = raw['referencePlanes'] as List<dynamic>? ?? const [];
     final rawShots = raw['sequenceShots'] as List<dynamic>? ?? const [];
     final rawSpine = raw['curvedGuideSpine'] as List<dynamic>? ?? const [];
+    final rawTexts = raw['textAnnotations'] as List<dynamic>? ?? const [];
+    final rawDecals = raw['decals'] as List<dynamic>? ?? const [];
+    final rawKeyframes = raw['keyframes'] as List<dynamic>? ?? const [];
     return Feather3DSceneData(
       enabled: raw['enabled'] as bool? ?? true,
       camera: Feather3DCameraState.fromJson(raw['camera']),
@@ -1094,6 +1512,17 @@ class Feather3DSceneData {
       radialSymmetryCount: ((raw['radialSymmetryCount'] as num?)?.toInt() ?? 1)
           .clamp(1, 12),
       quickShapeEnabled: raw['quickShapeEnabled'] as bool? ?? false,
+      surfaceSnapEnabled: raw['surfaceSnapEnabled'] as bool? ?? false,
+      alphaLockPaint: raw['alphaLockPaint'] as bool? ?? false,
+      rulerSnapEnabled: raw['rulerSnapEnabled'] as bool? ?? false,
+      rulerAngleSnapDeg:
+          ((raw['rulerAngleSnapDeg'] as num?)?.toDouble() ?? 15.0).clamp(
+            5.0,
+            90.0,
+          ),
+      activePatternStamp: Feather3DPatternStamp.fromName(
+        raw['activePatternStamp'] as String?,
+      ),
       lightingEnabled: raw['lightingEnabled'] as bool? ?? true,
       floorShadowEnabled: raw['floorShadowEnabled'] as bool? ?? true,
       lightDirection: Vec3.fromJson(
@@ -1121,6 +1550,15 @@ class Feather3DSceneData {
       sequenceShots: rawShots
           .map(Feather3DCameraShot.fromJson)
           .toList(growable: false),
+      textAnnotations: rawTexts
+          .map(Feather3DTextAnnotation.fromJson)
+          .toList(growable: false),
+      decals: rawDecals
+          .map(Feather3DDecalStamp.fromJson)
+          .toList(growable: false),
+      keyframes: rawKeyframes
+          .map(Feather3DLayerKeyframe.fromJson)
+          .toList(growable: false),
     );
   }
 }
@@ -1133,11 +1571,27 @@ abstract final class Feather3DRaycaster {
   /// plane through `scene.camera.target` when a primitive is missed.
   static ({Vec3 point, Vec3 normal})? intersectGuide(
     Ray3D ray,
-    Feather3DSceneData scene,
-  ) {
+    Feather3DSceneData scene, {
+    Set<String>? visibleLayerIds,
+  }) {
+    if (scene.surfaceSnapEnabled ||
+        scene.activeGuide == Feather3DGuideKind.surfaceSnap) {
+      final meshHit = intersectMeshes(
+        ray,
+        scene.meshes,
+        visibleLayerIds: visibleLayerIds,
+      );
+      if (meshHit != null) {
+        return (
+          point: meshHit.point + meshHit.normal * 0.015,
+          normal: meshHit.normal,
+        );
+      }
+    }
     final center = Vec3(0, scene.guideRadius, 0);
     final hit = switch (scene.activeGuide) {
-      Feather3DGuideKind.cameraPlane => _intersectPlane(
+      Feather3DGuideKind.cameraPlane ||
+      Feather3DGuideKind.surfaceSnap => _intersectPlane(
         ray,
         scene.camera.target + scene.camera.forward * scene.guideOffset,
         -scene.camera.forward,
@@ -1194,6 +1648,99 @@ abstract final class Feather3DRaycaster {
     if (hit != null) return hit;
     // Graceful fallback onto camera-facing plane at target so sketching never stalls.
     return _intersectPlane(ray, scene.camera.target, -scene.camera.forward);
+  }
+
+  /// Exact Möller-Trumbore ray-triangle hit test across visible 3D meshes.
+  /// Powers Draw-on-Surface (Surface Snap), Per-Vertex Eyedropper, and 3D Decal Stamp.
+  static ({
+    Vec3 point,
+    Vec3 normal,
+    String meshId,
+    int triangleIndex,
+    Color color,
+  })?
+  intersectMeshes(
+    Ray3D ray,
+    List<Feather3DMeshSurface> meshes, {
+    Set<String>? visibleLayerIds,
+  }) {
+    double? bestT;
+    Vec3? bestPoint;
+    Vec3? bestNormal;
+    String? bestMeshId;
+    int bestTri = -1;
+    Color bestColor = const Color(0xFF4F6EF7);
+
+    for (final mesh in meshes) {
+      if (visibleLayerIds != null && !visibleLayerIds.contains(mesh.layerId)) {
+        continue;
+      }
+      final verts = mesh.vertices;
+      final idx = mesh.indices;
+      for (var i = 0; i + 2 < idx.length; i += 3) {
+        final i0 = idx[i];
+        final i1 = idx[i + 1];
+        final i2 = idx[i + 2];
+        if (i0 < 0 ||
+            i1 < 0 ||
+            i2 < 0 ||
+            i0 >= verts.length ||
+            i1 >= verts.length ||
+            i2 >= verts.length) {
+          continue;
+        }
+        final v0 = verts[i0];
+        final v1 = verts[i1];
+        final v2 = verts[i2];
+        const eps = 1e-6;
+        final e1 = v1 - v0;
+        final e2 = v2 - v0;
+        final h = ray.direction.cross(e2);
+        final a = e1.dot(h);
+        if (a.abs() < eps) continue;
+        final f = 1.0 / a;
+        final s = ray.origin - v0;
+        final u = f * s.dot(h);
+        if (u < -0.001 || u > 1.001) continue;
+        final q = s.cross(e1);
+        final v = f * ray.direction.dot(q);
+        if (v < -0.001 || u + v > 1.001) continue;
+        final t = f * e2.dot(q);
+        if (t <= 0.1 || t > 80.0) continue;
+        if (bestT == null || t < bestT) {
+          bestT = t;
+          bestPoint = ray.at(t);
+          var n = e1.cross(e2).normalized();
+          if (ray.direction.dot(n) > 0) n = -n;
+          bestNormal = n;
+          bestMeshId = mesh.id;
+          bestTri = i ~/ 3;
+          final w = (1.0 - u - v).clamp(0.0, 1.0);
+          final cu = u.clamp(0.0, 1.0);
+          final cv = v.clamp(0.0, 1.0);
+          final c0 = mesh.colorAtVertex(i0);
+          final c1 = mesh.colorAtVertex(i1);
+          final c2 = mesh.colorAtVertex(i2);
+          bestColor = Color.from(
+            alpha: (c0.a * w + c1.a * cu + c2.a * cv).clamp(0.0, 1.0),
+            red: (c0.r * w + c1.r * cu + c2.r * cv).clamp(0.0, 1.0),
+            green: (c0.g * w + c1.g * cu + c2.g * cv).clamp(0.0, 1.0),
+            blue: (c0.b * w + c1.b * cu + c2.b * cv).clamp(0.0, 1.0),
+          );
+        }
+      }
+    }
+
+    if (bestPoint == null || bestNormal == null || bestMeshId == null) {
+      return null;
+    }
+    return (
+      point: bestPoint,
+      normal: bestNormal,
+      meshId: bestMeshId,
+      triangleIndex: bestTri,
+      color: bestColor,
+    );
   }
 
   /// Default graceful S-curve spine when Bend Guide is selected before custom bending.

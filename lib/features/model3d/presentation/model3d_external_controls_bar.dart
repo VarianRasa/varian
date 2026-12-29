@@ -93,6 +93,7 @@ class Model3DExternalControlsBar extends StatefulWidget {
   final ValueChanged<Model3DCameraAction> onCameraAction;
   final ValueChanged<bool> onAutoRotateChanged;
   final VoidCallback? onResetView;
+  final VoidCallback? onPaintIn3DStudio;
 
   const Model3DExternalControlsBar({
     required this.displayName,
@@ -104,6 +105,7 @@ class Model3DExternalControlsBar extends StatefulWidget {
     required this.onAutoRotateChanged,
     this.onDragDelta,
     this.onResetView,
+    this.onPaintIn3DStudio,
     super.key,
   });
 
@@ -270,6 +272,13 @@ class _Model3DExternalControlsBarState
                       Model3DCameraAction.captureSnapshot,
                     ),
                   ),
+                  if (widget.onPaintIn3DStudio != null)
+                    _barButton(
+                      key: const ValueKey('model3d-ext-paint-3d-studio'),
+                      icon: LucideIcons.paintbrush,
+                      tooltip: 'Paint & Overpaint in 3D Drawing Studio',
+                      onPressed: widget.onPaintIn3DStudio!,
+                    ),
                 ],
               ],
             ),

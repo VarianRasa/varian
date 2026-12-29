@@ -7,6 +7,7 @@ import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
 import 'package:varian/features/drawing_paper/domain/models/feather_3d_scene.dart';
 import 'package:varian/features/drawing_paper/domain/services/brush_engines/unified_brush_engine.dart';
+import 'package:varian/features/drawing_paper/domain/services/feather_3d_transform_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/krita_brush_engine.dart';
 
 /// Axis identifiers for the interactive 3D Selection Transform Gizmo.
@@ -26,6 +27,7 @@ class Feather3DScenePainter extends CustomPainter {
   final Vec3? hoverPoint3d;
   final Vec3? gizmoOrigin3d;
   final Feather3DGizmoAxis? activeGizmoAxis;
+  final Feather3DGizmoMode gizmoMode;
   final Offset? paintCursorScreen;
   final double? paintRadiusPx;
   final Color? paintCursorColor;
@@ -33,6 +35,9 @@ class Feather3DScenePainter extends CustomPainter {
   final Offset? gradientEndScreen;
   final Color? gradientStartColor;
   final Color? gradientEndColor;
+  final List<Offset> liveLassoScreenPoints;
+  final Set<String> onionPrevLayerIds;
+  final Set<String> onionNextLayerIds;
   final Map<String, ui.Image> referenceImages;
   final bool isDark;
   final Color accentColor;
@@ -52,6 +57,7 @@ class Feather3DScenePainter extends CustomPainter {
     this.hoverPoint3d,
     this.gizmoOrigin3d,
     this.activeGizmoAxis,
+    this.gizmoMode = Feather3DGizmoMode.translate,
     this.paintCursorScreen,
     this.paintRadiusPx,
     this.paintCursorColor,
@@ -59,6 +65,9 @@ class Feather3DScenePainter extends CustomPainter {
     this.gradientEndScreen,
     this.gradientStartColor,
     this.gradientEndColor,
+    this.liveLassoScreenPoints = const [],
+    this.onionPrevLayerIds = const {},
+    this.onionNextLayerIds = const {},
     this.referenceImages = const {},
     required this.isDark,
     required this.accentColor,
@@ -207,6 +216,43 @@ class Feather3DScenePainter extends CustomPainter {
       renderMeshes,
       bgColors.$2,
     );
+
+    // 7b. 3D Onion Skinning ghosts (previous = warm coral, next = cool cyan)
+    if (!compactCardPreview &&
+        (onionPrevLayerIds.isNotEmpty || onionNextLayerIds.isNotEmpty)) {
+      _paintOnionSkin3D(canvas, size, cam);
+    }
+
+    // 7c. 3D Pattern Stamps along strokes
+    _paintStrokePatternStamps(canvas, size, cam, renderStrokes);
+
+    // 7d. 3D Decal / Image Stamps projected onto surfaces
+    if (scene.decals.isNotEmpty) {
+      _paintDecals3D(canvas, size, cam);
+    }
+
+    // 7e. 3D Text Labels & Comic Speech Balloons
+    if (scene.textAnnotations.isNotEmpty) {
+      _paintTextAnnotations3D(canvas, size, cam);
+    }
+
+    // 7f. Live 3D Lasso Fill polygon preview
+    if (!compactCardPreview && liveLassoScreenPoints.length >= 2) {
+      final path = Path()..addPolygon(liveLassoScreenPoints, true);
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = (paintCursorColor ?? accentColor).withValues(alpha: 0.22)
+          ..style = PaintingStyle.fill,
+      );
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = (paintCursorColor ?? accentColor).withValues(alpha: 0.9)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.6,
+      );
+    }
 
     // 8. 3D Selection highlight, bounding box, 3D Transform Gizmo & Marquee
     if (!compactCardPreview &&
@@ -524,6 +570,7 @@ class Feather3DScenePainter extends CustomPainter {
 
     switch (scene.activeGuide) {
       case Feather3DGuideKind.cameraPlane:
+      case Feather3DGuideKind.surfaceSnap:
         final center = cam.target + cam.forward * off;
         final right = cam.right * 2.2;
         final up = cam.up * 1.65;
@@ -820,9 +867,14 @@ class Feather3DScenePainter extends CustomPainter {
     required Color fogColor,
     required Feather3DMaterialKind material,
     bool preserveVividColor = false,
+    double? roughnessOverride,
+    double? metallicOverride,
+    double? emissiveOverride,
   }) {
-    if (material == Feather3DMaterialKind.emissiveGlow) {
-      return Color.lerp(baseColor, Colors.white, 0.12)!;
+    if (material == Feather3DMaterialKind.emissiveGlow ||
+        (emissiveOverride != null && emissiveOverride > 0.72)) {
+      final boost = ((emissiveOverride ?? 0.85) * 0.35).clamp(0.1, 0.55);
+      return Color.lerp(baseColor, Colors.white, boost)!;
     }
 
     var segColor = baseColor;
@@ -832,8 +884,10 @@ class Feather3DScenePainter extends CustomPainter {
       final ndl = (rawDot * 0.5 + 0.5).clamp(0.0, 1.0);
       final viewDir = -cam.forward;
       final halfVec = (lightDir + viewDir).normalized();
+      final rough = (roughnessOverride ?? 0.55).clamp(0.05, 1.0);
+      final shininess = (4.0 + (1.0 - rough) * 44.0).clamp(4.0, 48.0);
       final spec = n.lengthSquared > 0.1
-          ? math.pow(math.max(0.0, n.dot(halfVec).abs()), 18.0).toDouble()
+          ? math.pow(math.max(0.0, n.dot(halfVec).abs()), shininess).toDouble()
           : 0.0;
 
       switch (material) {
@@ -890,6 +944,41 @@ class Feather3DScenePainter extends CustomPainter {
           )!;
         case Feather3DMaterialKind.emissiveGlow:
           break;
+      }
+
+      // Per-vertex painted PBR overrides (Procreate 3D Roughness / Metallic / Emissive)
+      if (roughnessOverride != null &&
+          roughnessOverride < 0.45 &&
+          spec > 0.04) {
+        final glossBoost = ((0.45 - roughnessOverride) * 1.8 * spec).clamp(
+          0.0,
+          0.75,
+        );
+        segColor = Color.lerp(segColor, Colors.white, glossBoost)!;
+      }
+      if (metallicOverride != null && metallicOverride > 0.25) {
+        final m = metallicOverride.clamp(0.0, 1.0);
+        final metalBand = (ndl * 1.5 - 0.25).clamp(0.0, 1.0);
+        final metalBase = Color.lerp(
+          const Color(0xFF090D1C),
+          segColor,
+          metalBand,
+        )!;
+        segColor = Color.lerp(segColor, metalBase, m * 0.7)!;
+        if (spec > 0.03) {
+          segColor = Color.lerp(
+            segColor,
+            Colors.white,
+            (spec * m * 0.9).clamp(0.0, 0.85),
+          )!;
+        }
+      }
+      if (emissiveOverride != null && emissiveOverride > 0.05) {
+        segColor = Color.lerp(
+          segColor,
+          Color.lerp(baseColor, Colors.white, 0.45)!,
+          emissiveOverride.clamp(0.0, 1.0),
+        )!;
       }
     }
 
@@ -954,6 +1043,24 @@ class Feather3DScenePainter extends CustomPainter {
                 green: ((ca.g + cb.g + cc.g) / 3.0).clamp(0.0, 1.0),
                 blue: ((ca.b + cb.b + cc.b) / 3.0).clamp(0.0, 1.0),
               );
+        final avgRough = mesh.vertexRoughness == null
+            ? null
+            : (mesh.roughnessAtVertex(ia) +
+                      mesh.roughnessAtVertex(ib) +
+                      mesh.roughnessAtVertex(ic)) /
+                  3.0;
+        final avgMetal = mesh.vertexMetallic == null
+            ? null
+            : (mesh.metallicAtVertex(ia) +
+                      mesh.metallicAtVertex(ib) +
+                      mesh.metallicAtVertex(ic)) /
+                  3.0;
+        final avgEmissive = mesh.vertexEmissive == null
+            ? null
+            : (mesh.emissiveAtVertex(ia) +
+                      mesh.emissiveAtVertex(ib) +
+                      mesh.emissiveAtVertex(ic)) /
+                  3.0;
         final shaded = _shadeColor3D(
           baseColor: baseTriColor,
           avgNormal: faceNormal,
@@ -962,6 +1069,9 @@ class Feather3DScenePainter extends CustomPainter {
           lightDir: lightDir,
           fogColor: fogColor,
           material: mesh.material,
+          roughnessOverride: avgRough,
+          metallicOverride: avgMetal,
+          emissiveOverride: avgEmissive,
         );
         items.add(
           _Projected3DTriangle(
@@ -1628,32 +1738,70 @@ class Feather3DScenePainter extends CustomPainter {
     if (handles.isEmpty) return;
 
     const specs = [
-      (Feather3DGizmoAxis.x, Color(0xFFEF4444), 'X'),
-      (Feather3DGizmoAxis.y, Color(0xFF22C55E), 'Y'),
-      (Feather3DGizmoAxis.z, Color(0xFF3B82F6), 'Z'),
+      (Feather3DGizmoAxis.x, Vec3.unitX, Color(0xFFEF4444), 'X'),
+      (Feather3DGizmoAxis.y, Vec3.unitY, Color(0xFF22C55E), 'Y'),
+      (Feather3DGizmoAxis.z, Vec3.unitZ, Color(0xFF3B82F6), 'Z'),
     ];
-    for (final (axis, color, label) in specs) {
+    final ringRadius = (cam.distance * 0.12).clamp(0.38, 1.8);
+
+    for (final (axis, normal, color, label) in specs) {
       final h = handles[axis];
       if (h == null) continue;
       final isActive = activeGizmoAxis == axis;
       final strokeW = isActive ? 3.2 : 2.2;
-      canvas.drawLine(
-        h.origin,
-        h.tip,
-        Paint()
-          ..color = color
-          ..strokeWidth = strokeW
-          ..strokeCap = StrokeCap.round,
-      );
-      canvas.drawCircle(h.tip, isActive ? 7.5 : 6.0, Paint()..color = color);
-      canvas.drawCircle(
-        h.tip,
-        isActive ? 7.5 : 6.0,
-        Paint()
-          ..color = Colors.white
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.4,
-      );
+
+      if (gizmoMode == Feather3DGizmoMode.rotate) {
+        _drawCircle3D(
+          canvas,
+          size,
+          cam,
+          origin3d,
+          ringRadius,
+          normal,
+          Paint()
+            ..color = color.withValues(alpha: isActive ? 0.95 : 0.65)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = strokeW,
+        );
+      } else {
+        canvas.drawLine(
+          h.origin,
+          h.tip,
+          Paint()
+            ..color = color
+            ..strokeWidth = strokeW
+            ..strokeCap = StrokeCap.round,
+        );
+      }
+
+      if (gizmoMode == Feather3DGizmoMode.scale) {
+        final rect = Rect.fromCenter(
+          center: h.tip,
+          width: isActive ? 14 : 11,
+          height: isActive ? 14 : 11,
+        );
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(rect, const Radius.circular(2.5)),
+          Paint()..color = color,
+        );
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(rect, const Radius.circular(2.5)),
+          Paint()
+            ..color = Colors.white
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.4,
+        );
+      } else {
+        canvas.drawCircle(h.tip, isActive ? 7.5 : 6.0, Paint()..color = color);
+        canvas.drawCircle(
+          h.tip,
+          isActive ? 7.5 : 6.0,
+          Paint()
+            ..color = Colors.white
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.4,
+        );
+      }
       final tp = TextPainter(
         text: TextSpan(
           text: label,
@@ -1678,6 +1826,249 @@ class Feather3DScenePainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.6,
     );
+  }
+
+  void _paintOnionSkin3D(Canvas canvas, Size size, Feather3DCameraState cam) {
+    void paintGhost(Set<String> layerIds, Color tint) {
+      if (layerIds.isEmpty) return;
+      final strokePaint = Paint()
+        ..color = tint.withValues(alpha: 0.28)
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeWidth = 2.4;
+      for (final s in scene.strokes) {
+        if (!layerIds.contains(s.layerId) || s.points.length < 2) continue;
+        final path = Path();
+        var started = false;
+        for (final p in s.points) {
+          final proj = cam.project(p.position, size);
+          if (proj == null) continue;
+          if (!started) {
+            path.moveTo(proj.screen.dx, proj.screen.dy);
+            started = true;
+          } else {
+            path.lineTo(proj.screen.dx, proj.screen.dy);
+          }
+        }
+        if (started) canvas.drawPath(path, strokePaint);
+      }
+      final meshPaint = Paint()
+        ..color = tint.withValues(alpha: 0.16)
+        ..style = PaintingStyle.fill;
+      for (final m in scene.meshes) {
+        if (!layerIds.contains(m.layerId)) continue;
+        for (var i = 0; i + 2 < m.indices.length; i += 3) {
+          final pa = cam.project(m.vertices[m.indices[i]], size);
+          final pb = cam.project(m.vertices[m.indices[i + 1]], size);
+          final pc = cam.project(m.vertices[m.indices[i + 2]], size);
+          if (pa == null || pb == null || pc == null) continue;
+          canvas.drawPath(
+            Path()..addPolygon([pa.screen, pb.screen, pc.screen], true),
+            meshPaint,
+          );
+        }
+      }
+    }
+
+    paintGhost(onionPrevLayerIds, const Color(0xFFEF4444));
+    paintGhost(onionNextLayerIds, const Color(0xFF06B6D4));
+  }
+
+  void _paintStrokePatternStamps(
+    Canvas canvas,
+    Size size,
+    Feather3DCameraState cam,
+    List<Feather3DStroke> strokes,
+  ) {
+    for (final stroke in strokes) {
+      if (stroke.patternStamp == Feather3DPatternStamp.none ||
+          stroke.points.length < 2) {
+        continue;
+      }
+      final step = math.max(1, (stroke.points.length / 18).round());
+      for (var i = 0; i < stroke.points.length; i += step) {
+        final pt = stroke.points[i];
+        final proj = cam.project(pt.position, size);
+        if (proj == null) continue;
+        final col = (pt.color ?? stroke.color).withValues(
+          alpha: stroke.opacity,
+        );
+        final sz = (stroke.baseWidth * proj.scale * 0.95).clamp(4.0, 26.0);
+        final pos = proj.screen;
+
+        switch (stroke.patternStamp) {
+          case Feather3DPatternStamp.none:
+            break;
+          case Feather3DPatternStamp.leaf:
+            final p = Path()
+              ..moveTo(pos.dx, pos.dy - sz)
+              ..quadraticBezierTo(
+                pos.dx + sz * 0.85,
+                pos.dy,
+                pos.dx,
+                pos.dy + sz,
+              )
+              ..quadraticBezierTo(
+                pos.dx - sz * 0.85,
+                pos.dy,
+                pos.dx,
+                pos.dy - sz,
+              );
+            canvas.drawPath(p, Paint()..color = col);
+          case Feather3DPatternStamp.chain:
+            canvas.drawOval(
+              Rect.fromCenter(center: pos, width: sz * 1.4, height: sz * 0.85),
+              Paint()
+                ..color = col
+                ..style = PaintingStyle.stroke
+                ..strokeWidth = (sz * 0.22).clamp(1.2, 4.0),
+            );
+          case Feather3DPatternStamp.stitch:
+            canvas.drawLine(
+              pos + Offset(-sz * 0.7, -sz * 0.35),
+              pos + Offset(sz * 0.7, sz * 0.35),
+              Paint()
+                ..color = col
+                ..strokeWidth = (sz * 0.22).clamp(1.2, 3.6)
+                ..strokeCap = StrokeCap.round,
+            );
+          case Feather3DPatternStamp.sparkle:
+            final sp = Path()
+              ..moveTo(pos.dx, pos.dy - sz)
+              ..lineTo(pos.dx + sz * 0.28, pos.dy - sz * 0.28)
+              ..lineTo(pos.dx + sz, pos.dy)
+              ..lineTo(pos.dx + sz * 0.28, pos.dy + sz * 0.28)
+              ..lineTo(pos.dx, pos.dy + sz)
+              ..lineTo(pos.dx - sz * 0.28, pos.dy + sz * 0.28)
+              ..lineTo(pos.dx - sz, pos.dy)
+              ..lineTo(pos.dx - sz * 0.28, pos.dy - sz * 0.28)
+              ..close();
+            canvas.drawPath(sp, Paint()..color = col);
+          case Feather3DPatternStamp.grass:
+            final gp = Paint()
+              ..color = col
+              ..strokeWidth = (sz * 0.18).clamp(1.0, 3.0)
+              ..strokeCap = StrokeCap.round;
+            canvas.drawLine(pos, pos + Offset(-sz * 0.45, -sz), gp);
+            canvas.drawLine(pos, pos + Offset(0, -sz * 1.25), gp);
+            canvas.drawLine(pos, pos + Offset(sz * 0.45, -sz * 0.95), gp);
+        }
+      }
+    }
+  }
+
+  void _paintDecals3D(Canvas canvas, Size size, Feather3DCameraState cam) {
+    for (final decal in scene.decals) {
+      if (visibleLayerIds != null &&
+          !visibleLayerIds!.contains(decal.layerId)) {
+        continue;
+      }
+      final n = decal.normal.normalized();
+      final ref = n.y.abs() < 0.9 ? Vec3.unitY : Vec3.unitX;
+      final u = n.cross(ref).normalized();
+      final v = n.cross(u).normalized();
+      final half = decal.size * 0.5;
+      final corners = [
+        decal.position - u * half + v * half,
+        decal.position + u * half + v * half,
+        decal.position + u * half - v * half,
+        decal.position - u * half - v * half,
+      ];
+      final proj = <Offset>[];
+      for (final c in corners) {
+        final p = cam.project(c, size);
+        if (p == null) break;
+        proj.add(p.screen);
+      }
+      if (proj.length != 4) continue;
+      final poly = Path()..addPolygon(proj, true);
+      final img = referenceImages[decal.id];
+      if (img != null) {
+        canvas.save();
+        canvas.clipPath(poly);
+        paintImage(
+          canvas: canvas,
+          rect: poly.getBounds(),
+          image: img,
+          fit: BoxFit.cover,
+          opacity: decal.opacity,
+          filterQuality: FilterQuality.medium,
+        );
+        canvas.restore();
+      } else {
+        canvas.drawPath(
+          poly,
+          Paint()..color = accentColor.withValues(alpha: decal.opacity * 0.25),
+        );
+      }
+    }
+  }
+
+  void _paintTextAnnotations3D(
+    Canvas canvas,
+    Size size,
+    Feather3DCameraState cam,
+  ) {
+    for (final ann in scene.textAnnotations) {
+      if (visibleLayerIds != null && !visibleLayerIds!.contains(ann.layerId)) {
+        continue;
+      }
+      if (ann.text.trim().isEmpty) continue;
+      final proj = cam.project(ann.position, size);
+      if (proj == null) continue;
+      final depthScale = (proj.scale / 520.0).clamp(0.55, 1.85);
+      final tp = TextPainter(
+        text: TextSpan(
+          text: ann.text,
+          style: TextStyle(
+            color: ann.color,
+            fontSize: (ann.fontSize * depthScale).clamp(10.0, 48.0),
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        textAlign: TextAlign.center,
+        textDirection: TextDirection.ltr,
+      )..layout(maxWidth: 220);
+
+      final padX = ann.isSpeechBalloon ? 14.0 : 6.0;
+      final padY = ann.isSpeechBalloon ? 9.0 : 4.0;
+      final box = Rect.fromCenter(
+        center: proj.screen,
+        width: tp.width + padX * 2,
+        height: tp.height + padY * 2,
+      );
+
+      if (ann.isSpeechBalloon) {
+        final tailTip = proj.screen + ann.tailOffset * depthScale;
+        final bubble = RRect.fromRectAndRadius(
+          box,
+          Radius.circular(box.height * 0.42),
+        );
+        final tail = Path()
+          ..moveTo(box.center.dx - 7, box.bottom - 2)
+          ..lineTo(tailTip.dx, tailTip.dy)
+          ..lineTo(box.center.dx + 7, box.bottom - 2)
+          ..close();
+        canvas.drawPath(tail, Paint()..color = ann.backgroundColor);
+        canvas.drawRRect(bubble, Paint()..color = ann.backgroundColor);
+        final border = Paint()
+          ..color = ann.color.withValues(alpha: 0.85)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.6;
+        canvas.drawRRect(bubble, border);
+        canvas.drawPath(tail, border);
+      } else {
+        final rrect = RRect.fromRectAndRadius(box, const Radius.circular(6));
+        canvas.drawRRect(
+          rrect,
+          Paint()..color = ann.backgroundColor.withValues(alpha: 0.72),
+        );
+      }
+      tp.paint(
+        canvas,
+        Offset(proj.screen.dx - tp.width / 2, proj.screen.dy - tp.height / 2),
+      );
+    }
   }
 
   void _paintMarqueeBox(Canvas canvas, Rect rect) {
@@ -1786,11 +2177,15 @@ class Feather3DScenePainter extends CustomPainter {
       oldDelegate.hoverPoint3d != hoverPoint3d ||
       oldDelegate.gizmoOrigin3d != gizmoOrigin3d ||
       oldDelegate.activeGizmoAxis != activeGizmoAxis ||
+      oldDelegate.gizmoMode != gizmoMode ||
       oldDelegate.paintCursorScreen != paintCursorScreen ||
       oldDelegate.paintRadiusPx != paintRadiusPx ||
       oldDelegate.paintCursorColor != paintCursorColor ||
       oldDelegate.gradientStartScreen != gradientStartScreen ||
       oldDelegate.gradientEndScreen != gradientEndScreen ||
+      oldDelegate.liveLassoScreenPoints != liveLassoScreenPoints ||
+      oldDelegate.onionPrevLayerIds != onionPrevLayerIds ||
+      oldDelegate.onionNextLayerIds != onionNextLayerIds ||
       oldDelegate.referenceImages != referenceImages ||
       oldDelegate.isDark != isDark ||
       oldDelegate.accentColor != accentColor ||
