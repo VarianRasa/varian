@@ -202,23 +202,18 @@ class PlannerCalendarView extends StatelessWidget {
                     key: ValueKey(first),
                     tween: Tween(
                       begin:
-                          turnPage &&
-                              hasShadow &&
-                              !MediaQuery.disableAnimationsOf(context)
-                          ? (forward ? -0.18 : 0.18)
-                          : 0,
-                      end: 0,
+                          turnPage && !MediaQuery.disableAnimationsOf(context)
+                          ? (forward ? 10.0 : -10.0)
+                          : 0.0,
+                      end: 0.0,
                     ),
                     duration: AppMotion.durationFor(
                       context,
                       AppMotion.standard,
                     ),
                     curve: AppMotion.smoothCurve,
-                    builder: (_, angle, child) => Transform(
-                      alignment: Alignment.topCenter,
-                      transform: Matrix4.identity()
-                        ..setEntry(3, 2, 0.001)
-                        ..rotateX(angle),
+                    builder: (_, dx, child) => Transform.translate(
+                      offset: Offset(dx, 0),
                       child: child,
                     ),
                     child: Column(

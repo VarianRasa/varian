@@ -157,102 +157,47 @@ class _PlannerTimerState extends State<PlannerTimer> {
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: isDark
-                          ? const [
-                              Color(0xFF94A3B8),
-                              Color(0xFF334155),
-                              Color(0xFF0F172A),
-                            ]
-                          : const [
-                              Color(0xFFE2E8F0),
-                              Color(0xFF94A3B8),
-                              Color(0xFF64748B),
-                            ],
+                    color: t.panelElevated,
+                    border: Border.all(
+                      color: t.panelBorder,
+                      width: AppBorder.thin,
                     ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: const Color(
-                          0xFF020617,
-                        ).withValues(alpha: isDark ? 0.55 : 0.22),
-                        offset: const Offset(0, 6),
-                        blurRadius: 12,
-                      ),
-                      BoxShadow(
-                        color: Colors.white.withValues(
-                          alpha: isDark ? 0.14 : 0.75,
-                        ),
-                        offset: const Offset(-1, -1),
-                        blurRadius: 2,
-                      ),
-                    ],
                   ),
                   child: Padding(
                     padding: const EdgeInsets.all(6),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: RadialGradient(
-                          center: const Alignment(-0.25, -0.3),
-                          radius: 1.0,
-                          colors: isDark
-                              ? [
-                                  Color.lerp(
-                                    t.panelElevated,
-                                    Colors.white,
-                                    0.08,
-                                  )!,
-                                  Color.lerp(
-                                    t.panelElevated,
-                                    Colors.black,
-                                    0.2,
-                                  )!,
-                                ]
-                              : [
-                                  Colors.white,
-                                  Color.lerp(t.panelElevated, t.text, 0.04)!,
-                                ],
-                        ),
-                        border: Border.all(
-                          color: t.text.withValues(alpha: 0.14),
-                        ),
+                    child: CustomPaint(
+                      painter: _Dial(
+                        ink: t.text,
+                        accent: running ? t.danger : t.accent,
+                        fraction: left / (session.minutes * 60),
+                        dialMinutes: left / 60.0,
+                        running: running,
                       ),
-                      child: CustomPaint(
-                        painter: _Dial(
-                          ink: t.text,
-                          accent: t.danger,
-                          fraction: left / (session.minutes * 60),
-                          dialMinutes: left / 60.0,
-                          running: running,
-                        ),
-                        child: SizedBox.fromSize(
-                          size: dialSize,
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              const SizedBox(height: 22),
-                              readout,
-                              const SizedBox(height: 6),
-                              Text(
-                                running
-                                    ? 'RUNNING'
-                                    : widget.onChange != null
-                                    ? 'DRAG DIAL'
-                                    : '${session.minutes} MIN',
-                                style: TextStyle(
-                                  fontSize: 8.5,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing:
-                                      AppTypography.brandDescriptorTracking,
-                                  color: running
-                                      ? t.danger
-                                      : t.textMuted.withValues(alpha: 0.8),
-                                ),
+                      child: SizedBox.fromSize(
+                        size: dialSize,
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            const SizedBox(height: 16),
+                            readout,
+                            const SizedBox(height: 6),
+                            Text(
+                              running
+                                  ? 'RUNNING'
+                                  : widget.onChange != null
+                                  ? 'DRAG DIAL'
+                                  : '${session.minutes} MIN',
+                              style: TextStyle(
+                                fontSize: 8.5,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing:
+                                    AppTypography.brandDescriptorTracking,
+                                color: running
+                                    ? t.danger
+                                    : t.textMuted.withValues(alpha: 0.8),
                               ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -366,24 +311,13 @@ class _Dial extends CustomPainter {
         ..color = accent.withValues(alpha: running ? 0.92 : 0.72),
     );
 
-    // Physical red pointer knob along the bezel at the current minute angle.
+    // Clean flat handle dot along the progress arc.
     final needleAngle = (dialMinutes / 60.0) * 2 * math.pi - math.pi / 2;
     final knobPos =
         center +
         Offset(math.cos(needleAngle), math.sin(needleAngle)) * (r - 22);
-    canvas.drawCircle(
-      knobPos + const Offset(0, 1.5),
-      7,
-      Paint()
-        ..color = const Color(0xFF020617).withValues(alpha: 0.28)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2),
-    );
-    canvas.drawCircle(knobPos, 6.5, Paint()..color = accent);
-    canvas.drawCircle(
-      knobPos,
-      3.0,
-      Paint()..color = Colors.white.withValues(alpha: 0.85),
-    );
+    canvas.drawCircle(knobPos, 6.0, Paint()..color = accent);
+    canvas.drawCircle(knobPos, 2.5, Paint()..color = Colors.white);
 
     // Subtle decorative bezel indicator dot at 12 o'clock.
     canvas.drawCircle(

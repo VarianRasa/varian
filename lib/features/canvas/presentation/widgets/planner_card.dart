@@ -336,8 +336,8 @@ class _PlannerNodeState extends ConsumerState<PlannerNode> {
               ? [
                   BoxShadow(
                     color: palette.trayShadow,
-                    offset: const Offset(0, 4),
-                    blurRadius: 12,
+                    offset: const Offset(0, 2),
+                    blurRadius: 6,
                   ),
                 ]
               : null,
@@ -353,10 +353,6 @@ class _PlannerNodeState extends ConsumerState<PlannerNode> {
               ),
               child: Column(
                 children: [
-                  if (view == PlannerView.calendar && p.hasShadow)
-                    _binding(palette),
-                  if (view == PlannerView.checklist && p.hasShadow)
-                    ClipboardClipHeader(isDark: palette.isDark),
                   DecoratedBox(
                     decoration: BoxDecoration(
                       color: palette.trayTop,
@@ -571,22 +567,12 @@ class _PlannerNodeState extends ConsumerState<PlannerNode> {
                           children: _agenda(items, palette),
                         ),
                       ),
-                      PlannerView.checklist => CustomPaint(
-                        painter: RuledPaperPainter(
-                          lineColor: tokens.text.withValues(
-                            alpha: palette.isDark ? 0.06 : 0.055,
-                          ),
-                          marginColor: tokens.danger.withValues(
-                            alpha: palette.isDark ? 0.16 : 0.2,
-                          ),
-                        ),
-                        child: ColoredBox(
-                          color: palette.boardSurface.withValues(alpha: 0.65),
-                          child: ListView(
-                            primary: false,
-                            padding: const EdgeInsets.all(AppSpacing.md),
-                            children: _checklist(items, palette),
-                          ),
+                      PlannerView.checklist => ColoredBox(
+                        color: palette.boardSurface,
+                        child: ListView(
+                          primary: false,
+                          padding: const EdgeInsets.all(AppSpacing.md),
+                          children: _checklist(items, palette),
                         ),
                       ),
                       PlannerView.focus => ColoredBox(

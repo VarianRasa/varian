@@ -338,34 +338,40 @@ void main() {
     },
   );
 
-  testWidgets('SkeuomorphicCardSurface tilts smoothly on hover and resets', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      testApp(
-        const Scaffold(
-          body: Center(
-            child: SkeuomorphicCardSurface(
-              child: SizedBox(width: 200, height: 120, child: Text('Card')),
+  testWidgets(
+    'SkeuomorphicCardSurface uses a flat Varian design-system surface without 3D tilt',
+    (tester) async {
+      await tester.pumpWidget(
+        testApp(
+          const Scaffold(
+            body: Center(
+              child: SkeuomorphicCardSurface(
+                child: SizedBox(width: 200, height: 120, child: Text('Card')),
+              ),
             ),
           ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
+      );
+      await tester.pumpAndSettle();
 
-    final surface = find.byType(SkeuomorphicCardSurface);
-    final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
-    await gesture.addPointer(location: Offset.zero);
-    addTearDown(gesture.removePointer);
+      final surface = find.byType(SkeuomorphicCardSurface);
+      final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await gesture.addPointer(location: Offset.zero);
+      addTearDown(gesture.removePointer);
 
-    await gesture.moveTo(tester.getCenter(surface) + const Offset(60, -30));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 200));
-    expect(tester.takeException(), isNull);
+      await gesture.moveTo(tester.getCenter(surface) + const Offset(60, -30));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
 
-    await gesture.moveTo(const Offset(10, 10));
-    await tester.pumpAndSettle();
-    expect(tester.takeException(), isNull);
-  });
+      final container = tester.widget<AnimatedContainer>(
+        find.descendant(of: surface, matching: find.byType(AnimatedContainer)),
+      );
+      expect(container.transform, isNull);
+      expect(tester.takeException(), isNull);
+
+      await gesture.moveTo(const Offset(10, 10));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

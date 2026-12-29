@@ -10236,28 +10236,16 @@ class NodePainter {
     canvas.save();
     canvas.clipRRect(rrect);
 
-    // Horizontal index-card ruling lines for tactile cardstock authenticity.
-    final rulePaint = Paint()
-      ..color = textColor.withValues(alpha: isDarkCard ? 0.08 : 0.07)
-      ..strokeWidth = 0.8;
-    for (double ry = 42.0; ry < node.height - 14; ry += 22.0) {
-      canvas.drawLine(Offset(14, ry), Offset(node.width - 14, ry), rulePaint);
-    }
-
-    // Accent header margin rule like a physical study card.
+    // Clean flat divider below header.
     canvas.drawLine(
       const Offset(0, 32),
       Offset(node.width, 32),
       Paint()
-        ..color =
-            (payload.isFlipped
-                    ? const Color(0xFF0D9488)
-                    : const Color(0xFFE11D48))
-                .withValues(alpha: 0.36)
-        ..strokeWidth = 1.2,
+        ..color = textColor.withValues(alpha: isDarkCard ? 0.14 : 0.10)
+        ..strokeWidth = 1.0,
     );
 
-    // Embossed brass/paper stamp badge (FRONT / BACK).
+    // Clean pill badge (FRONT / BACK).
     final badgeText = payload.isFlipped ? 'BACK' : 'FRONT';
     final badgeTp = TextPainter(
       text: TextSpan(
@@ -10265,8 +10253,8 @@ class NodePainter {
         style: TextStyle(
           color: textColor.withValues(alpha: 0.85),
           fontSize: 9.0,
-          fontWeight: FontWeight.w800,
-          letterSpacing: 0.9,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.6,
         ),
       ),
       textDirection: TextDirection.ltr,
@@ -10295,16 +10283,6 @@ class NodePainter {
         badgeRect.top + (badgeHeight - badgeTp.height) / 2,
       ),
     );
-
-    // Binder punch eyelet on left header corner.
-    if (node.width >= 90) {
-      SkeuomorphicCardPainter.paintBrassGrommet(
-        canvas,
-        const Offset(18, 16),
-        5.0,
-        isDarkCard ? const Color(0xFF0F172A) : const Color(0xFFE2E8F0),
-      );
-    }
 
     // Card face text
     final displayText = payload.isFlipped
@@ -11977,35 +11955,16 @@ class NodePainter {
     canvas.save();
     canvas.clipRRect(rrect);
 
-    // 2. Engraved top header nameplate strip.
+    // 2. Clean flat top header bar.
     final headerHeight = min(40.0, height * 0.17);
     final headerRect = Rect.fromLTWH(0, 0, width, headerHeight);
-    canvas.drawRect(
-      headerRect,
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Color.lerp(headerSurface, Colors.white, isDark ? 0.12 : 0.45)!,
-            headerSurface,
-            Color.lerp(headerSurface, Colors.black, isDark ? 0.28 : 0.08)!,
-          ],
-        ).createShader(headerRect),
-    );
+    canvas.drawRect(headerRect, Paint()..color = headerSurface);
     canvas.drawLine(
       Offset(0, headerHeight),
       Offset(width, headerHeight),
       Paint()
-        ..color = Colors.black.withValues(alpha: isDark ? 0.55 : 0.2)
+        ..color = primaryText.withValues(alpha: isDark ? 0.12 : 0.08)
         ..strokeWidth = 1.0,
-    );
-    canvas.drawLine(
-      Offset(0, headerHeight + 1.0),
-      Offset(width, headerHeight + 1.0),
-      Paint()
-        ..color = Colors.white.withValues(alpha: isDark ? 0.12 : 0.72)
-        ..strokeWidth = 0.8,
     );
 
     final titleTp = TextPainter(
@@ -12098,46 +12057,26 @@ class NodePainter {
       final sweep = (2 * pi) / sliceCount;
       final wheelRect = Rect.fromCircle(center: center, radius: radius);
 
-      // Pass A: Seamless overlapping painted enamel wedges (eliminates seam gaps).
+      // Pass A: Clean flat segment wedges.
       canvas.save();
       canvas.clipPath(Path()..addOval(wheelRect));
       for (var i = 0; i < sliceCount; i++) {
         final startAngle = payload.spinAngleRadians + i * sweep;
         final isWinner = hasWinner && payload.selectedIndex == i;
         final baseColor = baseSliceColors[i % baseSliceColors.length];
-        final brighter = Color.lerp(
-          baseColor,
-          Colors.white,
-          isWinner ? 0.34 : 0.16,
-        )!;
-        final deeper = Color.lerp(baseColor, const Color(0xFF060A14), 0.22)!;
+        final sliceColor = isWinner
+            ? Color.lerp(baseColor, Colors.white, 0.14)!
+            : baseColor;
         canvas.drawArc(
           wheelRect,
           startAngle - 0.004,
           sweep + 0.008,
           true,
-          Paint()
-            ..shader = RadialGradient(
-              center: Alignment.center,
-              radius: 1.0,
-              colors: [brighter, baseColor, deeper],
-              stops: const [0.18, 0.72, 1.0],
-            ).createShader(wheelRect),
+          Paint()..color = sliceColor,
         );
-        if (isWinner) {
-          canvas.drawArc(
-            wheelRect,
-            startAngle,
-            sweep,
-            true,
-            Paint()
-              ..color = const Color(0xFFFDE68A).withValues(alpha: 0.22)
-              ..style = PaintingStyle.fill,
-          );
-        }
       }
 
-      // Pass B: Uniform brushed-metal divider ribs & crisp slice typography.
+      // Pass B: Clean flat divider lines & crisp slice typography.
       for (var i = 0; i < sliceCount; i++) {
         final startAngle = payload.spinAngleRadians + i * sweep;
         final isWinner = hasWinner && payload.selectedIndex == i;
@@ -12149,15 +12088,8 @@ class NodePainter {
           center,
           ribEnd,
           Paint()
-            ..color = Colors.black.withValues(alpha: 0.32)
-            ..strokeWidth = 2.4,
-        );
-        canvas.drawLine(
-          center,
-          ribEnd,
-          Paint()
-            ..color = const Color(0xFFE2E8F0).withValues(alpha: 0.85)
-            ..strokeWidth = 1.0,
+            ..color = boardSurface.withValues(alpha: 0.72)
+            ..strokeWidth = 1.2,
         );
 
         final midAngle = startAngle + sweep / 2;
@@ -12180,14 +12112,7 @@ class NodePainter {
             style: TextStyle(
               color: ink,
               fontSize: radius < 56 ? 8.5 : 10.5,
-              fontWeight: isWinner ? FontWeight.w800 : FontWeight.w700,
-              shadows: [
-                Shadow(
-                  color: Colors.black.withValues(alpha: 0.38),
-                  offset: const Offset(0, 1),
-                  blurRadius: 1.5,
-                ),
-              ],
+              fontWeight: isWinner ? FontWeight.w700 : FontWeight.w600,
             ),
           ),
           textDirection: TextDirection.ltr,
@@ -12206,188 +12131,89 @@ class NodePainter {
         segTp.paint(canvas, Offset(-segTp.width / 2, -segTp.height / 2));
         canvas.restore();
       }
-
-      // Pass C: Subtle overhead glossy acrylic dome reflection across the wheel.
-      canvas.drawOval(
-        wheelRect,
-        Paint()
-          ..shader = LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              Colors.white.withValues(alpha: 0.22),
-              Colors.white.withValues(alpha: 0.04),
-              Colors.transparent,
-              Colors.black.withValues(alpha: 0.20),
-            ],
-            stops: const [0.0, 0.32, 0.56, 1.0],
-          ).createShader(wheelRect),
-      );
-      // Inner recessed rim shadow around the disk edge.
-      canvas.drawCircle(
-        center,
-        radius,
-        Paint()
-          ..color = Colors.black.withValues(alpha: 0.32)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 4.0
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.5),
-      );
       canvas.restore();
 
-      // 4. Multi-stop brushed brass outer bezel ring around the wheel.
-      SkeuomorphicCardPainter.paintMetallicRing(
-        canvas,
+      // 4. Clean flat outer ring border around the wheel.
+      canvas.drawCircle(
         center,
-        radius + bezelThickness / 2,
-        thickness: bezelThickness,
-        highlight: const Color(0xFFFEF3C7),
-        midtone: const Color(0xFFD97706),
-        shadow: const Color(0xFF78350F),
+        radius + 1.5,
+        Paint()
+          ..color = primaryText.withValues(alpha: isDark ? 0.20 : 0.14)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.0,
       );
 
-      // 5. Physical metallic peg pins mounted at every slice boundary.
-      final pegRadius = (bezelThickness * 0.44).clamp(2.2, 4.0);
-      final pegOrbit = radius + bezelThickness * 0.45;
+      // 5. Minimal flat divider dots at each slice boundary.
+      final pegRadius = 2.2;
+      final pegOrbit = radius + 1.5;
       for (var i = 0; i < sliceCount; i++) {
         final angle = payload.spinAngleRadians + i * sweep;
         final pegPos = Offset(
           center.dx + cos(angle) * pegOrbit,
           center.dy + sin(angle) * pegOrbit,
         );
-        SkeuomorphicCardPainter.paintLedDome(
-          canvas,
-          pegPos,
-          pegRadius,
-          const Color(0xFFFDE68A),
-        );
+        canvas.drawCircle(pegPos, pegRadius, Paint()..color = boardSurface);
       }
 
-      // 6. Raised 3D domed chrome/brass center spindle hub cap.
+      // 6. Clean flat circular center hub cap matching the Varian card surface.
       final hubR = max(12.0, radius * 0.14);
-      canvas.drawCircle(
-        center + const Offset(0, 3.0),
-        hubR + 2.0,
-        Paint()
-          ..color = Colors.black.withValues(alpha: 0.45)
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4.0),
-      );
-      final hubRect = Rect.fromCircle(center: center, radius: hubR);
+      canvas.drawCircle(center, hubR, Paint()..color = boardSurface);
       canvas.drawCircle(
         center,
         hubR,
         Paint()
-          ..shader = const SweepGradient(
-            startAngle: -pi * 0.75,
-            colors: [
-              Color(0xFFFEF3C7),
-              Color(0xFFCBD5E1),
-              Color(0xFF475569),
-              Color(0xFFD97706),
-              Color(0xFFFEF3C7),
-            ],
-          ).createShader(hubRect),
+          ..color = primaryText.withValues(alpha: isDark ? 0.22 : 0.16)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5,
       );
       canvas.drawCircle(
         center,
-        hubR * 0.68,
-        Paint()
-          ..shader = RadialGradient(
-            center: const Alignment(-0.3, -0.35),
-            radius: 0.9,
-            colors: [
-              Colors.white.withValues(alpha: 0.92),
-              const Color(0xFFD4A34A),
-              const Color(0xFF78350F),
-            ],
-          ).createShader(hubRect),
-      );
-      SkeuomorphicCardPainter.paintCornerScrew(
-        canvas,
-        center,
-        hubR * 0.28,
-        const Color(0xFFFEF3C7),
-        angle: payload.spinAngleRadians,
+        hubR * 0.34,
+        Paint()..color = primaryText.withValues(alpha: 0.72),
       );
 
-      // 7. Articulated brass flapper pointer that physically flicks over pegs.
+      // 7. Clean flat geometric pointer triangle at top of the wheel.
       final phase = ((-pi / 2 - payload.spinAngleRadians) / sweep) % 1.0;
       final normPhase = phase < 0 ? phase + 1.0 : phase;
       final flapperTilt = normPhase < 0.22
-          ? (1.0 - normPhase / 0.22) * 0.34
-          : (normPhase > 0.88 ? ((normPhase - 0.88) / 0.12) * 0.10 : 0.0);
+          ? (1.0 - normPhase / 0.22) * 0.26
+          : (normPhase > 0.88 ? ((normPhase - 0.88) / 0.12) * 0.08 : 0.0);
       final pivot = Offset(
         center.dx,
-        max(headerHeight + 6, center.dy - radius - bezelThickness - 3),
+        max(headerHeight + 6, center.dy - radius - 8),
       );
-      final tipLen = max(14.0, bezelThickness + 13.0);
+      final tipLen = max(14.0, bezelThickness + 10.0);
       canvas.save();
       canvas.translate(pivot.dx, pivot.dy);
       canvas.rotate(flapperTilt);
-      final flapperPath = Path()
+      final pointerPath = Path()
         ..moveTo(0, tipLen)
-        ..cubicTo(-8.0, tipLen * 0.45, -7.0, -4.0, 0, -5.0)
-        ..cubicTo(7.0, -4.0, 8.0, tipLen * 0.45, 0, tipLen)
+        ..lineTo(-7.0, 0)
+        ..lineTo(7.0, 0)
         ..close();
-      // Drop shadow onto wheel wedges.
+      canvas.drawPath(pointerPath, Paint()..color = primaryText);
       canvas.drawPath(
-        flapperPath.shift(const Offset(1.0, 3.0)),
+        pointerPath,
         Paint()
-          ..color = Colors.black.withValues(alpha: 0.38)
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.5),
-      );
-      final flapperRect = Rect.fromLTWH(-8, -5, 16, tipLen + 5);
-      canvas.drawPath(
-        flapperPath,
-        Paint()
-          ..shader = const LinearGradient(
-            begin: Alignment.centerLeft,
-            end: Alignment.centerRight,
-            colors: [
-              Color(0xFF92400E),
-              Color(0xFFFDE68A),
-              Color(0xFFF59E0B),
-              Color(0xFF78350F),
-            ],
-            stops: [0.0, 0.35, 0.65, 1.0],
-          ).createShader(flapperRect),
-      );
-      canvas.drawPath(
-        flapperPath,
-        Paint()
-          ..color = const Color(0xFF451A03).withValues(alpha: 0.72)
+          ..color = boardSurface
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 0.9,
-      );
-      // Mounting pivot rivet pin.
-      SkeuomorphicCardPainter.paintCornerScrew(
-        canvas,
-        Offset.zero,
-        3.2,
-        const Color(0xFFFDE68A),
-        angle: 0.2,
+          ..strokeWidth = 1.2,
       );
       canvas.restore();
     }
 
-    // 8. Embossed brass/cream trophy winner plaque at the bottom.
+    // 8. Clean flat winner badge at the bottom.
     if (hasWinner) {
       final winnerText = 'Winner: ${segments[payload.selectedIndex!]}';
       final bannerRect = Rect.fromLTWH(14, height - 36, width - 28, 25);
-      final plaqueColor = isDark
-          ? const Color(0xFF423215)
-          : const Color(0xFFFEF3C7);
+      final plaqueColor = Color.lerp(boardSurface, primaryText, 0.08)!;
       SkeuomorphicCardPainter.paintRaisedKeycap(
         canvas,
         bannerRect,
-        radius: 7.0,
+        radius: 8.0,
         color: plaqueColor,
-        skirtHeight: 2.5,
       );
-      final winnerInk = ensureWcagTextContrast(
-        isDark ? const Color(0xFFFEF3C7) : const Color(0xFF451A03),
-        plaqueColor,
-      );
+      final winnerInk = ensureWcagTextContrast(primaryText, plaqueColor);
       final winnerTp = TextPainter(
         text: TextSpan(
           text: winnerText,

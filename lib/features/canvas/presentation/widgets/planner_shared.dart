@@ -133,43 +133,26 @@ class PlannerPalette {
     final boardSurface = isDark
         ? Color.lerp(panelBase, const Color(0xFF000000), 0.14)!
         : Color.lerp(panelBase, tokens.text, 0.035)!;
-    final trayTop = isDark
-        ? Color.lerp(panelBase, Colors.white, 0.045)!
-        : Color.lerp(panelBase, Colors.white, 0.65)!;
-    final trayBottom = isDark
-        ? Color.lerp(panelBase, Colors.black, 0.08)!
-        : Color.lerp(panelBase, tokens.text, 0.015)!;
+    final traySurface = isDark
+        ? Color.lerp(panelBase, Colors.white, 0.03)!
+        : Color.lerp(panelBase, Colors.white, 0.5)!;
     final cardSurface = isDark
-        ? Color.lerp(panelBase, Colors.white, 0.075)!
+        ? Color.lerp(panelBase, Colors.white, 0.06)!
         : Color.lerp(panelBase, Colors.white, 0.92)!;
-    final cardTop = isDark
-        ? Color.lerp(cardSurface, Colors.white, 0.035)!
-        : Colors.white;
-    final cardBottom = isDark
-        ? Color.lerp(cardSurface, Colors.black, 0.08)!
-        : Color.lerp(cardSurface, tokens.text, 0.012)!;
     return PlannerPalette(
       isDark: isDark,
       highContrast: highContrast,
       boardSurface: boardSurface,
-      trayTop: trayTop,
-      trayBottom: trayBottom,
-      trayBorder: highContrast
-          ? tokens.text
-          : tokens.text.withValues(alpha: isDark ? 0.14 : 0.08),
+      trayTop: traySurface,
+      trayBottom: traySurface,
+      trayBorder: highContrast ? tokens.text : tokens.panelBorder,
       cardSurface: cardSurface,
-      cardTop: cardTop,
-      cardBottom: cardBottom,
-      cardBorder: highContrast
-          ? tokens.text
-          : tokens.text.withValues(alpha: isDark ? 0.16 : 0.09),
-      cardShadow: const Color(
-        0xFF020617,
-      ).withValues(alpha: isDark ? 0.38 : 0.07),
-      trayShadow: const Color(
-        0xFF020617,
-      ).withValues(alpha: isDark ? 0.28 : 0.05),
-      specularTop: Colors.white.withValues(alpha: isDark ? 0.08 : 0.92),
+      cardTop: cardSurface,
+      cardBottom: cardSurface,
+      cardBorder: highContrast ? tokens.text : tokens.panelBorder,
+      cardShadow: Colors.black.withValues(alpha: isDark ? 0.22 : 0.06),
+      trayShadow: Colors.black.withValues(alpha: isDark ? 0.18 : 0.05),
+      specularTop: Colors.transparent,
       divider: highContrast
           ? tokens.text.withValues(alpha: 0.45)
           : tokens.text.withValues(alpha: isDark ? 0.10 : 0.07),

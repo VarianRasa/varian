@@ -1,73 +1,6 @@
 part of 'planner_card.dart';
 
 extension _PlannerViews on _PlannerNodeState {
-  /// Refined double-ring metallic spiral binding for the skeuomorphic Calendar.
-  Widget _binding(PlannerPalette palette) => Container(
-    height: 18,
-    color: palette.trayTop,
-    padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-    child: Row(
-      mainAxisAlignment: MainAxisAlignment.spaceAround,
-      children: [
-        for (var i = 0; i < 8; i++)
-          SizedBox(
-            width: 12,
-            height: 18,
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                // Punched paper slot
-                Positioned(
-                  bottom: 2,
-                  child: Container(
-                    width: 8,
-                    height: 5,
-                    decoration: BoxDecoration(
-                      color: tokens.text.withValues(
-                        alpha: palette.isDark ? 0.55 : 0.22,
-                      ),
-                      borderRadius: BorderRadius.circular(3),
-                    ),
-                  ),
-                ),
-                // Metallic wire ring
-                Positioned(
-                  top: 0,
-                  child: Container(
-                    width: 5,
-                    height: 14,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(3),
-                      gradient: LinearGradient(
-                        begin: Alignment.centerLeft,
-                        end: Alignment.centerRight,
-                        colors: [
-                          tokens.textMuted.withValues(alpha: 0.45),
-                          Colors.white.withValues(
-                            alpha: palette.isDark ? 0.55 : 0.95,
-                          ),
-                          tokens.text.withValues(alpha: 0.65),
-                        ],
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: const Color(
-                            0xFF020617,
-                          ).withValues(alpha: palette.isDark ? 0.4 : 0.16),
-                          offset: const Offset(0, 1.5),
-                          blurRadius: 1.5,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-      ],
-    ),
-  );
-
   Widget _empty([String? message]) => Padding(
     padding: const EdgeInsets.all(AppSpacing.xl),
     child: Center(
@@ -411,12 +344,8 @@ extension _PlannerViews on _PlannerNodeState {
       Container(
         padding: const EdgeInsets.all(AppSpacing.md),
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(AppRadius.dialog),
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [palette.trayTop, palette.trayBottom],
-          ),
+          color: palette.trayTop,
+          borderRadius: BorderRadius.circular(AppRadius.panel),
           border: Border.all(color: palette.trayBorder),
         ),
         child: Column(

@@ -44,7 +44,6 @@ import 'edge_painter.dart';
 export 'canvas_node_picture_cache.dart'
     show CanvasLodLevel, CanvasNodePictureCache, resolveCanvasLodLevel;
 import 'node_painter.dart';
-import 'skeuomorphic_card_painter.dart';
 import 'stacki_style_painter.dart';
 
 /// Lightweight mutable state for 60/120fps ephemeral canvas interactions
@@ -1920,9 +1919,6 @@ class CanvasPainter extends CustomPainter {
       if (!selectedNodeIds.contains(node.id) || !node.visible) continue;
       if (node.type == NodeType.binder) continue;
       if (node.id == editingNodeId && node.type == NodeType.text) continue;
-      // Physical skeuomorphic cards express selection via lifted 3D shadow and
-      // rim lighting rather than 2D CAD wireframe outlines, dots, or badges.
-      if (SkeuomorphicCardPainter.isSkeuomorphicCardType(node.type)) continue;
 
       canvas.save();
       final nodeMap = {for (final item in nodes) item.id: item};
@@ -2975,9 +2971,6 @@ class CanvasPainter extends CustomPainter {
       if (!selectedNodeIds.contains(node.id) || !node.visible) continue;
       if (node.type == NodeType.binder) continue;
       if (node.id == editingNodeId && node.type == NodeType.text) continue;
-      // Physical skeuomorphic cards express selection via lifted 3D shadow and
-      // rim lighting rather than 2D CAD wireframe outlines, dots, or badges.
-      if (SkeuomorphicCardPainter.isSkeuomorphicCardType(node.type)) continue;
       final ancestors = FrameProjection.ancestorsFor(node, {
         for (final item in nodes) item.id: item,
       });
@@ -3086,7 +3079,6 @@ class CanvasPainter extends CustomPainter {
     if (selectedNode == null ||
         (selectedNode.id == editingNodeId &&
             selectedNode.type == NodeType.text) ||
-        SkeuomorphicCardPainter.isSkeuomorphicCardType(selectedNode.type) ||
         !selectedNode.visible ||
         selectedNode.locked ||
         !ConnectorQuickCreateEngine.supportsQuickCreate(selectedNode)) {
