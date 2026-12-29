@@ -26,6 +26,8 @@ class Feather3DScenePainter extends CustomPainter {
   final Set<String>? visibleLayerIds;
   final Map<String, double>? layerOpacities;
   final List<Feather3DStroke> liveStrokes;
+  final Set<String> selectedStrokeIds;
+  final Rect? marqueeRect;
   final Vec3? hoverPoint3d;
   final bool isDark;
   final Color accentColor;
@@ -38,6 +40,8 @@ class Feather3DScenePainter extends CustomPainter {
     this.visibleLayerIds,
     this.layerOpacities,
     this.liveStrokes = const [],
+    this.selectedStrokeIds = const {},
+    this.marqueeRect,
     this.hoverPoint3d,
     required this.isDark,
     required this.accentColor,
@@ -96,6 +100,14 @@ class Feather3DScenePainter extends CustomPainter {
 
     // 6. Depth-sorted 3D stroke segments with directional key-light shading
     _paintStrokes3D(canvas, size, cam, renderStrokes);
+
+    // 6b. 3D stroke selection highlight & bounding box + marquee box
+    if (!compactCardPreview && selectedStrokeIds.isNotEmpty) {
+      _paintSelectionOverlay(canvas, size, cam, renderStrokes);
+    }
+    if (!compactCardPreview && marqueeRect != null && !marqueeRect!.isEmpty) {
+      _paintMarqueeBox(canvas, marqueeRect!);
+    }
 
     // 7. Hover 3D cursor dot on active guide surface
     if (!compactCardPreview && hoverPoint3d != null) {
@@ -969,6 +981,118 @@ class Feather3DScenePainter extends CustomPainter {
     }
   }
 
+  void _paintSelectionOverlay(
+    Canvas canvas,
+    Size size,
+    Feather3DCameraState cam,
+    List<Feather3DStroke> strokes,
+  ) {
+    var minX = double.infinity;
+    var minY = double.infinity;
+    var maxX = double.negativeInfinity;
+    var maxY = double.negativeInfinity;
+    var anyPoint = false;
+
+    final haloPaint = Paint()
+      ..isAntiAlias = true
+      ..style = PaintingStyle.stroke
+      ..color = accentColor.withValues(alpha: 0.55)
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    for (final stroke in strokes) {
+      if (!selectedStrokeIds.contains(stroke.id)) continue;
+      final projected = <Offset>[];
+      var avgScale = 0.0;
+      for (final pt in stroke.points) {
+        final proj = cam.project(pt.position, size);
+        if (proj == null) continue;
+        projected.add(proj.screen);
+        avgScale += proj.scale;
+        if (proj.screen.dx < minX) minX = proj.screen.dx;
+        if (proj.screen.dy < minY) minY = proj.screen.dy;
+        if (proj.screen.dx > maxX) maxX = proj.screen.dx;
+        if (proj.screen.dy > maxY) maxY = proj.screen.dy;
+        anyPoint = true;
+      }
+      if (projected.isEmpty) continue;
+      final screenW = (stroke.baseWidth * (avgScale / projected.length)).clamp(
+        2.0,
+        96.0,
+      );
+      if (projected.length == 1) {
+        canvas.drawCircle(
+          projected.first,
+          screenW * 0.6 + 4.0,
+          haloPaint..strokeWidth = 2.0,
+        );
+      } else {
+        final path = _buildSmoothPath(projected);
+        canvas.drawPath(
+          path,
+          Paint()
+            ..isAntiAlias = true
+            ..style = PaintingStyle.stroke
+            ..color = accentColor.withValues(alpha: 0.24)
+            ..strokeWidth = screenW + 8.0
+            ..strokeCap = StrokeCap.round
+            ..strokeJoin = StrokeJoin.round,
+        );
+        canvas.drawPath(path, haloPaint..strokeWidth = 1.6);
+      }
+    }
+
+    if (!anyPoint) return;
+    final bounds = Rect.fromLTRB(minX, minY, maxX, maxY).inflate(10.0);
+    canvas.drawRect(
+      bounds,
+      Paint()
+        ..color = accentColor.withValues(alpha: 0.06)
+        ..style = PaintingStyle.fill,
+    );
+    canvas.drawRect(
+      bounds,
+      Paint()
+        ..color = accentColor.withValues(alpha: 0.9)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.4,
+    );
+
+    final handleFill = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.fill;
+    final handleStroke = Paint()
+      ..color = accentColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5;
+    for (final corner in [
+      bounds.topLeft,
+      bounds.topRight,
+      bounds.bottomRight,
+      bounds.bottomLeft,
+    ]) {
+      final r = Rect.fromCenter(center: corner, width: 7, height: 7);
+      canvas.drawRect(r, handleFill);
+      canvas.drawRect(r, handleStroke);
+    }
+  }
+
+  void _paintMarqueeBox(Canvas canvas, Rect rect) {
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..color = accentColor.withValues(alpha: 0.12)
+        ..style = PaintingStyle.fill,
+    );
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..color = accentColor.withValues(alpha: 0.85)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2,
+    );
+  }
+
   void _paintPivotReticle(Canvas canvas, Size size, Feather3DCameraState cam) {
     final p = cam.project(cam.target, size);
     if (p == null) return;
@@ -1089,6 +1213,8 @@ class Feather3DScenePainter extends CustomPainter {
   bool shouldRepaint(covariant Feather3DScenePainter oldDelegate) =>
       oldDelegate.scene != scene ||
       oldDelegate.liveStrokes != liveStrokes ||
+      oldDelegate.selectedStrokeIds != selectedStrokeIds ||
+      oldDelegate.marqueeRect != marqueeRect ||
       oldDelegate.hoverPoint3d != hoverPoint3d ||
       oldDelegate.isDark != isDark ||
       oldDelegate.accentColor != accentColor ||
@@ -1178,12 +1304,17 @@ enum _JoystickMode { move, rotate, scale }
 class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
     with SingleTickerProviderStateMixin {
   final List<Feather3DStrokePoint> _activePoints = [];
+  final Set<String> _selectedStrokeIds = {};
   Vec3? _hoverPoint3d;
   bool _orbitDragging = false;
   bool _panDragging = false;
   bool _drawing = false;
   bool _erasing = false;
   bool _liquifying = false;
+  bool _draggingSelection = false;
+  bool _selectionMoved = false;
+  Offset? _marqueeStart;
+  Offset? _marqueeCurrent;
   Offset? _lastDragPos;
   bool _showJoystick = false;
   _JoystickMode _joystickMode = _JoystickMode.move;
@@ -1192,6 +1323,173 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
   bool _playingSequence = false;
   int _sequenceIndex = 0;
   double _sequenceT = 0.0;
+
+  bool _isSelectionTool(StudioTool tool) =>
+      tool == StudioTool.itemSelection ||
+      tool == StudioTool.selection ||
+      tool == StudioTool.transform;
+
+  double _pointToSegmentDistance(Offset p, Offset a, Offset b) {
+    final ab = b - a;
+    final lenSq = ab.distanceSquared;
+    if (lenSq < 1e-6) return (p - a).distance;
+    final t = (((p.dx - a.dx) * ab.dx) + ((p.dy - a.dy) * ab.dy)) / lenSq;
+    final proj = Offset(
+      a.dx + ab.dx * t.clamp(0.0, 1.0),
+      a.dy + ab.dy * t.clamp(0.0, 1.0),
+    );
+    return (p - proj).distance;
+  }
+
+  String? _hitTestStrokeAt(
+    Offset screenPos,
+    Size viewportSize,
+    Feather3DSceneData scene,
+    Set<String> visibleLayerIds,
+  ) {
+    final cam = scene.camera;
+    String? bestId;
+    var bestDepth = double.infinity;
+    var bestDist = double.infinity;
+
+    for (final stroke in scene.strokes) {
+      if (!visibleLayerIds.contains(stroke.layerId) || stroke.points.isEmpty) {
+        continue;
+      }
+      if (stroke.points.length == 1) {
+        final proj = cam.project(stroke.points.first.position, viewportSize);
+        if (proj == null) continue;
+        final hitRadius = math.max(16.0, stroke.baseWidth * proj.scale * 0.65);
+        final d = (proj.screen - screenPos).distance;
+        if (d <= hitRadius &&
+            (proj.depth < bestDepth - 0.1 ||
+                ((proj.depth - bestDepth).abs() <= 0.1 && d < bestDist))) {
+          bestId = stroke.id;
+          bestDepth = proj.depth;
+          bestDist = d;
+        }
+        continue;
+      }
+
+      for (var i = 0; i < stroke.points.length - 1; i++) {
+        final p0 = cam.project(stroke.points[i].position, viewportSize);
+        final p1 = cam.project(stroke.points[i + 1].position, viewportSize);
+        if (p0 == null || p1 == null) continue;
+        final avgScale = (p0.scale + p1.scale) * 0.5;
+        final avgDepth = (p0.depth + p1.depth) * 0.5;
+        final hitRadius = math.max(14.0, stroke.baseWidth * avgScale * 0.65);
+        final d = _pointToSegmentDistance(screenPos, p0.screen, p1.screen);
+        if (d <= hitRadius &&
+            (avgDepth < bestDepth - 0.1 ||
+                ((avgDepth - bestDepth).abs() <= 0.1 && d < bestDist))) {
+          bestId = stroke.id;
+          bestDepth = avgDepth;
+          bestDist = d;
+        }
+      }
+    }
+    return bestId;
+  }
+
+  void _selectStrokesInMarquee(
+    Rect marquee,
+    Size viewportSize,
+    Feather3DSceneData scene,
+    Set<String> visibleLayerIds,
+  ) {
+    final cam = scene.camera;
+    final matched = <String>{};
+    for (final stroke in scene.strokes) {
+      if (!visibleLayerIds.contains(stroke.layerId)) continue;
+      for (final pt in stroke.points) {
+        final proj = cam.project(pt.position, viewportSize);
+        if (proj != null && marquee.contains(proj.screen)) {
+          matched.add(stroke.id);
+          break;
+        }
+      }
+    }
+    setState(() {
+      _selectedStrokeIds
+        ..clear()
+        ..addAll(matched);
+    });
+  }
+
+  void _translateSelectedStrokes(Offset screenDelta, Size viewportSize) {
+    if (screenDelta == Offset.zero || _selectedStrokeIds.isEmpty) return;
+    final scene = _state.payload.scene3d;
+    final cam = scene.camera;
+    final worldScale =
+        cam.distance / math.max(1.0, cam.focalLengthPx(viewportSize));
+    final worldDelta =
+        cam.right * (screenDelta.dx * worldScale) -
+        cam.up * (screenDelta.dy * worldScale);
+    final updated = <Feather3DStroke>[
+      for (final stroke in scene.strokes)
+        if (_selectedStrokeIds.contains(stroke.id))
+          stroke.copyWith(
+            points: [
+              for (final pt in stroke.points)
+                pt.copyWith(position: pt.position + worldDelta),
+            ],
+          )
+        else
+          stroke,
+    ];
+    _selectionMoved = true;
+    _notifier.replaceFeather3dStrokes(
+      updated,
+      recordHistory: false,
+      historyLabel: '3D Move Selection',
+    );
+    widget.onSceneMutated?.call();
+  }
+
+  void _duplicateSelectedStrokes() {
+    if (_selectedStrokeIds.isEmpty) return;
+    final scene = _state.payload.scene3d;
+    final offset = scene.camera.right * 0.35;
+    final clones = <Feather3DStroke>[];
+    final nextSelected = <String>{};
+    for (final stroke in scene.strokes) {
+      if (!_selectedStrokeIds.contains(stroke.id)) continue;
+      final newId = const Uuid().v4();
+      clones.add(
+        stroke.copyWith(
+          id: newId,
+          points: [
+            for (final pt in stroke.points)
+              pt.copyWith(position: pt.position + offset),
+          ],
+        ),
+      );
+      nextSelected.add(newId);
+    }
+    if (clones.isEmpty) return;
+    _notifier.addFeather3dStrokes(clones);
+    setState(() {
+      _selectedStrokeIds
+        ..clear()
+        ..addAll(nextSelected);
+    });
+    widget.onSceneMutated?.call();
+  }
+
+  void _deleteSelectedStrokes() {
+    if (_selectedStrokeIds.isEmpty) return;
+    final scene = _state.payload.scene3d;
+    final kept = [
+      for (final stroke in scene.strokes)
+        if (!_selectedStrokeIds.contains(stroke.id)) stroke,
+    ];
+    _notifier.replaceFeather3dStrokes(
+      kept,
+      historyLabel: '3D Delete Selection',
+    );
+    setState(_selectedStrokeIds.clear);
+    widget.onSceneMutated?.call();
+  }
 
   @override
   void dispose() {
@@ -1290,6 +1588,72 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
       return;
     }
 
+    if (_isSelectionTool(state.activeTool)) {
+      final visibleLayerIds = {
+        for (final layer in state.payload.layers)
+          if (layer.visible) layer.id,
+      };
+      final hitId = _hitTestStrokeAt(
+        event.localPosition,
+        viewportSize,
+        scene,
+        visibleLayerIds,
+      );
+      final shift = _isShiftPressed();
+      if (hitId != null) {
+        setState(() {
+          if (shift) {
+            if (_selectedStrokeIds.contains(hitId)) {
+              _selectedStrokeIds.remove(hitId);
+            } else {
+              _selectedStrokeIds.add(hitId);
+            }
+          } else if (!_selectedStrokeIds.contains(hitId)) {
+            _selectedStrokeIds
+              ..clear()
+              ..add(hitId);
+          }
+          _draggingSelection = _selectedStrokeIds.isNotEmpty;
+          _selectionMoved = false;
+          _marqueeStart = null;
+          _marqueeCurrent = null;
+        });
+      } else {
+        setState(() {
+          if (!shift) {
+            _selectedStrokeIds.clear();
+          }
+          _draggingSelection = false;
+          _selectionMoved = false;
+          _marqueeStart = event.localPosition;
+          _marqueeCurrent = event.localPosition;
+        });
+      }
+      return;
+    }
+
+    if (state.activeTool == StudioTool.eyedropper) {
+      final visibleLayerIds = {
+        for (final layer in state.payload.layers)
+          if (layer.visible) layer.id,
+      };
+      final hitId = _hitTestStrokeAt(
+        event.localPosition,
+        viewportSize,
+        scene,
+        visibleLayerIds,
+      );
+      if (hitId != null) {
+        for (final stroke in scene.strokes) {
+          if (stroke.id == hitId) {
+            _notifier.setPrimaryColor(stroke.color);
+            break;
+          }
+        }
+      }
+      return;
+    }
+
     if (state.activeTool == StudioTool.eraser ||
         KritaBrushCatalog.isStudioEraser(state.activeBrush)) {
       setState(() => _erasing = true);
@@ -1357,6 +1721,22 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
       return;
     }
 
+    if (_draggingSelection) {
+      _translateSelectedStrokes(delta, viewportSize);
+      return;
+    }
+
+    if (_marqueeStart != null) {
+      setState(() => _marqueeCurrent = event.localPosition);
+      final marquee = Rect.fromPoints(_marqueeStart!, event.localPosition);
+      final visibleLayerIds = {
+        for (final layer in state.payload.layers)
+          if (layer.visible) layer.id,
+      };
+      _selectStrokesInMarquee(marquee, viewportSize, scene, visibleLayerIds);
+      return;
+    }
+
     if (_erasing) {
       _eraseNearScreen(event.localPosition, viewportSize);
       return;
@@ -1421,12 +1801,24 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
       _notifier.addFeather3dStrokes(toAdd);
       widget.onSceneMutated?.call();
     }
+    if (_draggingSelection && _selectionMoved) {
+      _notifier.replaceFeather3dStrokes(
+        _state.payload.scene3d.strokes,
+        recordHistory: true,
+        historyLabel: '3D Move Selection',
+      );
+      widget.onSceneMutated?.call();
+    }
     setState(() {
       _drawing = false;
       _orbitDragging = false;
       _panDragging = false;
       _erasing = false;
       _liquifying = false;
+      _draggingSelection = false;
+      _selectionMoved = false;
+      _marqueeStart = null;
+      _marqueeCurrent = null;
       _activePoints.clear();
       _lastDragPos = null;
     });
@@ -1504,10 +1896,32 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
     final scene = state.payload.scene3d;
     if (scene.strokes.isEmpty) return;
     final activeLayerId = state.activeLayer?.id;
-    final pivot = scene.camera.target;
+    final hasSelection = _selectedStrokeIds.isNotEmpty;
+    Vec3 pivot = scene.camera.target;
+    if (hasSelection) {
+      var sx = 0.0;
+      var sy = 0.0;
+      var sz = 0.0;
+      var count = 0;
+      for (final stroke in scene.strokes) {
+        if (!_selectedStrokeIds.contains(stroke.id)) continue;
+        for (final pt in stroke.points) {
+          sx += pt.position.x;
+          sy += pt.position.y;
+          sz += pt.position.z;
+          count++;
+        }
+      }
+      if (count > 0) {
+        pivot = Vec3(sx / count, sy / count, sz / count);
+      }
+    }
     final updated = <Feather3DStroke>[];
     for (final stroke in scene.strokes) {
-      if (activeLayerId != null && stroke.layerId != activeLayerId) {
+      final matchesTarget = hasSelection
+          ? _selectedStrokeIds.contains(stroke.id)
+          : (activeLayerId == null || stroke.layerId == activeLayerId);
+      if (!matchesTarget) {
         updated.add(stroke);
         continue;
       }
@@ -1632,10 +2046,25 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
       }
     }
 
+    final existingStrokeIds = {for (final s in scene.strokes) s.id};
+    final activeSelectionIds = _selectedStrokeIds
+        .where(existingStrokeIds.contains)
+        .toSet();
+    final marqueeRect = _marqueeStart != null && _marqueeCurrent != null
+        ? Rect.fromPoints(_marqueeStart!, _marqueeCurrent!)
+        : null;
+    final isSelectTool = _isSelectionTool(state.activeTool);
+
     final cursor = _orbitDragging || _panDragging
         ? SystemMouseCursors.grabbing
+        : _draggingSelection
+        ? SystemMouseCursors.move
         : state.activeTool == StudioTool.hand
         ? SystemMouseCursors.grab
+        : isSelectTool
+        ? SystemMouseCursors.basic
+        : state.activeTool == StudioTool.eyedropper
+        ? SystemMouseCursors.click
         : SystemMouseCursors.precise;
 
     return LayoutBuilder(
@@ -1684,7 +2113,9 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
                     visibleLayerIds: visibleLayerIds,
                     layerOpacities: layerOpacities,
                     liveStrokes: liveStrokes,
-                    hoverPoint3d: _hoverPoint3d,
+                    selectedStrokeIds: activeSelectionIds,
+                    marqueeRect: marqueeRect,
+                    hoverPoint3d: isSelectTool ? null : _hoverPoint3d,
                     isDark: isDark,
                     accentColor: tokens.accent,
                     textColor: tokens.text,
@@ -1796,6 +2227,69 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
                 ),
               ),
             ),
+
+            // Compact 3D Selection Action Bar when 1+ 3D strokes are selected
+            if (activeSelectionIds.isNotEmpty)
+              Positioned(
+                top: widget.topInset + AppSpacing.sm + 42,
+                left: widget.leftInset + AppSpacing.md,
+                right: widget.rightInset + AppSpacing.md,
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  child: UiSurface(
+                    key: const ValueKey('feather-3d-selection-bar'),
+                    color: tokens.panelElevated.withValues(alpha: 0.96),
+                    borderRadius: BorderRadius.circular(AppRadius.panel),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm,
+                      vertical: AppSpacing.xxs,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '${activeSelectionIds.length} selected',
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(
+                                color: tokens.text,
+                                fontWeight: FontWeight.w600,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                        ),
+                        _hudDivider(tokens),
+                        UiButton(
+                          key: const ValueKey('feather-3d-selection-duplicate'),
+                          size: UiButtonSize.xs,
+                          variant: UiButtonVariant.ghost,
+                          prefix: const Icon(shadcn.LucideIcons.copy, size: 12),
+                          onPressed: _duplicateSelectedStrokes,
+                          child: const Text('Duplicate'),
+                        ),
+                        UiButton(
+                          key: const ValueKey('feather-3d-selection-delete'),
+                          size: UiButtonSize.xs,
+                          variant: UiButtonVariant.ghost,
+                          prefix: const Icon(
+                            shadcn.LucideIcons.trash2,
+                            size: 12,
+                          ),
+                          onPressed: _deleteSelectedStrokes,
+                          child: const Text('Delete'),
+                        ),
+                        UiButton(
+                          key: const ValueKey('feather-3d-selection-clear'),
+                          size: UiButtonSize.xs,
+                          variant: UiButtonVariant.ghost,
+                          onPressed: () => setState(_selectedStrokeIds.clear),
+                          child: const Text('Done'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
 
             // Feather-style Gaming Joystick Pad for Move / Rotate / Scale in 3D space
             if (_showJoystick)

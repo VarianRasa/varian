@@ -205,7 +205,10 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
     };
   }
 
-  void _syncCanvasBrushToStudio(BrushConfig config) {
+  void _syncCanvasBrushToStudio(
+    BrushConfig config, {
+    bool activateBrushToolIfSelecting = false,
+  }) {
     final notifier = ref.read(
       drawingStudioProviderFamily(widget.initialPayload).notifier,
     );
@@ -232,6 +235,16 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
         if (current.activeEngineConfig != null ||
             current.activeBrush != mapped) {
           notifier.setBrush(mapped);
+        }
+      }
+      if (activateBrushToolIfSelecting) {
+        final canvasTool = ref.read(activeToolProvider);
+        if (canvasTool == CanvasTool.select &&
+            ref
+                    .read(drawingStudioProviderFamily(widget.initialPayload))
+                    .activeTool ==
+                StudioTool.brush) {
+          ref.read(activeToolProvider.notifier).setTool(CanvasTool.brush);
         }
       }
     } finally {
@@ -1729,7 +1742,7 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
     if (widget.inlineCanvasMode) {
       ref.listen<BrushConfig>(activeBrushConfigProvider, (prev, next) {
         if (prev == next) return;
-        _syncCanvasBrushToStudio(next);
+        _syncCanvasBrushToStudio(next, activateBrushToolIfSelecting: true);
       });
       ref.listen<CanvasTool>(activeToolProvider, (prev, next) {
         if (prev == next) return;

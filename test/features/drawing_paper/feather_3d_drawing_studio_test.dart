@@ -530,5 +530,112 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      'Select tool in 3D Drawing Studio selects, moves, duplicates, and deletes 3D strokes without drawing',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: testApp(
+              const CanvasEditorSurface(
+                projectId: 'feather-3d-select-tool-test',
+                services: CanvasEditorServices.embedded,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await selectWorkspaceStudio(tester, WorkspaceStudioMode.drawing);
+        await tester.pumpAndSettle();
+
+        final surfaceRect = tester.getRect(
+          find.byKey(const ValueKey('feather-3d-canvas-surface')),
+        );
+
+        // 1. Draw one 3D stroke in Brush mode across the center.
+        final drawGesture = await tester.startGesture(
+          surfaceRect.center + const Offset(-50, 0),
+        );
+        await drawGesture.moveTo(surfaceRect.center + const Offset(50, 0));
+        await drawGesture.up();
+        await tester.pumpAndSettle();
+
+        // 2. Click the Select icon in the bottom toolbar.
+        await tester.tap(
+          find.byKey(const ValueKey('canvas-toolbar-tool-select')),
+        );
+        await tester.pumpAndSettle();
+        expect(container.read(activeToolProvider), CanvasTool.select);
+
+        // 3. Drag on empty space (marquee) — must NOT create a brush stroke!
+        final emptyDrag = await tester.startGesture(
+          surfaceRect.topLeft + const Offset(120, 120),
+        );
+        await emptyDrag.moveTo(surfaceRect.topLeft + const Offset(180, 160));
+        await emptyDrag.up();
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('feather-3d-selection-bar')),
+          findsNothing,
+        );
+
+        // 4. Tap & drag on the drawn stroke -> selects and moves it (still 1 stroke!).
+        final selectDrag = await tester.startGesture(surfaceRect.center);
+        await selectDrag.moveTo(surfaceRect.center + const Offset(35, -20));
+        await selectDrag.up();
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const ValueKey('feather-3d-selection-bar')),
+          findsOneWidget,
+        );
+        expect(find.text('1 selected'), findsOneWidget);
+
+        // 5. Duplicate selected stroke -> 2 total strokes (1 new selected).
+        await tester.tap(
+          find.byKey(const ValueKey('feather-3d-selection-duplicate')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('1 selected'), findsOneWidget);
+
+        // 6. Delete selected duplicate -> back to 1 stroke, selection cleared.
+        await tester.tap(
+          find.byKey(const ValueKey('feather-3d-selection-delete')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('feather-3d-selection-bar')),
+          findsNothing,
+        );
+
+        // 7. Exit to Canvas and verify exactly 1 stroke exists (Select never drew extra strokes).
+        await tester.tap(find.byKey(const ValueKey('right-studio-tab-studio')));
+        await tester.pumpAndSettle();
+        final exitBtn = find.byKey(
+          const ValueKey('inline-studio-view-on-canvas'),
+        );
+        await tester.ensureVisible(exitBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(exitBtn);
+        await tester.pumpAndSettle();
+
+        final paperNode = container
+            .read(documentNodesProvider)
+            .singleWhere((n) => n.type == NodeType.drawingPaper);
+        final savedStrokes =
+            (paperNode.payload as DrawingPaperPayload).scene3d.strokes;
+        expect(savedStrokes, hasLength(1));
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }
