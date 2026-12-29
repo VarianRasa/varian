@@ -421,10 +421,6 @@ abstract final class Feather3DPaintEngine {
         if (proj != null) {
           final dist = (proj.screen - screenPos).distance;
           if (dist <= effectiveRadius) {
-            if (alphaLock && pt.color == null && !scoped) {
-              nextPts.add(pt);
-              continue;
-            }
             final normDist = (dist / effectiveRadius).clamp(0.0, 1.0);
             final curColor = pt.color ?? stroke.color;
             final painted = evaluatePaint(curColor, pt.position, normDist);
@@ -462,12 +458,6 @@ abstract final class Feather3DPaintEngine {
         if (proj == null) continue;
         final dist = (proj.screen - screenPos).distance;
         if (dist <= effectiveRadius) {
-          if (alphaLock &&
-              mesh.vertexColors != null &&
-              mesh.vertexColors![i].toARGB32() == mesh.color.toARGB32() &&
-              !scoped) {
-            continue;
-          }
           final normDist = (dist / effectiveRadius).clamp(0.0, 1.0);
           final painted = evaluatePaint(colors[i], mesh.vertices[i], normDist);
           if (painted.toARGB32() != colors[i].toARGB32()) {

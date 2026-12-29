@@ -86,6 +86,8 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
   bool _liquifying = false;
   bool _paintModeActive = false;
   bool _painting3D = false;
+  bool _paintingBrushStroke = false;
+  Feather3DPaintMode? _activePaintBrushMode;
   bool _paintMutated = false;
   Feather3DPaintMode _paintMode = Feather3DPaintMode.pigment;
   Feather3DPaintBlendMode _paintBlendMode = Feather3DPaintBlendMode.spectral;
@@ -201,6 +203,84 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
 
   double _paintRadiusPx(DrawingStudioState state) =>
       (state.brushSize * 2.2 + 12.0).clamp(14.0, 140.0);
+
+  bool _isFreehandPaintBrushMode(Feather3DPaintMode mode) => switch (mode) {
+    Feather3DPaintMode.pigment ||
+    Feather3DPaintMode.oilWet ||
+    Feather3DPaintMode.watercolor ||
+    Feather3DPaintMode.gouache ||
+    Feather3DPaintMode.acrylic ||
+    Feather3DPaintMode.airbrush ||
+    Feather3DPaintMode.colorize => true,
+    Feather3DPaintMode.wetSmudge ||
+    Feather3DPaintMode.dodgeLight ||
+    Feather3DPaintMode.burnShadow ||
+    Feather3DPaintMode.bucketFill ||
+    Feather3DPaintMode.gradient => false,
+  };
+
+  double _paintStrokeWidthWorld(
+    DrawingStudioState state,
+    Feather3DPaintMode mode,
+  ) {
+    final base = _strokeWidthWorld(state);
+    final mult = switch (mode) {
+      Feather3DPaintMode.airbrush => 3.2,
+      Feather3DPaintMode.watercolor => 2.6,
+      Feather3DPaintMode.pigment || Feather3DPaintMode.colorize => 2.3,
+      _ => 2.2,
+    };
+    return (base * mult).clamp(0.06, 2.2);
+  }
+
+  Color _sampleMixedPaintBrushColor({
+    required Offset screenPos,
+    required Size viewportSize,
+    required DrawingStudioState state,
+    required Set<String> visibleLayerIds,
+    required Feather3DPaintMode mode,
+  }) {
+    final base = state.primaryColor;
+    if (mode != Feather3DPaintMode.oilWet &&
+        mode != Feather3DPaintMode.watercolor &&
+        mode != Feather3DPaintMode.pigment) {
+      return base;
+    }
+    final under = Feather3DPaintEngine.sampleColorAtScreen(
+      scene: state.payload.scene3d,
+      visibleLayerIds: visibleLayerIds,
+      viewportSize: viewportSize,
+      screenPos: screenPos,
+    );
+    if (under != null) {
+      final pickAmount = switch (mode) {
+        Feather3DPaintMode.oilWet => 0.34,
+        Feather3DPaintMode.watercolor => 0.28,
+        _ => 0.22,
+      };
+      final current = _wetPaintCarry.carriedColor ?? base;
+      final mixed = Feather3DPaintEngine.compositePigment(
+        current,
+        under,
+        pickAmount,
+        _paintBlendMode,
+      );
+      _wetPaintCarry.carriedColor = mixed;
+      return mixed;
+    }
+    if (mode == Feather3DPaintMode.oilWet &&
+        _wetPaintCarry.carriedColor != null) {
+      final reloaded = Feather3DPaintEngine.compositePigment(
+        _wetPaintCarry.carriedColor!,
+        base,
+        0.16,
+        _paintBlendMode,
+      );
+      _wetPaintCarry.carriedColor = reloaded;
+      return reloaded;
+    }
+    return _wetPaintCarry.carriedColor ?? base;
+  }
 
   void _subdivideSelectedOrAllMeshes() {
     final scene = _state.payload.scene3d;
@@ -1511,6 +1591,54 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
 
       _wetPaintCarry.reset(state.primaryColor);
       _paintMutated = false;
+      final isAlphaLocked =
+          scene.alphaLockPaint || (state.activeLayer?.alphaLocked ?? false);
+      final useFreehandPaintBrush =
+          _isFreehandPaintBrushMode(activePaintMode) &&
+          _pbrChannel == Feather3DPbrChannel.albedo &&
+          !isAlphaLocked;
+
+      if (useFreehandPaintBrush) {
+        final ray = scene.camera.unprojectRay(
+          event.localPosition,
+          viewportSize,
+        );
+        final hit = Feather3DRaycaster.intersectGuide(
+          ray,
+          scene,
+          visibleLayerIds: visibleLayerIds,
+        );
+        if (hit == null) return;
+        final pressure = event.pressureMax > event.pressureMin
+            ? ((event.pressure - event.pressureMin) /
+                      (event.pressureMax - event.pressureMin))
+                  .clamp(0.25, 1.5)
+            : 1.0;
+        final mixedColor = _sampleMixedPaintBrushColor(
+          screenPos: event.localPosition,
+          viewportSize: viewportSize,
+          state: state,
+          visibleLayerIds: visibleLayerIds,
+          mode: activePaintMode,
+        );
+        setState(() {
+          _paintingBrushStroke = true;
+          _activePaintBrushMode = activePaintMode;
+          _paintHoverScreen = event.localPosition;
+          _activePoints
+            ..clear()
+            ..add(
+              Feather3DStrokePoint(
+                position: hit.point,
+                normal: hit.normal,
+                pressure: pressure,
+                color: mixedColor,
+              ),
+            );
+        });
+        return;
+      }
+
       setState(() {
         _painting3D = true;
         _paintHoverScreen = event.localPosition;
@@ -1639,6 +1767,49 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
       return;
     }
 
+    if (_paintingBrushStroke) {
+      final mode = _activePaintBrushMode ?? _paintMode;
+      final visibleLayerIds = {
+        for (final layer in state.payload.layers)
+          if (layer.visible) layer.id,
+      };
+      final ray = scene.camera.unprojectRay(event.localPosition, viewportSize);
+      final hit = Feather3DRaycaster.intersectGuide(
+        ray,
+        scene,
+        visibleLayerIds: visibleLayerIds,
+      );
+      if (hit == null) return;
+      if (_activePoints.isNotEmpty &&
+          _activePoints.last.position.distanceTo(hit.point) < 0.03) {
+        return;
+      }
+      final pressure = event.pressureMax > event.pressureMin
+          ? ((event.pressure - event.pressureMin) /
+                    (event.pressureMax - event.pressureMin))
+                .clamp(0.25, 1.5)
+          : 1.0;
+      final mixedColor = _sampleMixedPaintBrushColor(
+        screenPos: event.localPosition,
+        viewportSize: viewportSize,
+        state: state,
+        visibleLayerIds: visibleLayerIds,
+        mode: mode,
+      );
+      setState(() {
+        _paintHoverScreen = event.localPosition;
+        _activePoints.add(
+          Feather3DStrokePoint(
+            position: hit.point,
+            normal: hit.normal,
+            pressure: pressure,
+            color: mixedColor,
+          ),
+        );
+      });
+      return;
+    }
+
     if (_painting3D) {
       final activePaintMode = _effectivePaintMode(state);
       if (activePaintMode != null) {
@@ -1736,6 +1907,42 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
   }
 
   void _handlePointerUp() {
+    if (_paintingBrushStroke && _activePoints.isNotEmpty) {
+      final state = _state;
+      final scene = state.payload.scene3d;
+      final mode = _activePaintBrushMode ?? _paintMode;
+      final layerId = state.activeLayer?.id ?? 'layer_1';
+      final paintStroke = Feather3DStroke(
+        id: const Uuid().v4(),
+        layerId: layerId,
+        color: _activePoints.first.color ?? state.primaryColor,
+        baseWidth: _paintStrokeWidthWorld(state, mode),
+        opacity: state.brushOpacity,
+        brushStyle: Feather3DBrushStyle.flatRibbon,
+        material: scene.activeMaterial,
+        patternStamp: scene.activePatternStamp,
+        paintModeName: mode.name,
+        paintBlendModeName: _paintBlendMode.name,
+        paintGrainName: _paintGrainTexture.name,
+        points: List<Feather3DStrokePoint>.of(_activePoints),
+      );
+      final seedStrokes = scene.radialSymmetryCount > 1
+          ? Feather3DMeshOps.applyRadialSymmetry(
+              paintStroke,
+              scene.radialSymmetryCount,
+            )
+          : <Feather3DStroke>[paintStroke];
+      final toAdd = <Feather3DStroke>[...seedStrokes];
+      for (final s in seedStrokes) {
+        if (scene.mirrorX) toAdd.add(s.mirrored(mirrorX: true));
+        if (scene.mirrorZ) toAdd.add(s.mirrored(mirrorZ: true));
+        if (scene.mirrorX && scene.mirrorZ) {
+          toAdd.add(s.mirrored(mirrorX: true, mirrorZ: true));
+        }
+      }
+      _notifier.addFeather3dStrokes(toAdd);
+      _notifySceneMutated();
+    }
     if (_drawing && _activePoints.isNotEmpty) {
       final state = _state;
       final scene = state.payload.scene3d;
@@ -1858,6 +2065,8 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
       _erasing = false;
       _liquifying = false;
       _painting3D = false;
+      _paintingBrushStroke = false;
+      _activePaintBrushMode = null;
       _paintMutated = false;
       _sculpting = false;
       _sculptMutated = false;
@@ -2099,18 +2308,31 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
     };
 
     final liveStrokes = <Feather3DStroke>[];
-    if (_drawing && _activePoints.isNotEmpty) {
+    if ((_drawing || _paintingBrushStroke) && _activePoints.isNotEmpty) {
+      final isLivePaint = _paintingBrushStroke;
+      final livePaintMode = _activePaintBrushMode ?? _paintMode;
       final live = Feather3DStroke(
         id: 'live',
         layerId: state.activeLayer?.id ?? 'layer_1',
-        color: state.primaryColor,
-        baseWidth: _strokeWidthWorld(state),
+        color: isLivePaint
+            ? (_activePoints.first.color ?? state.primaryColor)
+            : state.primaryColor,
+        baseWidth: isLivePaint
+            ? _paintStrokeWidthWorld(state, livePaintMode)
+            : _strokeWidthWorld(state),
         opacity: state.brushOpacity,
-        brushStyle: scene.activeBrushStyle,
+        brushStyle: isLivePaint
+            ? Feather3DBrushStyle.flatRibbon
+            : scene.activeBrushStyle,
         material: scene.activeMaterial,
         patternStamp: scene.activePatternStamp,
-        studioBrushName: state.activeBrush.name,
-        engineConfigJson: state.activeEngineConfig?.toJson(),
+        paintModeName: isLivePaint ? livePaintMode.name : null,
+        paintBlendModeName: isLivePaint ? _paintBlendMode.name : null,
+        paintGrainName: isLivePaint ? _paintGrainTexture.name : null,
+        studioBrushName: isLivePaint ? null : state.activeBrush.name,
+        engineConfigJson: isLivePaint
+            ? null
+            : state.activeEngineConfig?.toJson(),
         points: _activePoints,
       );
       final radial = scene.radialSymmetryCount > 1
@@ -2619,7 +2841,7 @@ class _Feather3DCanvasWidgetState extends ConsumerState<Feather3DCanvasWidget>
                         _orbitModeLocked
                             ? 'Orbit Mode · Drag to rotate · Scroll: Zoom'
                             : isPaintingMode
-                            ? '3D Paint (${activePaintMode.label}) · Drag over 3D strokes/meshes to color · Scroll: Zoom'
+                            ? 'Paint Brush (${activePaintMode.label}) · Drag anywhere to paint in 3D · Toggle Alpha Lock to paint only inside shapes'
                             : isSelectTool
                             ? 'Select · Click/Marquee · Drag X/Y/Z gizmo to move'
                             : 'Draw on ${scene.activeGuide.label} · Right/Alt+Drag or ViewCube: Orbit',

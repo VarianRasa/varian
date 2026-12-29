@@ -1074,7 +1074,7 @@ void main() {
     );
 
     testWidgets(
-      '3D Paint mode in Drawing Studio paints existing 3D strokes without drawing extra strokes',
+      '3D Paint Brush freely paints painterly 3D strokes anywhere on canvas, and Alpha Lock restricts painting to existing strokes',
       (tester) async {
         tester.view.physicalSize = const Size(1440, 900);
         tester.view.devicePixelRatio = 1.0;
@@ -1103,7 +1103,7 @@ void main() {
           find.byKey(const ValueKey('feather-3d-canvas-surface')),
         );
 
-        // 1. Draw 1 blue 3D stroke.
+        // 1. Draw 1 blue 3D line stroke.
         await container
             .read(activeBrushConfigProvider.notifier)
             .setColor(const Color(0xFF2563EB));
@@ -1115,7 +1115,7 @@ void main() {
         await draw.up();
         await tester.pumpAndSettle();
 
-        // 2. Enable 3D Paint mode -> verify Paint Bar opens -> paint yellow over stroke.
+        // 2. Enable 3D Paint mode -> choose Watercolor -> paint freely on empty canvas area!
         await tester.tap(
           find.byKey(const ValueKey('feather-3d-paint-toggle-btn')),
         );
@@ -1124,19 +1124,35 @@ void main() {
           find.byKey(const ValueKey('feather-3d-paint-bar')),
           findsOneWidget,
         );
+        await tester.tap(
+          find.byKey(const ValueKey('feather-3d-paint-mode-watercolor')),
+        );
+        await tester.pumpAndSettle();
         await container
             .read(activeBrushConfigProvider.notifier)
             .setColor(const Color(0xFFEF4444));
         await tester.pumpAndSettle();
 
-        final paintDrag = await tester.startGesture(
-          rect.center + const Offset(-20, 0),
+        final freePaint = await tester.startGesture(
+          rect.center + const Offset(-40, 80),
         );
-        await paintDrag.moveTo(rect.center + const Offset(20, 0));
-        await paintDrag.up();
+        await freePaint.moveTo(rect.center + const Offset(40, 80));
+        await freePaint.up();
         await tester.pumpAndSettle();
 
-        // Exit to Canvas and confirm still 1 stroke, now painted with per-point color!
+        // 3. Enable Alpha Lock -> paint over the original blue line stroke (recolors existing stroke without adding a 3rd stroke!).
+        await tester.tap(
+          find.byKey(const ValueKey('feather-3d-paint-alphalock-btn')),
+        );
+        await tester.pumpAndSettle();
+        final lockedPaint = await tester.startGesture(
+          rect.center + const Offset(-20, 0),
+        );
+        await lockedPaint.moveTo(rect.center + const Offset(20, 0));
+        await lockedPaint.up();
+        await tester.pumpAndSettle();
+
+        // Exit to Canvas and verify both behaviors!
         await tester.tap(find.byKey(const ValueKey('right-studio-tab-studio')));
         await tester.pumpAndSettle();
         final exitBtn = find.byKey(
@@ -1152,10 +1168,13 @@ void main() {
             .singleWhere((n) => n.type == NodeType.drawingPaper);
         final savedStrokes =
             (paperNode.payload as DrawingPaperPayload).scene3d.strokes;
-        expect(savedStrokes, hasLength(1));
+        // 1 line stroke + 1 freehand Watercolor paint brush stroke = 2 (Alpha Lock did NOT add a 3rd stroke).
+        expect(savedStrokes, hasLength(2));
+        expect(savedStrokes[0].points.any((pt) => pt.color != null), isTrue);
+        expect(savedStrokes[1].paintModeName, 'watercolor');
         expect(
-          savedStrokes.single.points.any((pt) => pt.color != null),
-          isTrue,
+          savedStrokes[1].baseWidth,
+          greaterThan(savedStrokes[0].baseWidth),
         );
         expect(tester.takeException(), isNull);
       },

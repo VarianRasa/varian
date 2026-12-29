@@ -491,6 +491,9 @@ class Feather3DStroke {
   final Feather3DBrushStyle brushStyle;
   final Feather3DMaterialKind material;
   final Feather3DPatternStamp patternStamp;
+  final String? paintModeName;
+  final String? paintBlendModeName;
+  final String? paintGrainName;
   final String? studioBrushName;
   final Map<String, dynamic>? engineConfigJson;
   final List<Feather3DStrokePoint> points;
@@ -504,6 +507,9 @@ class Feather3DStroke {
     this.brushStyle = Feather3DBrushStyle.smoothTube,
     this.material = Feather3DMaterialKind.matteClay,
     this.patternStamp = Feather3DPatternStamp.none,
+    this.paintModeName,
+    this.paintBlendModeName,
+    this.paintGrainName,
     this.studioBrushName,
     this.engineConfigJson,
     required this.points,
@@ -550,6 +556,9 @@ class Feather3DStroke {
       brushStyle: brushStyle,
       material: material,
       patternStamp: patternStamp,
+      paintModeName: paintModeName,
+      paintBlendModeName: paintBlendModeName,
+      paintGrainName: paintGrainName,
       studioBrushName: studioBrushName,
       engineConfigJson: engineConfigJson,
       points: [
@@ -577,6 +586,9 @@ class Feather3DStroke {
     Feather3DBrushStyle? brushStyle,
     Feather3DMaterialKind? material,
     Feather3DPatternStamp? patternStamp,
+    String? paintModeName,
+    String? paintBlendModeName,
+    String? paintGrainName,
     String? studioBrushName,
     Map<String, dynamic>? engineConfigJson,
     List<Feather3DStrokePoint>? points,
@@ -589,6 +601,9 @@ class Feather3DStroke {
     brushStyle: brushStyle ?? this.brushStyle,
     material: material ?? this.material,
     patternStamp: patternStamp ?? this.patternStamp,
+    paintModeName: paintModeName ?? this.paintModeName,
+    paintBlendModeName: paintBlendModeName ?? this.paintBlendModeName,
+    paintGrainName: paintGrainName ?? this.paintGrainName,
     studioBrushName: studioBrushName ?? this.studioBrushName,
     engineConfigJson: engineConfigJson ?? this.engineConfigJson,
     points: points ?? this.points,
@@ -604,6 +619,9 @@ class Feather3DStroke {
     if (material != Feather3DMaterialKind.matteClay) 'material': material.name,
     if (patternStamp != Feather3DPatternStamp.none)
       'patternStamp': patternStamp.name,
+    if (paintModeName != null) 'paintModeName': paintModeName,
+    if (paintBlendModeName != null) 'paintBlendModeName': paintBlendModeName,
+    if (paintGrainName != null) 'paintGrainName': paintGrainName,
     if (studioBrushName != null) 'studioBrushName': studioBrushName,
     if (engineConfigJson != null) 'engineConfigJson': engineConfigJson,
     'points': points.map((p) => p.toJson()).toList(growable: false),
@@ -627,7 +645,7 @@ class Feather3DStroke {
       color: Color((raw['color'] as num?)?.toInt() ?? 0xFF1E293B),
       baseWidth: ((raw['baseWidth'] as num?)?.toDouble() ?? 0.08).clamp(
         0.008,
-        1.5,
+        2.5,
       ),
       opacity: ((raw['opacity'] as num?)?.toDouble() ?? 1.0).clamp(0.05, 1.0),
       brushStyle: Feather3DBrushStyle.fromName(raw['brushStyle'] as String?),
@@ -635,6 +653,9 @@ class Feather3DStroke {
       patternStamp: Feather3DPatternStamp.fromName(
         raw['patternStamp'] as String?,
       ),
+      paintModeName: raw['paintModeName'] as String?,
+      paintBlendModeName: raw['paintBlendModeName'] as String?,
+      paintGrainName: raw['paintGrainName'] as String?,
       studioBrushName: raw['studioBrushName'] as String?,
       engineConfigJson: rawEngine is Map
           ? Map<String, dynamic>.from(rawEngine)

@@ -1102,7 +1102,9 @@ class Feather3DScenePainter extends CustomPainter {
           ? BrushStudioConfig.fromStoredStroke(stroke.engineConfigJson)
           : null;
 
-      if (studioBrush != null || engineConfig != null) {
+      if (stroke.paintModeName != null ||
+          studioBrush != null ||
+          engineConfig != null) {
         _collectProjectedBrushRuns(
           items: items,
           stroke: stroke,
@@ -1294,9 +1296,11 @@ class Feather3DScenePainter extends CustomPainter {
         green: (cg / n).clamp(0.0, 1.0),
         blue: (cb / n).clamp(0.0, 1.0),
       );
+      final maxW = stroke.paintModeName != null ? 240.0 : 110.0;
+      final minW = stroke.paintModeName != null ? 4.0 : 1.2;
       final screenW = (stroke.baseWidth * avgPressure * avgScale).clamp(
-        1.2,
-        110.0,
+        minW,
+        maxW,
       );
       final shaded = _shadeColor3D(
         baseColor: avgBaseColor,
@@ -1306,7 +1310,7 @@ class Feather3DScenePainter extends CustomPainter {
         lightDir: lightDir,
         fogColor: fogColor,
         material: stroke.material,
-        preserveVividColor: preserveVivid,
+        preserveVividColor: preserveVivid || stroke.paintModeName != null,
       );
       items.add(
         _Projected3DBrushRun(
@@ -1321,6 +1325,8 @@ class Feather3DScenePainter extends CustomPainter {
           material: stroke.material,
           studioBrush: studioBrush,
           engineConfig: engineConfig,
+          paintModeName: stroke.paintModeName,
+          paintBlendModeName: stroke.paintBlendModeName,
         ),
       );
       runIndex++;
@@ -1359,6 +1365,192 @@ class Feather3DScenePainter extends CustomPainter {
     flushRun();
   }
 
+  void _paint3DPaintBrushRun(Canvas canvas, _Projected3DBrushRun run) {
+    final pts = run.points;
+    if (pts.isEmpty) return;
+    final w = run.width.clamp(4.0, 240.0);
+    final a = run.alpha.clamp(0.05, 1.0);
+    final base = run.color;
+    final blend = switch (run.paintBlendModeName) {
+      'multiply' => BlendMode.multiply,
+      'screen' => BlendMode.screen,
+      'overlay' => BlendMode.overlay,
+      'hue' => BlendMode.hue,
+      _ => BlendMode.srcOver,
+    };
+
+    final isSingleDot =
+        pts.length == 1 || pts.every((p) => (p - pts.first).distance < 0.8);
+    final path = isSingleDot ? null : _buildSmoothPath(pts);
+
+    void drawStrokeOrDot(Paint paint) {
+      paint.blendMode = blend;
+      if (isSingleDot) {
+        final radius = paint.strokeWidth * 0.5;
+        paint.style = PaintingStyle.fill;
+        canvas.drawCircle(pts.first, radius, paint);
+      } else {
+        paint.style = PaintingStyle.stroke;
+        paint.strokeCap = StrokeCap.round;
+        paint.strokeJoin = StrokeJoin.round;
+        canvas.drawPath(path!, paint);
+      }
+    }
+
+    switch (run.paintModeName) {
+      case 'airbrush':
+        // Soft wide Gaussian mist + smooth central glow
+        drawStrokeOrDot(
+          Paint()
+            ..color = base.withValues(alpha: (a * 0.34).clamp(0.04, 0.7))
+            ..strokeWidth = w * 1.45
+            ..maskFilter = MaskFilter.blur(
+              BlurStyle.normal,
+              (w * 0.42).clamp(4.0, 36.0),
+            ),
+        );
+        drawStrokeOrDot(
+          Paint()
+            ..color = base.withValues(alpha: (a * 0.48).clamp(0.06, 0.85))
+            ..strokeWidth = w * 0.72
+            ..maskFilter = MaskFilter.blur(
+              BlurStyle.normal,
+              (w * 0.2).clamp(2.0, 18.0),
+            ),
+        );
+
+      case 'watercolor':
+        // Wet-on-wet translucent wash with darker pigment edge bloom
+        final edgeCol = Color.lerp(base, const Color(0xFF0F172A), 0.24)!;
+        drawStrokeOrDot(
+          Paint()
+            ..color = edgeCol.withValues(alpha: (a * 0.26).clamp(0.05, 0.55))
+            ..strokeWidth = w * 1.18
+            ..maskFilter = MaskFilter.blur(
+              BlurStyle.normal,
+              (w * 0.14).clamp(1.5, 10.0),
+            ),
+        );
+        drawStrokeOrDot(
+          Paint()
+            ..color = base.withValues(alpha: (a * 0.42).clamp(0.08, 0.72))
+            ..strokeWidth = w * 0.96,
+        );
+        drawStrokeOrDot(
+          Paint()
+            ..color = Color.lerp(
+              base,
+              Colors.white,
+              0.18,
+            )!.withValues(alpha: (a * 0.18).clamp(0.04, 0.38))
+            ..strokeWidth = w * 0.55,
+        );
+
+      case 'oilWet':
+        // Thick multi-bristle impasto oil paint with wet sheen ridge
+        drawStrokeOrDot(
+          Paint()
+            ..color = Color.lerp(
+              base,
+              const Color(0xFF0F172A),
+              0.14,
+            )!.withValues(alpha: (a * 0.9).clamp(0.1, 1.0))
+            ..strokeWidth = w * 1.04,
+        );
+        drawStrokeOrDot(
+          Paint()
+            ..color = base.withValues(alpha: (a * 0.92).clamp(0.1, 1.0))
+            ..strokeWidth = w * 0.86,
+        );
+        if (!isSingleDot) {
+          // Parallel bristle ridges & wet specular streak
+          canvas.save();
+          canvas.translate(-w * 0.12, -w * 0.12);
+          drawStrokeOrDot(
+            Paint()
+              ..color = Color.lerp(
+                base,
+                Colors.white,
+                0.22,
+              )!.withValues(alpha: (a * 0.42).clamp(0.06, 0.65))
+              ..strokeWidth = (w * 0.24).clamp(1.5, 22.0),
+          );
+          canvas.restore();
+        }
+
+      case 'gouache':
+        // Velvety opaque matte flat-paint coverage
+        final matte = Color.lerp(base, Colors.white, 0.04)!;
+        drawStrokeOrDot(
+          Paint()
+            ..color = matte.withValues(alpha: (a * 0.96).clamp(0.1, 1.0))
+            ..strokeWidth = w * 1.05,
+        );
+
+      case 'acrylic':
+        // Vibrant satin opaque body with crisp satin sheen
+        final hsl = HSLColor.fromColor(base);
+        final vivid = hsl
+            .withSaturation((hsl.saturation * 1.08).clamp(0.0, 1.0))
+            .toColor();
+        drawStrokeOrDot(
+          Paint()
+            ..color = vivid.withValues(alpha: (a * 0.94).clamp(0.1, 1.0))
+            ..strokeWidth = w,
+        );
+        if (!isSingleDot) {
+          canvas.save();
+          canvas.translate(0, -w * 0.14);
+          drawStrokeOrDot(
+            Paint()
+              ..color = Colors.white.withValues(
+                alpha: (a * 0.18).clamp(0.03, 0.3),
+              )
+              ..strokeWidth = (w * 0.22).clamp(1.5, 16.0),
+          );
+          canvas.restore();
+        }
+
+      case 'colorize':
+        // Translucent hue glaze wash
+        final glazePaint = Paint()
+          ..color = base.withValues(alpha: (a * 0.52).clamp(0.08, 0.85))
+          ..strokeWidth = w * 1.15
+          ..maskFilter = MaskFilter.blur(
+            BlurStyle.normal,
+            (w * 0.12).clamp(1.0, 10.0),
+          )
+          ..blendMode = BlendMode.color;
+        if (isSingleDot) {
+          glazePaint.style = PaintingStyle.fill;
+          canvas.drawCircle(pts.first, w * 0.58, glazePaint);
+        } else {
+          glazePaint
+            ..style = PaintingStyle.stroke
+            ..strokeCap = StrokeCap.round
+            ..strokeJoin = StrokeJoin.round;
+          canvas.drawPath(path!, glazePaint);
+        }
+
+      default:
+        // 'pigment': lush Kubelka-Munk spectral paint brush with soft textured body
+        drawStrokeOrDot(
+          Paint()
+            ..color = base.withValues(alpha: (a * 0.45).clamp(0.08, 0.78))
+            ..strokeWidth = w * 1.16
+            ..maskFilter = MaskFilter.blur(
+              BlurStyle.normal,
+              (w * 0.08).clamp(1.0, 6.0),
+            ),
+        );
+        drawStrokeOrDot(
+          Paint()
+            ..color = base.withValues(alpha: (a * 0.92).clamp(0.12, 1.0))
+            ..strokeWidth = w * 0.92,
+        );
+    }
+  }
+
   static Path _buildSmoothPath(List<Offset> points) {
     final path = Path()..moveTo(points.first.dx, points.first.dy);
     if (points.length == 2) {
@@ -1386,6 +1578,11 @@ class Feather3DScenePainter extends CustomPainter {
   ) {
     final pts = run.points;
     if (pts.isEmpty) return;
+
+    if (run.paintModeName != null) {
+      _paint3DPaintBrushRun(canvas, run);
+      return;
+    }
 
     final effectiveColor = run.color.withValues(alpha: run.alpha);
     final isSingleDot =
@@ -2228,6 +2425,8 @@ class _Projected3DBrushRun extends _Projected3DDrawItem {
   final Feather3DMaterialKind material;
   final StudioBrushCategory? studioBrush;
   final BrushStudioConfig? engineConfig;
+  final String? paintModeName;
+  final String? paintBlendModeName;
 
   _Projected3DBrushRun({
     required this.strokeId,
@@ -2241,6 +2440,8 @@ class _Projected3DBrushRun extends _Projected3DDrawItem {
     required this.material,
     this.studioBrush,
     this.engineConfig,
+    this.paintModeName,
+    this.paintBlendModeName,
   });
 }
 
