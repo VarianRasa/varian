@@ -15,6 +15,7 @@ import 'package:varian/features/drawing_paper/domain/models/krita_brush_catalog.
 import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_persistence.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
+import 'package:varian/features/drawing_paper/presentation/studio/feather_3d_canvas.dart';
 import 'package:varian/features/drawing_paper/domain/services/krita_brush_engine.dart';
 import 'package:varian/features/drawing_paper/domain/services/brush_engines/unified_brush_engine.dart';
 import 'package:varian/domain/models/rich_text.dart';
@@ -9778,6 +9779,81 @@ class NodePainter {
       return;
     }
     final rect = Rect.fromLTWH(0, 0, node.width, node.height);
+
+    final has2dContent = payload.layers.any(
+      (l) =>
+          l.strokes.isNotEmpty ||
+          l.shapes.isNotEmpty ||
+          l.texts.isNotEmpty ||
+          l.imageDataBase64 != null,
+    );
+    final renderAs3dCard =
+        payload.scene3d.enabled &&
+        (payload.scene3d.strokes.isNotEmpty || !has2dContent);
+
+    if (renderAs3dCard) {
+      final rr = RRect.fromRectAndRadius(rect, const Radius.circular(12.0));
+      canvas.drawRRect(
+        rr.shift(const Offset(0, 2)),
+        Paint()
+          ..color = Colors.black.withValues(alpha: 0.14)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6.0),
+      );
+      canvas.save();
+      canvas.clipRRect(rr);
+      final visibleIds = {
+        for (final layer in payload.layers)
+          if (layer.visible) layer.id,
+      };
+      final layerOpacities = {
+        for (final layer in payload.layers) layer.id: layer.opacity,
+      };
+      final painter = Feather3DScenePainter(
+        scene: payload.scene3d,
+        visibleLayerIds: visibleIds,
+        layerOpacities: layerOpacities,
+        isDark: payload.paperColor.computeLuminance() < 0.45,
+        accentColor: const Color(0xFF4F6EF7),
+        textColor: const Color(0xFF0F172A),
+        mutedColor: const Color(0xFF64748B),
+        compactCardPreview: true,
+      );
+      painter.paint(canvas, rect.size);
+      canvas.restore();
+
+      canvas.drawRRect(
+        rr.deflate(0.5),
+        Paint()
+          ..color = const Color(0xFF94A3B8).withValues(alpha: 0.45)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.0,
+      );
+
+      final tagRect = Rect.fromLTWH(0, -24, min(node.width, 210.0), 20);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(tagRect, const Radius.circular(6)),
+        Paint()..color = const Color(0xFF0F172A),
+      );
+      final strokeCount = payload.scene3d.strokes.length;
+      final label = strokeCount > 0
+          ? '3D Studio · $strokeCount strokes'
+          : '3D Paper Studio · ${payload.presetName}';
+      final tp = TextPainter(
+        text: TextSpan(
+          text: label,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 10.5,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+        ellipsis: '…',
+      )..layout(maxWidth: max(24.0, tagRect.width - 12));
+      tp.paint(canvas, Offset(6, -24 + (20 - tp.height) / 2));
+      return;
+    }
 
     // 1. Drop shadow fisik kertas
     final shadowPath = Path()..addRect(rect);

@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image/image.dart' as img;
 import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
+import 'package:varian/features/drawing_paper/domain/models/feather_3d_scene.dart';
 import 'package:varian/features/drawing_paper/domain/models/krita_brush_catalog.dart';
 import 'package:varian/features/drawing_paper/domain/models/manga_frame.dart';
 import 'package:varian/features/drawing_paper/domain/models/raster_edit_operation.dart';
@@ -3412,6 +3413,82 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
       rasterSurface: preview.surface,
       rasterPreviewScale: preview.scale,
       selection: null,
+    );
+  }
+
+  /// Updates the Feather 3D scene metadata or camera (optionally recording undo).
+  void updateScene3d(
+    Feather3DSceneData Function(Feather3DSceneData current) updater, {
+    bool recordHistory = false,
+    String historyLabel = 'Edit 3D scene',
+  }) {
+    if (recordHistory) {
+      _recordHistory(historyLabel);
+    }
+    final nextScene = updater(state.payload.scene3d);
+    state = state.copyWith(payload: state.payload.copyWith(scene3d: nextScene));
+  }
+
+  /// Appends one or more 3D strokes (for example primary + mirrored) with undo.
+  void addFeather3dStrokes(List<Feather3DStroke> newStrokes) {
+    if (newStrokes.isEmpty) return;
+    _recordHistory('3D Stroke');
+    final current = state.payload.scene3d;
+    state = state.copyWith(
+      payload: state.payload.copyWith(
+        scene3d: current.copyWith(strokes: [...current.strokes, ...newStrokes]),
+      ),
+    );
+  }
+
+  /// Replaces the 3D stroke list (for 3D erase, 3D liquify, or 3D transform).
+  void replaceFeather3dStrokes(
+    List<Feather3DStroke> nextStrokes, {
+    bool recordHistory = true,
+    String historyLabel = 'Edit 3D strokes',
+  }) {
+    if (recordHistory) {
+      _recordHistory(historyLabel);
+    }
+    final current = state.payload.scene3d;
+    state = state.copyWith(
+      payload: state.payload.copyWith(
+        scene3d: current.copyWith(strokes: nextStrokes),
+      ),
+    );
+  }
+
+  /// Captures the current 3D camera viewpoint into the Sequence storyboard.
+  void captureCameraShot3d() {
+    _recordHistory('Capture 3D camera shot');
+    final current = state.payload.scene3d;
+    final nextIndex = current.sequenceShots.length + 1;
+    final shot = Feather3DCameraShot(
+      id: 'shot_${DateTime.now().microsecondsSinceEpoch}',
+      label: 'Shot $nextIndex',
+      camera: current.camera,
+    );
+    state = state.copyWith(
+      payload: state.payload.copyWith(
+        scene3d: current.copyWith(
+          sequenceShots: [...current.sequenceShots, shot],
+        ),
+      ),
+    );
+  }
+
+  /// Removes a saved camera shot from the 3D Sequence list.
+  void removeCameraShot3d(String shotId) {
+    _recordHistory('Remove 3D camera shot');
+    final current = state.payload.scene3d;
+    state = state.copyWith(
+      payload: state.payload.copyWith(
+        scene3d: current.copyWith(
+          sequenceShots: current.sequenceShots
+              .where((s) => s.id != shotId)
+              .toList(growable: false),
+        ),
+      ),
     );
   }
 

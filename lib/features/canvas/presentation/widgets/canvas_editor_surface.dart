@@ -10710,47 +10710,15 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   void _openDrawingPaperStudio(CanvasNode node) {
     // Batch 12 round 6: combined predicate (bare getter fail-open).
     if (!_canMutateCanvas || node.locked) return;
-    final payload = node.payload as DrawingPaperPayload;
-    VoidCallback? flushDraft;
-    Widget buildStudio(
-      CanvasNode targetNode,
-      DrawingPaperPayload targetPayload, {
-      ValueChanged<VoidCallback?>? onRegisterDraftFlush,
-    }) => DrawingStudioScreen(
-      initialPayload: targetPayload,
-      onRegisterDraftFlush: onRegisterDraftFlush,
-      onSaveAndExit: (updated) {
-        _saveDrawingStudioWorkspace(targetNode, targetPayload, updated);
-      },
-    );
-    unawaited(
-      _openDockedEditorPanel<void>(
-        title: 'Drawing Paper Studio',
-        icon: LucideIcons.penLine,
-        preferredWidth: 820,
-        preferredHeight: 540,
-        builder: (_) => buildStudio(
-          node,
-          payload,
-          onRegisterDraftFlush: (cb) => flushDraft = cb,
-        ),
-        onExpandFullScreen: () {
-          flushDraft?.call();
-          final latestNode = ref
-              .read(documentNodesProvider)
-              .firstWhere((n) => n.id == node.id, orElse: () => node);
-          final latestPayload = latestNode.payload is DrawingPaperPayload
-              ? latestNode.payload as DrawingPaperPayload
-              : payload;
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) => buildStudio(latestNode, latestPayload),
-            ),
-          );
-        },
-      ),
-    );
+    if (node.payload is! DrawingPaperPayload) return;
+    // Enter the full Feather-style 3D Drawing Studio directly with this Paper
+    // Studio card so exiting returns cleanly back to the card on Canvas Studio.
+    ref.read(activeDrawingStudioNodeIdProvider.notifier).state = node.id;
+    _activateInlineDrawingStudio(preferredNode: node);
+    if (ref.read(workspaceStudioModeProvider) != WorkspaceStudioMode.drawing) {
+      ref.read(workspaceStudioModeProvider.notifier).state =
+          WorkspaceStudioMode.drawing;
+    }
   }
 
   List<CanvasNode> _sortedDeckFrames(List<CanvasNode> pageNodes) =>

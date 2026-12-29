@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'node_payload.dart';
 import 'stacki_style.dart';
+import '../../features/drawing_paper/domain/models/feather_3d_scene.dart';
 import '../../features/drawing_paper/domain/models/manga_frame.dart';
 import '../../features/drawing_paper/domain/models/raster_edit_operation.dart';
 import '../../features/drawing_paper/domain/models/ruler_guide.dart';
@@ -1378,6 +1379,7 @@ class DrawingPaperPayload extends NodePayload {
   final bool enableTaper;
   final List<String> colorHistory; // Hex strings or RGBA
   final List<DrawingPaperPage> studioPages;
+  final Feather3DSceneData scene3d;
 
   DrawingPaperPayload({
     this.presetName = 'A4 Portrait',
@@ -1413,6 +1415,7 @@ class DrawingPaperPayload extends NodePayload {
       '#EAB308',
     ],
     this.studioPages = const [],
+    this.scene3d = const Feather3DSceneData(),
     super.stackiStyle,
   }) : layers =
            layers ??
@@ -1507,6 +1510,9 @@ class DrawingPaperPayload extends NodePayload {
             '#8B5CF6',
             '#EAB308',
           ],
+      scene3d: json['scene3d'] != null
+          ? Feather3DSceneData.fromJson(json['scene3d'])
+          : const Feather3DSceneData(),
       stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
   }
@@ -1540,6 +1546,7 @@ class DrawingPaperPayload extends NodePayload {
     'stabilizerStrength': stabilizerStrength,
     'enableTaper': enableTaper,
     'colorHistory': colorHistory,
+    'scene3d': scene3d.toJson(),
     if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
@@ -1590,6 +1597,7 @@ class DrawingPaperPayload extends NodePayload {
     'stabilizerStrength': stabilizerStrength,
     'enableTaper': enableTaper,
     'colorHistory': colorHistory,
+    'scene3d': scene3d.toJson(),
     if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
@@ -1619,6 +1627,7 @@ class DrawingPaperPayload extends NodePayload {
     stabilizerStrength: stabilizerStrength,
     enableTaper: enableTaper,
     colorHistory: List.of(colorHistory),
+    scene3d: scene3d.clone(),
     stackiStyle: stackiStyle,
   );
 
@@ -1651,6 +1660,7 @@ class DrawingPaperPayload extends NodePayload {
     bool? enableTaper,
     List<String>? colorHistory,
     List<DrawingPaperPage>? studioPages,
+    Feather3DSceneData? scene3d,
     StackiStyle? stackiStyle,
   }) {
     return DrawingPaperPayload(
@@ -1684,6 +1694,7 @@ class DrawingPaperPayload extends NodePayload {
       stabilizerStrength: stabilizerStrength ?? this.stabilizerStrength,
       enableTaper: enableTaper ?? this.enableTaper,
       colorHistory: colorHistory ?? this.colorHistory,
+      scene3d: scene3d ?? this.scene3d,
       stackiStyle: stackiStyle ?? this.stackiStyle,
     );
   }

@@ -8,12 +8,14 @@ import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
+import 'package:varian/features/drawing_paper/domain/models/feather_3d_scene.dart';
 import 'package:varian/features/drawing_paper/domain/models/manga_frame.dart';
 import 'package:varian/features/drawing_paper/domain/models/ruler_guide.dart';
 import 'package:varian/features/drawing_paper/domain/models/selection_mask.dart';
 import 'package:varian/features/drawing_paper/domain/services/animation_export_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/color_harmony_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
+import 'package:varian/features/drawing_paper/domain/services/feather_3d_exporter.dart';
 import 'package:varian/features/drawing_paper/domain/services/psd_export_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/psd_import_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/transform_warp_service.dart';
@@ -804,11 +806,232 @@ class StudioInlineRightStudioTab extends ConsumerWidget {
       );
     }
 
+    final scene3d = state.payload.scene3d;
     return Column(
       key: const ValueKey('inline-drawing-studio-right-tab'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
+        // 0. Feather-style 3D Drawing Space Controls
+        sectionHeading(
+          '3D Drawing Space',
+          trailing: '${scene3d.strokes.length} strokes',
+        ),
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            UiButton(
+              key: const ValueKey('inline-studio-mode-3d-btn'),
+              size: UiButtonSize.xs,
+              variant: scene3d.enabled
+                  ? UiButtonVariant.primary
+                  : UiButtonVariant.outline,
+              prefix: const Icon(shadcn.LucideIcons.box, size: 12),
+              onPressed: () =>
+                  notifier.updateScene3d((s) => s.copyWith(enabled: true)),
+              child: const Text('3D Space'),
+            ),
+            UiButton(
+              key: const ValueKey('inline-studio-mode-2d-btn'),
+              size: UiButtonSize.xs,
+              variant: !scene3d.enabled
+                  ? UiButtonVariant.primary
+                  : UiButtonVariant.outline,
+              prefix: const Icon(shadcn.LucideIcons.fileText, size: 12),
+              onPressed: () =>
+                  notifier.updateScene3d((s) => s.copyWith(enabled: false)),
+              child: const Text('2D Paper'),
+            ),
+          ],
+        ),
+        if (scene3d.enabled) ...[
+          const SizedBox(height: AppSpacing.xs),
+          Wrap(
+            spacing: AppSpacing.xs,
+            runSpacing: AppSpacing.xs,
+            children: [
+              for (final style in Feather3DBrushStyle.values)
+                UiButton(
+                  key: ValueKey('inline-studio-3d-brush-${style.name}'),
+                  size: UiButtonSize.xs,
+                  variant: scene3d.activeBrushStyle == style
+                      ? UiButtonVariant.primary
+                      : UiButtonVariant.outline,
+                  onPressed: () => notifier.updateScene3d(
+                    (s) => s.copyWith(activeBrushStyle: style),
+                  ),
+                  child: Text(style.label),
+                ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Wrap(
+            spacing: AppSpacing.xs,
+            runSpacing: AppSpacing.xs,
+            children: [
+              UiButton(
+                key: const ValueKey('inline-studio-3d-lighting-btn'),
+                size: UiButtonSize.xs,
+                variant: scene3d.lightingEnabled
+                    ? UiButtonVariant.primary
+                    : UiButtonVariant.outline,
+                onPressed: () => notifier.updateScene3d(
+                  (s) => s.copyWith(lightingEnabled: !s.lightingEnabled),
+                ),
+                child: const Text('Lighting'),
+              ),
+              UiButton(
+                key: const ValueKey('inline-studio-3d-shadow-btn'),
+                size: UiButtonSize.xs,
+                variant: scene3d.floorShadowEnabled
+                    ? UiButtonVariant.primary
+                    : UiButtonVariant.outline,
+                onPressed: () => notifier.updateScene3d(
+                  (s) => s.copyWith(floorShadowEnabled: !s.floorShadowEnabled),
+                ),
+                child: const Text('Shadow'),
+              ),
+              UiButton(
+                key: const ValueKey('inline-studio-3d-mirror-x-btn'),
+                size: UiButtonSize.xs,
+                variant: scene3d.mirrorX
+                    ? UiButtonVariant.primary
+                    : UiButtonVariant.outline,
+                onPressed: () => notifier.updateScene3d(
+                  (s) => s.copyWith(mirrorX: !s.mirrorX),
+                ),
+                child: const Text('Mirror X'),
+              ),
+              UiButton(
+                key: const ValueKey('inline-studio-3d-mirror-z-btn'),
+                size: UiButtonSize.xs,
+                variant: scene3d.mirrorZ
+                    ? UiButtonVariant.primary
+                    : UiButtonVariant.outline,
+                onPressed: () => notifier.updateScene3d(
+                  (s) => s.copyWith(mirrorZ: !s.mirrorZ),
+                ),
+                child: const Text('Mirror Z'),
+              ),
+              UiButton(
+                key: const ValueKey('inline-studio-3d-grid-btn'),
+                size: UiButtonSize.xs,
+                variant: scene3d.showFloorGrid
+                    ? UiButtonVariant.primary
+                    : UiButtonVariant.outline,
+                onPressed: () => notifier.updateScene3d(
+                  (s) => s.copyWith(showFloorGrid: !s.showFloorGrid),
+                ),
+                child: const Text('3D Grid'),
+              ),
+              UiButton(
+                key: const ValueKey('inline-studio-3d-guide-wire-btn'),
+                size: UiButtonSize.xs,
+                variant: scene3d.showGuideWireframe
+                    ? UiButtonVariant.primary
+                    : UiButtonVariant.outline,
+                onPressed: () => notifier.updateScene3d(
+                  (s) => s.copyWith(showGuideWireframe: !s.showGuideWireframe),
+                ),
+                child: const Text('Guide'),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Wrap(
+            spacing: AppSpacing.xs,
+            runSpacing: AppSpacing.xs,
+            children: [
+              for (final fx in Feather3DPostFx.values)
+                UiButton(
+                  key: ValueKey('inline-studio-3d-postfx-${fx.name}'),
+                  size: UiButtonSize.xs,
+                  variant: scene3d.postFx == fx
+                      ? UiButtonVariant.primary
+                      : UiButtonVariant.outline,
+                  onPressed: () =>
+                      notifier.updateScene3d((s) => s.copyWith(postFx: fx)),
+                  child: Text(fx.label),
+                ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Row(
+            children: [
+              Text(
+                'FOV ${scene3d.camera.fovDegrees.round()}°',
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: tokens.textMuted,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              Expanded(
+                child: UiSlider(
+                  key: const ValueKey('inline-studio-3d-fov-slider'),
+                  value: scene3d.camera.fovDegrees.clamp(18.0, 90.0),
+                  min: 18.0,
+                  max: 90.0,
+                  onChanged: (v) => notifier.updateScene3d(
+                    (s) => s.copyWith(camera: s.camera.copyWith(fovDegrees: v)),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          Row(
+            children: [
+              Text(
+                'Guide ${scene3d.guideRadius.toStringAsFixed(1)}',
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: tokens.textMuted,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              Expanded(
+                child: UiSlider(
+                  key: const ValueKey('inline-studio-3d-guide-radius-slider'),
+                  value: scene3d.guideRadius.clamp(0.5, 4.0),
+                  min: 0.5,
+                  max: 4.0,
+                  onChanged: (v) =>
+                      notifier.updateScene3d((s) => s.copyWith(guideRadius: v)),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          sectionHeading(
+            'Camera Sequence',
+            trailing: '${scene3d.sequenceShots.length} shots',
+          ),
+          Wrap(
+            spacing: AppSpacing.xs,
+            runSpacing: AppSpacing.xs,
+            children: [
+              UiButton(
+                key: const ValueKey('inline-studio-3d-add-shot-btn'),
+                size: UiButtonSize.xs,
+                variant: UiButtonVariant.outline,
+                prefix: const Icon(shadcn.LucideIcons.camera, size: 12),
+                onPressed: notifier.captureCameraShot3d,
+                child: const Text('+ Shot'),
+              ),
+              for (final shot in scene3d.sequenceShots)
+                UiButton(
+                  key: ValueKey('inline-studio-3d-shot-${shot.id}'),
+                  size: UiButtonSize.xs,
+                  variant: UiButtonVariant.outline,
+                  onPressed: () => notifier.updateScene3d(
+                    (s) => s.copyWith(camera: shot.camera),
+                  ),
+                  child: Text(shot.label),
+                ),
+            ],
+          ),
+        ],
+        divider(),
+
         // 1. Paper & View
         sectionHeading(
           'Paper & View',
@@ -1115,6 +1338,28 @@ class StudioInlineRightStudioTab extends ConsumerWidget {
           runSpacing: AppSpacing.xs,
           children: [
             UiButton(
+              key: const ValueKey('inline-studio-export-glb-btn'),
+              size: UiButtonSize.xs,
+              variant: UiButtonVariant.primary,
+              prefix: const Icon(shadcn.LucideIcons.box, size: 12),
+              onPressed: () => _exportArtwork(context, 'export_glb', state),
+              child: const Text('GLB 3D'),
+            ),
+            UiButton(
+              key: const ValueKey('inline-studio-export-obj-btn'),
+              size: UiButtonSize.xs,
+              variant: UiButtonVariant.outline,
+              onPressed: () => _exportArtwork(context, 'export_obj', state),
+              child: const Text('OBJ 3D'),
+            ),
+            UiButton(
+              key: const ValueKey('inline-studio-export-stl-btn'),
+              size: UiButtonSize.xs,
+              variant: UiButtonVariant.outline,
+              onPressed: () => _exportArtwork(context, 'export_stl', state),
+              child: const Text('STL 3D'),
+            ),
+            UiButton(
               size: UiButtonSize.xs,
               variant: UiButtonVariant.outline,
               onPressed: () =>
@@ -1211,6 +1456,51 @@ class StudioInlineRightStudioTab extends ConsumerWidget {
   ) async {
     final saver = ExportFileSaver();
     try {
+      if (action == 'export_glb' ||
+          action == 'export_obj' ||
+          action == 'export_stl') {
+        final visibleIds = {
+          for (final layer in state.payload.layers)
+            if (layer.visible) layer.id,
+        };
+        final scene = state.payload.scene3d;
+        final Uint8List bytes;
+        final String fileName;
+        final String mimeType;
+        if (action == 'export_glb') {
+          bytes = Feather3DExporter.exportGlb(
+            scene,
+            visibleLayerIds: visibleIds,
+          );
+          fileName = 'varian_3d_drawing.glb';
+          mimeType = 'model/gltf-binary';
+        } else if (action == 'export_obj') {
+          bytes = Feather3DExporter.exportObj(
+            scene,
+            visibleLayerIds: visibleIds,
+          );
+          fileName = 'varian_3d_drawing.obj';
+          mimeType = 'text/plain';
+        } else {
+          bytes = Feather3DExporter.exportStl(
+            scene,
+            visibleLayerIds: visibleIds,
+          );
+          fileName = 'varian_3d_drawing.stl';
+          mimeType = 'model/stl';
+        }
+        final outcome = await saver.save(
+          fileName: fileName,
+          bytes: bytes,
+          mimeType: mimeType,
+          dialogTitle: 'Export 3D Model',
+        );
+        if (!context.mounted) return;
+        if (outcome == ExportSaveOutcome.saved) {
+          showUiToast(context, 'Exported $fileName');
+        }
+        return;
+      }
       if (action == 'export_cmyk') {
         final preview = DrawingPaperRenderer.buildRasterPreview(
           state.payload,

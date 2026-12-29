@@ -32,6 +32,7 @@ import 'package:varian/features/drawing_paper/domain/services/stylus_input_engin
 import 'package:varian/features/drawing_paper/domain/services/transform_warp_service.dart';
 import '../../domain/services/stroke_stabilizer.dart';
 import '../../state/drawing_paper_provider.dart';
+import 'feather_3d_canvas.dart';
 import 'painters/studio_brush_cursor_painter.dart';
 import 'painters/studio_workspace_painter.dart';
 import 'widgets/animation_assist_bar.dart';
@@ -2751,13 +2752,27 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
     final Widget studioContent;
     if (inlineMode) {
       final showInlineSideSliders = MediaQuery.sizeOf(context).width >= 820;
+      final useFeather3dCanvas = state.payload.scene3d.enabled;
       studioContent = ColoredBox(
         key: const ValueKey('drawing-studio-inline-canvas-workspace'),
         color: inlineBackdrop,
         child: Stack(
           fit: StackFit.expand,
           children: [
-            interactiveCanvasViewport,
+            if (useFeather3dCanvas)
+              Feather3DCanvasWidget(
+                initialPayload: widget.initialPayload,
+                leftInset:
+                    widget.leftContentInset +
+                    (showInlineSideSliders ? 56.0 : 0.0),
+                topInset: widget.topContentInset,
+                rightInset: widget.rightContentInset,
+                bottomInset: widget.bottomContentInset,
+                onSceneMutated: () =>
+                    _scheduleLiveDraftEmit(ref.read(provider)),
+              )
+            else
+              interactiveCanvasViewport,
 
             // Procreate-style slim Vertical Size & Opacity HUD positioned safely
             // clear of the left canvas bezel pocket.
